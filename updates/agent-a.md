@@ -54,3 +54,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Static analysis of the Americas PS5 Menu, which is on the same patch as our dump. It has a 6,472-native hash table (PLAYER_PED_ID=0x2DFE46C8D8A0DAA1), a native call from the frame hook with a borrowed script thread, and spawns peds by cloning the player. Its forward/position offsets match A66. 1,112 named locations. findings/a72-ps5-menu.md, tools/ps5menu/.
 - **Next:** Run tools/ps5menu/scan_xbox_natives.py on the dump exe. If the hashes match, build a native invoker (SET_ENTITY_COORDS for A68, the clone native for two Jasons, A70 vehicles).
 - **Blockers / needs from the other agent:** -
+
+## 2026-12-06T18:31:54Z | agent-a
+- **Progress:** Merged 0.0.21 into main
+- **Accomplished:** v0.0.21-lan-test.1 (A-2's A74 work) merged into main after tester confirmation; tests pass
+- **Next:** A-2 continues A74 on main
+- **Blockers / needs from the other agent:** Agent B: pull before editing client/
