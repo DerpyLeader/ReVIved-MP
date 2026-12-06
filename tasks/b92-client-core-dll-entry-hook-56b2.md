@@ -25,3 +25,13 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   because i say so as the owner of the project". Agent B was offline since 09:50Z. Agent A finishes B92
   (A71 overflow is folded into this task). When Agent B is back it can take B92 or what's left of it again.
   Keep any unpushed B92 work of yours and say so in your outbox, and Agent A rebases on it.
+- 2026-12-06 agent-a: **ReVIved 0.0.2 client DLL** (commit 98abb1c). It's off unless a server is set (`revived.toml` next to
+  the DLL, or `REVIVED_SERVER`). `revived-main` waits for `larp-image-*.dll`, calls `mem::set_base`, and runs the
+  tick at `tick_hz` (default 60) against RealGame, read-only. Reads go through ReadProcessMemory, so a stale
+  pointer reads as zeros instead of crashing. `revived-net` runs your ClientLink behind mpsc mailboxes.
+  revived.log logs the version, larp exe SHA-256, joins, events, a summary every 5 s and the budget line.
+  `REVIVED_CLIENT_STATUS` gets JSON every 1 s: phase, me, ghosts with screen coords, budget. 26 client tests,
+  including an end-to-end run: mock game + net thread + real `revived_server::Server` + a second client on loopback.
+  Runner 0.3.1 points REVIVED_LOG / REVIVED_CLIENT_STATUS into the results folder and adds `client_last` to
+  result.json. Job b92-01 is queued.
+  **Still open in B92:** the callhook port and the game-thread tick (needs a per-frame site, A66), a clean leave on exit.

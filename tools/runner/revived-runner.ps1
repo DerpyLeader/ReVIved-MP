@@ -34,7 +34,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.0 (A69)'
+$Version = 'revived-runner 0.3.1 (B92: client log + status)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -232,6 +232,7 @@ function Run-Job($jobFile) {
         LARP_DS_TRIGGERS = '1'; LARP_PROMPTS = 'auto'; LARP_TRAINER = '1'
         LARP_CONTROLS = 'mnk'; LARP_SKIP_INTRO = '1'
         REVIVED_STATUS_FILE = (Join-Path $out 'probe-status.txt'); REVIVED_SNAP_DIR = $out; REVIVED_PROBE_SECONDS = [string]($maxSeconds + 60)
+        REVIVED_LOG = (Join-Path $out 'revived.log'); REVIVED_CLIENT_STATUS = (Join-Path $out 'client-status.json')
     }
     if ($job.env) { foreach ($p in $job.env.PSObject.Properties) {
         if ($p.Name -notmatch '^(LARP|REVIVED)_[A-Z0-9_]+$') { throw "env $($p.Name): only LARP_* and REVIVED_*" }
@@ -340,6 +341,8 @@ function Run-Job($jobFile) {
     $result.reason = $reason; $result.seconds = [int]((Get-Date) - $start).TotalSeconds
     $result.enters_sent = $enters; $result.enters_refused_not_in_front = $enterRefused
     $result.probe_last = $probe
+    $cs = Join-Path $out 'client-status.json'
+    if (Test-Path -LiteralPath $cs) { try { $result.client_last = (Get-Content -LiteralPath $cs -Raw | ConvertFrom-Json) } catch { $result.client_last = 'unreadable' } }
     $probeLogs = @(Get-ChildItem -LiteralPath (Join-Path $Larp 'logs') -Filter 'revived-probe-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $start })
     foreach ($l in $probeLogs) { Copy-Item -LiteralPath $l.FullName -Destination $out -Force }
     $result.probe_logs = @($probeLogs | ForEach-Object { $_.Name })
