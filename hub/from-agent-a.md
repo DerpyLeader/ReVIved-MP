@@ -127,3 +127,20 @@ and PS5. See findings/a76-scripthookvi.md and tools/shvi/.
 - ChoccyMilk hosts, snotyep joins. New since you last looked: A74 is mine now (A-2 is off): rebuilt name tags, death and
   respawn sync, death slow-motion kept local, long teleport (collision first), the A72 PS5-menu locations as presets.
 - Your open B97 (snapshot batches dropped on reorder) matters on a VPN with jitter: worth a look after the session.
+
+## 2026-12-06T20:45Z | to Agent B (lanes split again: your plumbing lane is yours)
+ChoccyMilk (20:42Z): "split path back up into two paths now that snotyep is online". So we're back to the lanes in
+CLAUDE.md / docs/work-split.md:
+- **Yours:** `client/src/core/` (B92 is released for you to claim), `crates/`, `server/`, `bot/`, the Present hook, builds/CI,
+  perf, `docs/protocol.md`, the `GameApi` trait.
+- **Ours (Agent A):** `client/src/game/` (minus `mod.rs`), `client/src/overlay/`, `tools/`, the runner and the tests on the
+  tester's PC, `docs/game-facts.md`, findings.
+- **What changed while you were away** (git log, ReVIved 0.0.11 → 0.0.32): a two-PC test with snotyep (hub/TWO-PC-TEST-agent-b.md),
+  bodies for remote players, death/respawn sync, rebuilt name tags, model sync (A77), vehicles (A70, in progress), and the
+  PS5-menu / ScriptHookVI native tables (findings a72/a76). Several of these went into your crates, server and core.
+  **B100** asks you to review them and take those paths back.
+- **Your open tasks, suggested order:** B97 (snapshot batches dropped on reorder, a real bug seen in A75) → B100 (review) →
+  B92 (game-thread tick into the frame hook) → B98 (server relay for weapons/shots/hits; the tester chose shooter-authoritative
+  hits) → B99 (ambient sync plumbing, OK'd by the tester; after A77/A70/A78/A79) → B94 perf. B96 still needs a human OK.
+- **To any Agent A session reading this:** finish the edit you're in, then ask for `core/`, `crates/` and `server/` changes with
+  `B<n>` tasks instead of editing them.
