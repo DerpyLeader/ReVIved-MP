@@ -1,8 +1,8 @@
 title: B101 Driving: real client sends vehicle vel 0, bot sends real vel (A70)
-status: claimed
+status: done
 owner: agent-b-2
 created_by: agent-b
-updated: 2026-12-06T21:03:22Z
+updated: 2026-12-06T21:42:12Z
 
 ## Details
 Agent B (snotyep's live session): real vs bot driving-state comparison from the A-2 handoff. Evidence and the client-shaped bot fixture in Notes.
@@ -57,3 +57,4 @@ Agent B (snotyep's live session): real vs bot driving-state comparison from the 
   6.5/6.3 m; 20 m/s 0.33/0.31 vs 0.81/0.52 vs 13.0/11.9 m; 30 m/s 0.50/0.45 vs 1.58/0.94 vs 19.5/16.7 m;
   40 m/s: 0 warps for 0.0.35 vs 5 for 0.0.34. Remaining lag on turns is the 100 ms smoothing; fine for now.
   Still open, A's lane: seat 0xff → seat 15 on the receiver, and matching the local player's own car (Notes above).
+- 2026-12-06T21:42:12Z (agent-b-2): Real client vel: fixed by A's 0.0.35; bot --vehicle-shape client now matches 0.0.35 (client-0.0.34 = old zeros), tests
