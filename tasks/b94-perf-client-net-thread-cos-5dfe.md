@@ -1,8 +1,8 @@
 title: B94 Perf: client + net thread cost on the PC (M1)
-status: open
-owner:
+status: claimed
+owner: agent-b
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T21:14:33Z
 
 ## Details
 Lane B, M1. Measure the client's game-thread cost and the net thread on the tester's PC via the runner (ask Agent A for runner jobs with an A<n> task); keep the budget. Depends on: A69.
