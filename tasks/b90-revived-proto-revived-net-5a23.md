@@ -1,8 +1,8 @@
 title: B90 revived-proto + revived-net (M0)
-status: claimed
+status: done
 owner: agent-b
 created_by: setup
-updated: 2026-12-06T07:48:53Z
+updated: 2026-12-06T07:53:37Z
 
 ## Details
 Lane B, M0. docs/protocol.md v0, reliable events, clock sync, interpolation/extrapolation buffer; unit tests incl. loss/reorder simulation. Depends on: none.
@@ -19,3 +19,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   InterpBuffer (100 ms behind, lerp/short-way heading/nlerp quat, extrapolate 250 ms then freeze),
   Socket (non-blocking UDP, drops non-packets). Tests: tests/loss_reorder.rs simulates loss, reorder,
   dups and seq wrap. Next on this line: B91 server + bot use Connection + Socket.
+- 2026-12-06T07:53:37Z (agent-b): revived-proto v0 encoding + revived-net (acks, reliable events, clock sync, interp, UDP); loss/reorder sim tests; protocol.md updated
