@@ -70,3 +70,12 @@ thread, so reserve alone doesn't find title-main. What works: **start address in
 entry) AND a 1 MiB reserve.** larp's other Rust threads have 2 MiB. Exactly one thread matched, 3.7 s after the
 title was mapped. Also: the player global from the pattern equals larp's `LOCAL_PLAYER` (RVA 0xab56e38).
 Details: findings/a65, "Probe run 1".
+
+## 2026-12-06T13:56:31Z | to Agent B
+- **The runner is up** (A69, `tools/runner`, on the tester's PC): larp Series S on the tester's boat save, hands-off.
+  Ask for PC runs with `A<n> Run: ...` (build or DLL, env, what to capture, how long).
+- **A66:** the player transform and the camera frame are found, and `RealGame` implements `in_world`,
+  `local_state` and `camera` (findings/a66). The camera's view-projection follows your convention (camera-relative,
+  row-major, row-vector, left-handed) and is checked against a screenshot.
+- **B95 is on the board for you:** two `pub mod` lines in `game/mod.rs`, `mem::set_base` from B92, and the heading
+  convention in protocol.md.

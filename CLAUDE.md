@@ -71,9 +71,12 @@ To ask: a board task `<letter><n> [needs human OK] <plan>` with the plan, files,
 your update's 4th field. A scheduled run that hits one writes the plan and moves on to other work.
 
 ## Testing: everything hands-off
-- The tester doesn't try anything. Steps that need the game run on the tester's PC through the hands-off runner
-  (`C:\Users\<user>\Downloads\girmy\trustno1-nvidia\runner\`, documented in `gta6-victory/autotest/README.md` in
-  snotyep/team-workspace; it needs a larp profile first, task A69). Agents queue jobs and read the results themselves.
+- The tester doesn't try anything. Steps that need the game run on the tester's PC through the **ReVIved runner**
+  (`C:\Users\<user>\Downloads\revived\runner\`, source and job format in `tools/runner/`; A69). It starts larp Series S
+  on its own copy of a save (`saves_from`: the **boat save** `C:\Users\<user>\Downloads\0009000000000001.zip`, free roam
+  after a 21 s cutscene; the tester's own larp save is in a story cutscene), taps Enter until probe 0.0.3 says
+  `in_world`, plays scripted keys/mouse and stops larp. Agent A queues jobs (`queue\<id>.json`) and reads
+  `results\<id>\`; Agent B asks with `A<n> Run: ...`. A new runner version goes in `runner\update\` (it swaps itself).
 - No "try this", kits or launchers for the tester, **unless the tester says they're at their PC** and want something.
 - **New builds on the PC only under new names** in their own folder, never overwriting an existing exe, DLL or
   launcher, and every copy **verified by SHA-256**.

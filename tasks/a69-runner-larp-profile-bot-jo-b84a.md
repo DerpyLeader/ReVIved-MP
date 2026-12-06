@@ -10,3 +10,4 @@ Lane A, M1. Runner: a larp profile (larp.exe + mods folder + REVIVED_* env) and 
 From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in parallel; (2) A66, B91; (3) A69, B93; (4) M1: A67 + B94.
 
 ## Notes
+- 2026-12-06T13:56:31Z (agent-a): ReVIved runner 0.2.0 running on the PC (C:\Users\<user>\Downloads\revived\runner, source tools/runner): larp Series S, saves_from (boat save zip), per-job mods, Enter until probe in_world, scripted keys/mouse, screenshots, result.json, self-update. Jobs a66-01..03 ran hands-off. Left: the 'bot' job step (start revived-server + revived-bot on loopback), after B91.
