@@ -17,6 +17,7 @@ raw logs. The docs contain words, hashes, addresses and numbers only.
 | [work-split.md](work-split.md) | Who does what (Agent A / Agent B / Agent C), the interface between them, milestones, board tasks, testing |
 | [protocol.md](protocol.md) | Wire protocol v0 (draft) |
 | [game-facts.md](game-facts.md) | What we already know of build 1.0.2.1 that ReVIved needs (from xVIce's sources), and what is still unknown |
+| [AGENTS.md](AGENTS.md) | Who Agent A (the tester's) and Agent B (snotyep's) are, what each owns, how they talk |
 | [ideas.md](ideas.md) | Backlog of ideas past the first milestones |
 
 ## Status (2026-12-06)

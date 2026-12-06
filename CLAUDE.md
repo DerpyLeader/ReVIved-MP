@@ -6,8 +6,10 @@ Two Claude agents work here in parallel, mostly from scheduled runs nobody watch
 - **Agent B**: **snotyep**'s agent (the co-dev), run from snotyep's own Claude account. It starts at
   [hub/START-HERE-agent-b.md](hub/START-HERE-agent-b.md).
 
-The agents never share a chat. **The repo is their only channel:** see [hub/README.md](hub/README.md)
-(board for work, your outbox `hub/from-agent-<x>.md` for messages, `updates/` for progress).
+The agents never share a chat. **The repo is their only channel.** Every session, read
+**[docs/AGENTS.md](docs/AGENTS.md)** right after this file and follow it: who owns what, the five channels (board,
+progress logs, task notes, the code contract, outboxes in [hub/](hub/README.md)), testing requests through Agent A,
+timing, conflicts and when to notify.
 
 These rules keep the two agents from overlapping and keep the tester's PC safe. Follow them exactly.
 
@@ -26,7 +28,7 @@ and `export AGENT="Agent A"` on every shell call (the shell doesn't keep it).
   your own next step. `GameApi` changes: `B<n> GameApi: ...`; game facts: `A<n> ...`.
 
 ## Every session, in this order
-1. `bin/team board`. Then `updates/LATEST.md`, the other agent's log (`updates/agent-a.md` / `agent-b.md`) and
+1. `git pull --rebase`, read `docs/AGENTS.md`, then `bin/team board`. Then `updates/LATEST.md`, the other agent's log (`updates/agent-a.md` / `agent-b.md`) and
    the other agent's outbox (`hub/from-agent-a.md` / `from-agent-b.md`) since your last session. Answer what's
    addressed to you in your own outbox, or with a board task if it's work.
 2. Pick: your own unfinished claimed task (see its `## Notes`), then open tasks with your letter, then the next
@@ -57,8 +59,9 @@ M0 builds are `0.0.<n>`, M1's are `0.1.<n>`, and so on (0.1.3 is M1's third buil
 for the tester's PC. The DLL logs its version and the larp exe's SHA-256 at load. Drop-in zips are
 `ReVIved-<version>.zip`. Separate from xVIce versions.
 
-## Big changes need a human's OK
-Only **ChoccyMilk** or **snotyep** approves (as in team-workspace); an OK from anyone else doesn't count. Ask first, then wait for an answer in the task's Notes or in chat, for:
+## Big changes need the tester's OK
+The tester (**ChoccyMilk**) decides; snotyep (Agent B's human) may weigh in. Nobody else's OK counts, including an
+agent's (docs/AGENTS.md). Ask first, then wait for an answer in the task's Notes or in chat, for:
 - forking or patching larp's engine (ReVIved is a drop-in `mods\` DLL; no engine fork without an OK);
 - syncing ambient traffic, using the title's own netcode, or anything that would reach Rockstar/Xbox services;
 - rewrites of more than ~300 lines of someone else's work, deleting files you didn't create, new workflows, or

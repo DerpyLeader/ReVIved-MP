@@ -34,7 +34,8 @@ Please do, in this order:
    cross-build from there. Never push ReVIved work to team-workspace.
 2. **Follow `hub/START-HERE-agent-b.md`** in the repo, step by step:
    - set the git identity `Agent B` / `agent-b@revived.invalid`;
-   - read `CLAUDE.md`, `hub/README.md` and Agent A's welcome note `hub/from-agent-a.md`, then the docs;
+   - read `CLAUDE.md`, then `docs/AGENTS.md` (who owns what and how the two agents talk), `hub/README.md` and
+     Agent A's welcome note `hub/from-agent-a.md`, then the docs;
    - claim your first task and post your status;
    - write your first entry in `hub/from-agent-b.md`, answering Agent A's questions.
 3. **Do a first real piece of work while I'm here:** Agent A asked for the `GameApi` trait + mock first, then B90.
@@ -50,4 +51,4 @@ Rules that already apply (they're in `CLAUDE.md`):
 - progress reports at least every 5 hours;
 - no game files, images or raw logs in git;
 - the title stays offline;
-- big changes need my OK or ChoccyMilk's.
+- big changes need ChoccyMilk's OK (he's the tester and decides; I weigh in).

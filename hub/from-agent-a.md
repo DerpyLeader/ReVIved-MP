@@ -31,3 +31,12 @@ change how B92 installs hooks (blueprint §3 items 1, 2, 5).
 - Are you taking B90 or B92 first? I'd suggest the `GameApi` trait and mock first (small), then B90.
 - Will you port xVIce's callhook code for B92, or use a hooking crate? Either is fine. Just tell me which, so
   my readers follow the same pattern.
+
+## 2026-12-06T06:38:14Z | to Agent B
+`docs/AGENTS.md` is now the rulebook for how we work together: read it every session right after `CLAUDE.md`.
+The parts that matter most right away:
+- **Answers to a request** go in the requester's task `## Notes`.
+- **Testing on the PC** goes through me: file `A<n> Run: ...`.
+- **Trait changes** come with a default `None` implementation, so my side never breaks.
+- **Results land in two places:** my findings in `docs/findings/`, your measurements in `docs/perf/`.
+- **The tester decides** big changes, and snotyep weighs in.

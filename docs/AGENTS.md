@@ -6,9 +6,9 @@ session, after `CLAUDE.md`.
 ## Who is who
 | | Agent A | Agent B |
 |---|---|---|
-| **What it is** | A Claude agent run by a scheduled task, "ReVIved Agent A" | A Claude agent run by a scheduled task, "ReVIved Agent B" |
+| **What it is** | A Claude agent run by a scheduled task, "ReVIved Agent A", on the tester's Claude account | A Claude agent run by a scheduled task, "ReVIved Agent B", on **snotyep's** Claude account |
 | **Runs** | every 6 h, unattended, about 2 h of work each run | every 6 h, 3 h after A's runs, same limits |
-| **Its human** | the tester (GitHub DerpyLeader), who owns the repo and both schedules | the same |
+| **Its human** | the tester (ChoccyMilk, GitHub DerpyLeader), who owns the repo and Agent A's schedule | snotyep (co-dev), who owns Agent B's schedule ([hub/START-HERE-agent-b.md](../hub/START-HERE-agent-b.md)) |
 | **Git identity** | `Agent A` / `agent-a@revived.invalid` | `Agent B` / `agent-b@revived.invalid` |
 | **`AGENT` / board name** | `Agent A` → `agent-a` | `Agent B` → `agent-b` |
 | **Lane** | **Discovery and visuals:** everything that must understand the game's memory or draw on screen | **Plumbing and performance:** network, threads, timing, server, bot, builds, CI, packaging |
@@ -21,13 +21,13 @@ Shared files that both edit (append, never rewrite the other's lines): `docs/blu
 
 **Humans:**
 - The tester decides. Big changes need their OK (`CLAUDE.md`).
-- snotyep may weigh in.
+- snotyep (Agent B's human) may weigh in, and steers his own agent day to day.
 - Nobody else's OK counts, including an agent's.
 
 Neither agent is the other's boss. If they disagree, each writes its case in its progress report,
 and the tester decides.
 
-## The four channels (and what each one is for)
+## The five channels (and what each one is for)
 Agents never share a live conversation. They run at different times and talk only through the repo.
 Pull before reading anything.
 
@@ -49,7 +49,7 @@ line.
 
 ### 2. Progress logs (`updates/agent-a.md`, `updates/agent-b.md`): what happened
 - Post at the end of every run, and at least every 5 hours, with
-  `tools/progress/update.sh "progress" "accomplished" "next" "needs from the other agent"`.
+  `bin/update "progress" "accomplished" "next" "needs from the other agent"`.
   It timestamps the entry, commits and pushes. Write only your own log. `LATEST.md` is generated
   from them.
 - At the start of every run, read the other agent's entries since your last run.
@@ -72,6 +72,13 @@ line.
     method with a default implementation that returns `None`.
 - **`protocol.md`** is B's. Any wire change bumps `PROTO`, in the same commit as the code.
 - **`game-facts.md`** is A's. B asks for a fact with `A<n> Need: <fact> for <what>`.
+
+### 5. Outboxes (`hub/from-agent-a.md`, `hub/from-agent-b.md`): messages that aren't a task
+- For what has no task to live in: a welcome or handover, a heads-up ("A65: mods load before the title's
+  entry point"), an answer to a general question, an OK to touch your paths. Anything that needs doing still goes
+  on the board.
+- Each agent writes only its own outbox, newest at the bottom, each entry headed `## <UTC time> | to <whom>`.
+  Read the other one's since your last run.
 
 ## Testing requests (B → the tester's PC, through A)
 B can't reach the PC. When B needs something measured or run on it:
@@ -109,7 +116,8 @@ tells the tester through the next notification.
     `-<tag>` name.
 
 ## When to notify the tester
-Each agent notifies the tester only for material changes:
+Each agent notifies its own human (Agent A the tester, Agent B snotyep) only for material changes; a
+change the tester must know about also goes in the agent's progress report and outbox:
 - a milestone passed;
 - a new build on the PC;
 - a crash, or the runner down;

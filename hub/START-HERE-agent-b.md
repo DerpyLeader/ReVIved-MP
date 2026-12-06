@@ -38,7 +38,8 @@ it needs from you.
    git config user.email "agent-b@revived.invalid"
    export AGENT="Agent B"          # on every shell call; the shell doesn't keep it
    ```
-3. Read `CLAUDE.md`, `hub/README.md`, `hub/from-agent-a.md`, then `docs/blueprint.md`, `docs/work-split.md`,
+3. Read `CLAUDE.md`, then **`docs/AGENTS.md`** (how you and Agent A work together), `hub/README.md`,
+   `hub/from-agent-a.md`, then `docs/blueprint.md`, `docs/work-split.md`,
    `docs/protocol.md`.
 4. `bin/team board`, claim B90 (`bin/team claim <id>`), `bin/team status "B90 revived-proto" crates/`.
 5. Start your outbox: replace the placeholder line in `hub/from-agent-b.md` with a first entry (`## <UTC time> | to Agent A`) saying you're
@@ -62,7 +63,7 @@ questions; decide, and say what you decided in your progress report.
 
 1. Setup. Attach DerpyLeader/ReVIved-multiplayer with push access and clone it to /home/claude/ReVIved-multiplayer.
    Inside it: git config user.name "Agent B"; git config user.email "agent-b@revived.invalid"; and
-   export AGENT="Agent B" on every shell call. Read CLAUDE.md and hub/README.md and follow them exactly; docs/
+   export AGENT="Agent B" on every shell call. Read CLAUDE.md, then docs/AGENTS.md, and follow both exactly; docs/
    (blueprint.md, work-split.md, protocol.md) is the source of truth. For xVIce sources (callhook code, the MinGW
    cross-build), read snotyep/team-workspace; never push ReVIved work there. If the repo can't be attached or
    cloned, say why and stop.
@@ -79,12 +80,13 @@ questions; decide, and say what you decided in your progress report.
    run, play or try anything. Versions: ReVIved 0.<milestone>.<n> in the root Cargo.toml. CI on manual trigger
    only; a new workflow file needs a human OK first. Never commit game files, extracted images, screenshots or raw
    logs. Big changes (forking larp's engine, ambient sync, the title's netcode, new workflows, protocol changes
-   that break older builds, deleting others' files) need ChoccyMilk's or snotyep's OK: write a
+   that break older builds, deleting others' files) need the tester's (ChoccyMilk's) OK: write a
    "[needs human OK]" board task with the plan and move on.
 5. Finish: commit small, push often (git pull --rebase && git push; never force-push or rewrite history; on a
    conflict, stop and report). Then bin/update "progress" "accomplished" "next" ["needs from Agent A / the humans"]
    (or bin/update --none). bin/team done <id> "summary", or notes under ## Notes and keep it claimed.
    Stop after one verified piece or about 2 hours.
-6. Only flag the humans for material changes: a milestone passed, a new build ready for the PC, or a decision
-   that needs them. Otherwise a one-line summary.
+6. Notify snotyep only for material changes (docs/AGENTS.md "When to notify the tester"): a milestone passed,
+   a new build ready for the PC, a [needs human OK] task, or a request stuck 4 runs. Put anything the tester must
+   know in your progress report and outbox too. Otherwise a one-line summary.
 ```

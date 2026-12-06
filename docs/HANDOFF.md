@@ -1,5 +1,7 @@
 # Handoff: start ReVIved multiplayer as its own project
 
+> **Note (2026-12-06):** this is the handoff the repo was set up from. One part changed: Agent B is **snotyep's** agent, run from snotyep's own Claude account, not a second agent on the tester's. See `docs/AGENTS.md` and `hub/`.
+
 Paste everything below the line into the first message of a new chat in a new claude.ai project.
 That chat needs GitHub access.
 
@@ -28,9 +30,14 @@ The full plan is already written. In `snotyep/team-workspace` it's at `gta6-vict
   A65–A70 and B90–B94, testing);
 - `protocol.md` (wire protocol v0);
 - `game-facts.md` (known 1.0.2.1 addresses);
-- `ideas.md`.
+- `ideas.md`;
+- `AGENTS.md` (who Agent A and Agent B are, what each owns, and how they talk: board requests,
+  progress logs, task notes, the code contract, testing requests through Agent A, timing,
+  conflicts).
 
-Read those first. They're the source of truth.
+Read those first. They're the source of truth. `AGENTS.md` goes into the new repo as
+`docs/AGENTS.md`. Both scheduled prompts must tell their agent to read it every run, after
+`CLAUDE.md`, and to follow it.
 
 ## My setup
 - **PC:** RTX 4070, Ryzen 7 5800X3D, 32 GB RAM, Windows, user folder `C:\Users\<user>`.
