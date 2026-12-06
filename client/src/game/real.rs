@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use super::mem;
+use super::puppet::{nearest_free, ped_position, Borrowed, Pool};
 use super::{Camera, GameApi, PlayerState, PuppetId};
 use revived_proto::MoveMode;
 
@@ -50,11 +51,41 @@ const RUN_BELOW: f32 = 5.5;
 pub struct RealGame {
     last: Cell<Option<([f64; 3], Instant)>>,
     vel: Cell<[f32; 3]>,
+    /// A68: borrowing peds is allowed (`puppets` switch). Off: the puppet calls do nothing.
+    puppets_on: bool,
+    puppets: std::collections::BTreeMap<u32, Borrowed>,
+    next_puppet: u32,
+    /// Borrowed peds the game removed under us (re-borrowed).
+    pub puppets_lost: u64,
 }
 
 impl RealGame {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// With the A68 puppet switch on: the puppet calls borrow and drive ambient peds (game-memory writes).
+    pub fn with_puppets(on: bool) -> Self {
+        Self { puppets_on: on, ..Self::default() }
+    }
+
+    /// One line per puppet, for the log and the status file.
+    pub fn puppet_report(&self) -> Vec<String> {
+        self.puppets.iter().map(|(id, b)| format!("puppet {id} {}", b.report())).collect()
+    }
+
+    /// (writes, put-back %) of each puppet.
+    pub fn puppet_stats(&self) -> Vec<(u32, u64, f64)> {
+        self.puppets.iter().map(|(id, b)| (*id, b.writes, b.putback_pct())).collect()
+    }
+
+    fn borrow_one(&self) -> Option<Borrowed> {
+        let base = mem::base();
+        let pool = Pool::get(base)?;
+        let player = self.player()?;
+        let taken: Vec<usize> = self.puppets.values().map(|b| b.ped).collect();
+        let (slot, ped) = nearest_free(base, &pool, player, ped_position(player), &taken)?;
+        Some(Borrowed::new(slot, ped))
     }
 
     fn player(&self) -> Option<usize> {
@@ -195,12 +226,39 @@ impl GameApi for RealGame {
     }
 
     fn puppet_create(&mut self, _model: u32) -> Option<PuppetId> {
-        None // A68
+        if !self.puppets_on {
+            return None;
+        }
+        let b = self.borrow_one()?;
+        self.next_puppet += 1;
+        self.puppets.insert(self.next_puppet, b);
+        Some(PuppetId(self.next_puppet))
     }
 
-    fn puppet_apply(&mut self, _id: PuppetId, _state: &PlayerState, _dt: f32) {}
+    fn puppet_apply(&mut self, id: PuppetId, state: &PlayerState, _dt: f32) {
+        if !self.puppets_on || !self.puppets.contains_key(&id.0) {
+            return;
+        }
+        let Some(pool) = Pool::get(mem::base()) else { return };
+        if !self.puppets[&id.0].alive(&pool) {
+            // The game removed the ped: borrow another one under the same id.
+            self.puppets_lost += 1;
+            match self.borrow_one() {
+                Some(b) => {
+                    self.puppets.insert(id.0, b);
+                }
+                None => return,
+            }
+        }
+        if let Some(b) = self.puppets.get_mut(&id.0) {
+            b.drive(state.pos, state.heading);
+        }
+    }
 
-    fn puppet_remove(&mut self, _id: PuppetId) {}
+    fn puppet_remove(&mut self, id: PuppetId) {
+        // Handing the ped back = no longer writing it; the game carries on with it from where it is.
+        self.puppets.remove(&id.0);
+    }
 
     fn set_world(&mut self, _clock_minutes: Option<u32>, _weather: Option<u32>) {}
 }

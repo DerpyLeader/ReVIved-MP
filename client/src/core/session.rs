@@ -12,7 +12,10 @@ use std::fmt::Write as _;
 use revived_net::proto::{Event, PlayerState, RefuseReason};
 use revived_net::{InterpBuffer, SampleKind};
 
-use crate::game::{Camera, GameApi};
+use crate::game::{Camera, GameApi, PuppetId};
+
+/// A failed `puppet_create` is retried this often per player.
+pub const PUPPET_RETRY_US: u64 = 1_000_000;
 
 /// Local state goes out this often (the server relays at 20 Hz).
 pub const SEND_EVERY_US: u64 = 50_000;
@@ -106,6 +109,13 @@ pub struct Session {
     pub states_sent: u64,
     pub snapshots: u64,
     pub chat: Vec<(u8, String)>,
+    /// A68: give remote players bodies through `puppet_*` (the `puppets` switch).
+    pub puppets_on: bool,
+    puppets: BTreeMap<u8, PuppetId>,
+    puppet_retry_us: BTreeMap<u8, u64>,
+    last_tick_us: Option<u64>,
+    /// Set by the entry from the game's own report (log + status file).
+    pub puppet_lines: Vec<String>,
 }
 
 impl Default for Session {
@@ -132,6 +142,11 @@ impl Session {
             states_sent: 0,
             snapshots: 0,
             chat: Vec::new(),
+            puppets_on: false,
+            puppets: BTreeMap::new(),
+            puppet_retry_us: BTreeMap::new(),
+            last_tick_us: None,
+            puppet_lines: Vec::new(),
         }
     }
 
@@ -195,6 +210,16 @@ impl Session {
     /// Returns messages for the net thread.
     pub fn tick<G: GameApi>(&mut self, game: &mut G, now_us: u64) -> Vec<ToNet> {
         let mut out = Vec::new();
+        let dt = self.last_tick_us.map_or(0.0, |t| now_us.saturating_sub(t) as f32 / 1e6);
+        self.last_tick_us = Some(now_us);
+        // Players who left (or a closed session): hand their peds back.
+        let gone: Vec<u8> = self.puppets.keys().filter(|id| !self.buffers.contains_key(id)).copied().collect();
+        for id in gone {
+            if let Some(p) = self.puppets.remove(&id) {
+                game.puppet_remove(p);
+            }
+            self.puppet_retry_us.remove(&id);
+        }
         self.in_world = game.in_world();
         if !self.in_world {
             self.views.clear();
@@ -224,7 +249,35 @@ impl Session {
             let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
             self.views.push(GhostView { id, name, state, kind, dist, screen, tag, side });
         }
+        if self.puppets_on {
+            for v in &self.views {
+                let id = match self.puppets.get(&v.id) {
+                    Some(&p) => p,
+                    None => {
+                        if self.puppet_retry_us.get(&v.id).is_some_and(|&t| now_us < t) {
+                            continue;
+                        }
+                        match game.puppet_create(v.state.model) {
+                            Some(p) => {
+                                self.puppets.insert(v.id, p);
+                                p
+                            }
+                            None => {
+                                self.puppet_retry_us.insert(v.id, now_us + PUPPET_RETRY_US);
+                                continue;
+                            }
+                        }
+                    }
+                };
+                game.puppet_apply(id, &v.state, dt);
+            }
+        }
         out
+    }
+
+    /// Remote players that have a puppet now.
+    pub fn puppet_count(&self) -> usize {
+        self.puppets.len()
     }
 
     /// The overlay's one-line HUD.
@@ -309,6 +362,16 @@ impl Session {
             );
         }
         j.push(']');
+        if self.puppets_on {
+            j.push_str(",\"puppets\":[");
+            for (i, l) in self.puppet_lines.iter().enumerate() {
+                if i > 0 {
+                    j.push(',');
+                }
+                let _ = write!(j, "\"{}\"", esc(l));
+            }
+            j.push(']');
+        }
         if let Some(b) = budget {
             let _ = write!(j, ",\"budget\":{{\"ticks\":{},\"avg_us\":{:.1},\"max_us\":{:.1},\"over\":{}}}", b.ticks, b.avg_us, b.max_us, b.over);
         }
@@ -407,6 +470,30 @@ mod tests {
         assert!(cam.project([3.0, -20.0, 0.0]).is_none());
         assert!(side_of(&cam, [3.0, -20.0, 0.0]) > 0.5, "behind and to the right");
         assert!(side_of(&cam, [-3.0, -20.0, 0.0]) < 0.5);
+    }
+
+    #[test]
+    fn puppets_follow_ghosts_only_when_on() {
+        use crate::core::mock::Call;
+        let mut s = Session::new();
+        let mut g = MockGame::new();
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![(2, "bot".into())] });
+        s.on_net(FromNet::Clock { offset_us: 0, rtt_us: 1 });
+        s.on_net(FromNet::Snapshot(vec![(2, 0, at(0.0, 10.0))]));
+        s.tick(&mut g, 200_000);
+        assert_eq!(s.views.len(), 1);
+        assert!(g.take_calls().iter().all(|c| !matches!(c, Call::PuppetCreate { .. })), "off by default");
+        s.puppets_on = true;
+        s.tick(&mut g, 216_000);
+        s.tick(&mut g, 232_000);
+        let calls = g.take_calls();
+        assert_eq!(calls.iter().filter(|c| matches!(c, Call::PuppetCreate { .. })).count(), 1, "{calls:?}");
+        assert_eq!(calls.iter().filter(|c| matches!(c, Call::PuppetApply { .. })).count(), 2, "{calls:?}");
+        assert_eq!(s.puppet_count(), 1);
+        s.on_net(FromNet::Event(Event::Leave { id: 2 }));
+        s.tick(&mut g, 248_000);
+        assert!(g.take_calls().iter().any(|c| matches!(c, Call::PuppetRemove { .. })));
+        assert_eq!(s.puppet_count(), 0);
     }
 
     #[test]

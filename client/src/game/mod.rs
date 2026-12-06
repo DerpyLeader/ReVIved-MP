@@ -8,6 +8,7 @@
 //! The mock lives in `crate::core::mock` (Agent B's folder).
 
 pub mod mem;
+pub mod puppet;
 pub mod real;
 pub mod vehicle;
 

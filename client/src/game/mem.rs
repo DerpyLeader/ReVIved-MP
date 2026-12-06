@@ -99,6 +99,43 @@ pub unsafe fn packed_position(at: usize) -> [f64; 3] {
     [x as f64 + SECTOR * sx as f64, y as f64 + SECTOR * sy as f64, z as f64]
 }
 
+/// Writes `bytes` at `addr`: **the only way ReVIved writes game memory** (A68 puppets, behind their
+/// switch). On Windows through `WriteProcessMemory` of our own process, so a page that is gone is a
+/// failed call (false), not a fault. Off Windows (tests) a plain copy.
+///
+/// # Safety
+/// `addr` must be a field of a live game object that the caller means to change.
+pub unsafe fn write_bytes(addr: usize, bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut put = 0usize;
+        // SAFETY: our own process; an unwritable page makes the call fail.
+        let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), addr as *const _, bytes.as_ptr().cast(), bytes.len(), &mut put) };
+        ok != 0 && put == bytes.len()
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: the caller's promise.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len()) };
+        true
+    }
+}
+
+/// A world position in the packed form (`packed_position`'s inverse): whole 32 m sectors in the two
+/// i16, the rest in the floats (|local| <= 16 m), as xVIce's teleport does.
+pub fn pack(world: [f64; 3]) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    for i in 0..2 {
+        let sector = (world[i] / SECTOR).round().clamp(-32768.0, 32767.0);
+        b[i * 4..i * 4 + 4].copy_from_slice(&((world[i] - sector * SECTOR) as f32).to_le_bytes());
+        b[12 + i * 2..14 + i * 2].copy_from_slice(&(sector as i16).to_le_bytes());
+    }
+    b[8..12].copy_from_slice(&(world[2] as f32).to_le_bytes());
+    b
+}
+
 /// A row of three f32.
 ///
 /// # Safety
@@ -129,6 +166,20 @@ mod tests {
         // SAFETY: a local buffer.
         let p = unsafe { packed_position(b.as_ptr() as usize) };
         assert!((p[0] - -2350.04).abs() < 0.01 && (p[1] - -5528.482).abs() < 0.01 && (p[2] - 6.997).abs() < 0.001);
+    }
+
+    #[test]
+    fn pack_round_trips() {
+        for w in [[-2350.04, -5528.482, 7.0], [15.9, -16.1, -1.0], [0.0, 0.0, 0.0], [1_000_000.0, -3.0, 500.0]] {
+            let b = pack(w);
+            // SAFETY: a local buffer.
+            let back = unsafe { packed_position(b.as_ptr() as usize) };
+            for i in 0..3 {
+                assert!((back[i] - w[i]).abs() < 0.01, "{w:?} -> {back:?}");
+            }
+            let local = f32::from_le_bytes(b[0..4].try_into().unwrap());
+            assert!(local.abs() <= 16.0);
+        }
     }
 
     #[test]

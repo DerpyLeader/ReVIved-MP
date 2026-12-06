@@ -6,8 +6,8 @@
 //!    next to the DLL (or `REVIVED_LOG`) and logs the version and larp.exe's SHA-256;
 //! 2. **stays off** unless a server is set: one log line, and the thread ends;
 //! 3. waits for larp to map the title (`larp-image-*.dll`, A65) and hands its base to `game::mem`;
-//! 4. starts the net thread and runs the tick at `tick_hz` against `RealGame`, read-only: no title
-//!    code is hooked and no game memory is written;
+//! 4. starts the net thread and runs the tick at `tick_hz` against `RealGame`: no title code is hooked,
+//!    and game memory is only written with `puppets` on (A68 test, off by default);
 //! 5. every second writes the status file (`REVIVED_CLIENT_STATUS`, for the runner); every 5 s logs a
 //!    summary and the budget line.
 
@@ -180,7 +180,7 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         log.line(&format!("off: can't start the net thread: {e}"));
         return 0;
     }
-    log.line(&format!("tick at {} Hz on revived-main (read-only, no title hooks)", cfg.tick_hz));
+    log.line(&format!("tick at {} Hz on revived-main (no title hooks; {})", cfg.tick_hz, if cfg.puppets { "writes: puppets" } else { "read-only" }));
 
     let frame = Arc::new(Mutex::new(crate::overlay::Frame::default()));
     if cfg.overlay {
@@ -191,7 +191,11 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     }
 
     let mut session = Session::new();
-    let mut game = RealGame::new();
+    let mut game = RealGame::with_puppets(cfg.puppets);
+    session.puppets_on = cfg.puppets;
+    if cfg.puppets {
+        log.line("puppets ON (A68 test): nearby peds are borrowed as bodies for other players; this writes game memory");
+    }
     let mut budget = Budget::default();
     let mut last_report = None;
     let period = Duration::from_micros(1_000_000 / cfg.tick_hz as u64);
@@ -226,6 +230,15 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         if now >= next_summary {
             next_summary = now + Duration::from_secs(5);
             log.line(&session.summary());
+            if cfg.puppets {
+                session.puppet_lines = game.puppet_report();
+                for l in &session.puppet_lines {
+                    log.line(l);
+                }
+                if game.puppets_lost > 0 {
+                    log.line(&format!("puppets lost to the game and re-borrowed: {}", game.puppets_lost));
+                }
+            }
             if let Some(r) = budget.take() {
                 log.line(&r.line());
                 last_report = Some(r);

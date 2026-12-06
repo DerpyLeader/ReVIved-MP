@@ -1,0 +1,239 @@
+//! Puppets on foot, step 1 (Agent A, A68): **borrow** an ambient ped and drive its transform.
+//!
+//! Behind `puppets = true` / `REVIVED_PUPPETS=1` (off by default): the only place ReVIved writes game
+//! memory, through `mem::write_bytes` (WriteProcessMemory, no faults).
+//!
+//! This is also an experiment. xVIce's teleport found that the game puts the *player* back within a
+//! frame when only ped+0x70 is written (other copies of the position win). Whether an ambient ped
+//! keeps what we write is not known, so every write first reads where the ped is now and counts a
+//! **put-back** when it is more than [`PUTBACK_M`] from what we wrote last time (an AI step in 1/60 s
+//! is a few cm). The log line and status file carry the counts; screenshots show whether the body
+//! stands under the tag.
+//!
+//! The ped pool (findings/a68-ped-pool.md): `[0x0abb6918]` (fallback `[0x0abbe7d8]`), storage +0x00,
+//! element size +0x08, capacity +0x0c, occupancy flags (u32 per slot) +0x28, mask +0x30. The player is
+//! slot 1. Transform: 4×4 rows at ped+0x40 (right), +0x50 (forward), +0x60 (up), +0x70 (packed position).
+
+use super::mem::{self, ptr_ok};
+
+const PED_POOL: usize = 0x0abb_6918;
+const ENTITY_POOL_PED: usize = 0x0abb_e7d8;
+const ROW_RIGHT: usize = 0x40;
+const ROW_FORWARD: usize = 0x50;
+const ROW_UP: usize = 0x60;
+const POSITION: usize = 0x70;
+
+/// Further than this from what we wrote last time = the game put the ped back.
+pub const PUTBACK_M: f64 = 0.25;
+/// Only peds this close to the local player are borrowed (they're streamed in and drawn).
+pub const BORROW_WITHIN_M: f64 = 60.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pool {
+    storage: usize,
+    elem: usize,
+    capacity: usize,
+    flags: usize,
+    mask: u32,
+}
+
+impl Pool {
+    pub fn get(base: usize) -> Option<Pool> {
+        if base == 0 {
+            return None;
+        }
+        let pool = [PED_POOL, ENTITY_POOL_PED].iter().find_map(|&rva| mem::global_ptr(rva))?;
+        // SAFETY: a ptr_ok pool header; its first 0x34 bytes are the fields above.
+        let (storage, elem, capacity, flags, mask) = unsafe {
+            (
+                mem::read::<u64>(pool) as usize,
+                mem::read::<u32>(pool + 8) as usize,
+                mem::read::<u32>(pool + 0xc) as usize,
+                mem::read::<u64>(pool + 0x28) as usize,
+                mem::read::<u32>(pool + 0x30),
+            )
+        };
+        (ptr_ok(storage) && ptr_ok(flags) && (0x40..=0x4000).contains(&elem) && (2..=4096).contains(&capacity) && mask != 0)
+            .then_some(Pool { storage, elem, capacity, flags, mask })
+    }
+
+    pub fn occupied(&self, slot: usize) -> bool {
+        // SAFETY: the flag array has `capacity` u32s; reads are fault-safe.
+        slot < self.capacity && unsafe { mem::read::<u32>(self.flags + slot * 4) } & self.mask == self.mask
+    }
+
+    pub fn ped(&self, slot: usize) -> usize {
+        self.storage + slot * self.elem
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+}
+
+/// Where a ped is now.
+pub fn ped_position(ped: usize) -> [f64; 3] {
+    // SAFETY: fault-safe reads of a pool element.
+    unsafe { mem::packed_position(ped + POSITION) }
+}
+
+/// The nearest occupied slot to `near` that isn't `player`, isn't in `taken`, isn't in a vehicle,
+/// and is within [`BORROW_WITHIN_M`]: (slot, ped).
+pub fn nearest_free(base: usize, pool: &Pool, player: usize, near: [f64; 3], taken: &[usize]) -> Option<(usize, usize)> {
+    let mut best: Option<(f64, usize, usize)> = None;
+    for slot in 0..pool.capacity() {
+        if !pool.occupied(slot) {
+            continue;
+        }
+        let ped = pool.ped(slot);
+        if ped == player || taken.contains(&ped) {
+            continue;
+        }
+        let p = ped_position(ped);
+        if p[0].abs() < 1.0 && p[1].abs() < 1.0 {
+            continue; // not placed
+        }
+        let d = ((p[0] - near[0]).powi(2) + (p[1] - near[1]).powi(2) + (p[2] - near[2]).powi(2)).sqrt();
+        if d > BORROW_WITHIN_M || best.is_some_and(|b| b.0 <= d) {
+            continue;
+        }
+        if super::vehicle::vehicle_ped_is_in(base, ped).is_some() {
+            continue;
+        }
+        best = Some((d, slot, ped));
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// The transform rows for a ped at `pos` facing `heading` (radians, 0 = +y, counter-clockwise; protocol.md).
+pub fn rows(heading: f32) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let (s, c) = heading.sin_cos();
+    ([c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0])
+}
+
+fn row_bytes(r: [f32; 3]) -> [u8; 12] {
+    let mut b = [0u8; 12];
+    for i in 0..3 {
+        b[i * 4..i * 4 + 4].copy_from_slice(&r[i].to_le_bytes());
+    }
+    b
+}
+
+/// One borrowed ped and what happened to it.
+#[derive(Clone, Debug)]
+pub struct Borrowed {
+    pub slot: usize,
+    pub ped: usize,
+    /// Where the ped was when we took it.
+    pub taken_at: [f64; 3],
+    last_written: Option<[f64; 3]>,
+    pub writes: u64,
+    pub failed_writes: u64,
+    pub putbacks: u64,
+    pub putback_max_m: f64,
+    /// How far the game had moved it, summed over put-backs (for an average).
+    pub putback_sum_m: f64,
+}
+
+impl Borrowed {
+    pub fn new(slot: usize, ped: usize) -> Self {
+        Borrowed {
+            slot,
+            ped,
+            taken_at: ped_position(ped),
+            last_written: None,
+            writes: 0,
+            failed_writes: 0,
+            putbacks: 0,
+            putback_max_m: 0.0,
+            putback_sum_m: 0.0,
+        }
+    }
+
+    /// Still the same ped in the same slot (the game may have removed it and reused the slot; then
+    /// the position jumps too, but this catches a freed slot first).
+    pub fn alive(&self, pool: &Pool) -> bool {
+        pool.occupied(self.slot) && pool.ped(self.slot) == self.ped
+    }
+
+    /// Puts the ped at `pos` facing `heading`, after checking whether the game moved it since our last write.
+    pub fn drive(&mut self, pos: [f64; 3], heading: f32) {
+        if let Some(w) = self.last_written {
+            let now = ped_position(self.ped);
+            let d = ((now[0] - w[0]).powi(2) + (now[1] - w[1]).powi(2) + (now[2] - w[2]).powi(2)).sqrt();
+            if d > PUTBACK_M {
+                self.putbacks += 1;
+                self.putback_sum_m += d;
+                self.putback_max_m = self.putback_max_m.max(d);
+            }
+        }
+        let (r, f, u) = rows(heading);
+        // SAFETY: fields of a live pool ped we borrowed (checked by `alive` before each call).
+        let ok = unsafe {
+            mem::write_bytes(self.ped + ROW_RIGHT, &row_bytes(r))
+                && mem::write_bytes(self.ped + ROW_FORWARD, &row_bytes(f))
+                && mem::write_bytes(self.ped + ROW_UP, &row_bytes(u))
+                && mem::write_bytes(self.ped + POSITION, &mem::pack(pos))
+        };
+        if ok {
+            self.writes += 1;
+            self.last_written = Some(pos);
+        } else {
+            self.failed_writes += 1;
+        }
+    }
+
+    /// e.g. `slot 17: 3600 writes, 12 put back (0.3%, avg 4.1 m, max 9.0 m), 0 failed`.
+    pub fn report(&self) -> String {
+        let pct = if self.writes > 1 { 100.0 * self.putbacks as f64 / (self.writes - 1) as f64 } else { 0.0 };
+        let avg = if self.putbacks > 0 { self.putback_sum_m / self.putbacks as f64 } else { 0.0 };
+        format!(
+            "slot {}: {} writes, {} put back ({pct:.1}%, avg {avg:.2} m, max {:.2} m), {} failed",
+            self.slot, self.writes, self.putbacks, self.putback_max_m, self.failed_writes
+        )
+    }
+
+    pub fn putback_pct(&self) -> f64 {
+        if self.writes > 1 { 100.0 * self.putbacks as f64 / (self.writes - 1) as f64 } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_match_the_heading_convention() {
+        let (r, f, u) = rows(0.0);
+        assert_eq!((r, f, u), ([1.0, 0.0, 0.0], [-0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
+        let (r, f, _) = rows(std::f32::consts::FRAC_PI_2);
+        assert!((f[0] + 1.0).abs() < 1e-6 && f[1].abs() < 1e-6, "west: {f:?}");
+        assert!(r[0].abs() < 1e-6 && (r[1] - 1.0).abs() < 1e-6, "right of west is north: {r:?}");
+        // Same convention as RealGame::heading_of (atan2(-fwd.x, fwd.y)).
+        let h = 0.7f32;
+        let (_, f, _) = rows(h);
+        assert!(((-f[0]).atan2(f[1]) - h).abs() < 1e-6);
+    }
+
+    #[test]
+    fn drive_writes_and_counts_putbacks() {
+        let mut ped = vec![0u8; 0x100];
+        let at = ped.as_mut_ptr() as usize;
+        ped[0x70..0x80].copy_from_slice(&mem::pack([100.0, 200.0, 5.0]));
+        let mut b = Borrowed::new(3, at);
+        assert_eq!(b.taken_at, [100.0, 200.0, 5.0]);
+        b.drive([10.0, 20.0, 1.0], 0.0);
+        let p = ped_position(at);
+        assert!((p[0] - 10.0).abs() < 1e-4 && (p[1] - 20.0).abs() < 1e-4);
+        // A small AI step: no put-back.
+        ped[0x70..0x80].copy_from_slice(&mem::pack([10.02, 20.0, 1.0]));
+        b.drive([10.1, 20.0, 1.0], 0.0);
+        // The game snaps it 5 m away: a put-back.
+        ped[0x70..0x80].copy_from_slice(&mem::pack([15.1, 20.0, 1.0]));
+        b.drive([10.2, 20.0, 1.0], 0.0);
+        assert_eq!((b.writes, b.putbacks), (3, 1));
+        assert!((b.putback_max_m - 5.0).abs() < 1e-3);
+        assert!(b.report().contains("1 put back (50.0%"), "{}", b.report());
+        drop(ped);
+    }
+}
