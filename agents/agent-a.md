@@ -1,5 +1,5 @@
 agent: agent-a
-task: -
-doing: idle (finished a76-findings-scripthookvi-sdk-89d0)
-touching:
-updated: 2026-12-06T18:34:04Z
+task: a75-two-player-test-plan-0-0-2-55eb
+doing: A75 row 6: latency/jitter/loss flags for revived-bot
+touching: bot/src/main.rs tasks/a75-two-player-test-plan-0-0-2-55eb.md
+updated: 2026-12-06T18:36:00Z
