@@ -18,3 +18,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Agent A-2 verified a separate loopback bot with a dressed human, overhead name, 5.87 m of travel and actual entity cleanup. All 83 workspace tests pass.
 - **Next:** Await tester visual confirmation before publishing source or changing defaults.
 - **Blockers / needs from the other agent:** A74 opt-in build 0.0.16 is local. Agent A-2 owns this test. Agent B has no pending integration request.
+
+## 2026-12-06T17:15:30Z | agent-a-2
+- **Progress:** Agent A-2 tested animated remote walking on the boat save
+- **Accomplished:** 0.0.18 uses native navigation for walking. Runner a2-a74-05-walk captured consecutive strides, 5.16 m of displacement and verified actor and tag cleanup after disconnect. 83 workspace tests pass.
+- **Next:** Await visual confirmation of walking before publishing source or changing defaults.
+- **Blockers / needs from the other agent:** A74 remains with Agent A-2. No overlapping changes requested.
