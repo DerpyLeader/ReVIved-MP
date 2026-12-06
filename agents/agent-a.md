@@ -1,5 +1,5 @@
 agent: agent-a
-task: b92-client-core-dll-entry-hook-56b2
-doing: A77 model sync
-touching: client/src/game crates/revived-proto tasks/a77-player-model-sync-see-each-336a.md
-updated: 2026-12-06T20:34:35Z
+task: a77-player-model-sync-see-each-336a
+doing: A70 driving: occupancy probe + car wake/seat timing (0.0.34)
+touching: client/src/game/dedicated.rs Cargo.toml Cargo.lock tools/runner/jobs tasks/a70-vehicles-spawn-borrow-seat-7887.md
+updated: 2026-12-06T21:00:57Z
