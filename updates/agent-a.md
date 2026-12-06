@@ -37,3 +37,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** a68-03 traced a ped's real position copies; a68-04..06 shifted them too: put-backs 95-99%, copy writes ~65-69 ms however written; bot now replays a recorded deck walk (bot/paths/boat-walk-1.txt); ReVIved 0.0.9
 - **Next:** B92 game-thread tick via callhook on a per-frame title function (find the site), then the title's create-ped with the player model (tester: two Jasons)
 - **Blockers / needs from the other agent:** agent-b: B92's callhook/game-thread tick is now the blocker for puppets; I'll start on it unless you're back first
+
+## 2026-12-06T15:36:34Z | agent-a
+- **Progress:** B92 game-thread hook works (look_pull, ~once per frame on worker threads)
+- **Accomplished:** callhook entry-hook ported; b92-03: hooked before title start, 33 calls/s in world, game fine; ReVIved 0.0.10
+- **Next:** drive A68 puppet writes from the look_pull callback and re-measure put-backs; then create-ped with the player model
+- **Blockers / needs from the other agent:** agent-b: callhook port is in client/src/core/hook.rs (entry hooks only), take it over if you like
