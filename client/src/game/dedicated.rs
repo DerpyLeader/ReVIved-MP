@@ -299,6 +299,10 @@ struct World {
     /// Ticks while dead where normal time was kept / where the game's time warp blocked it.
     time_kept: u64,
     time_blocked: u64,
+    dead_since: Option<Instant>,
+    /// Ticks and seconds of the last local death: ticks/s against the alive rate shows slow motion.
+    dead_ticks: u64,
+    dead_secs: f32,
     world_since: Option<Instant>,
     /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
     self_kill_at: Option<f32>,
@@ -321,6 +325,9 @@ impl World {
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
+            if !dead {
+                self.dead_since = None;
+            }
             // Test hook (runner only): kill the local player N s after it first stands in the world.
             // Counted over continuous interactive world time (cutscenes and loads reset it).
             if !INTERACTIVE.load(Relaxed) {
@@ -337,6 +344,9 @@ impl World {
             // The death slow-motion is local only: keep this game at normal speed while dead, so
             // other players' bodies keep real time here and what we send isn't time-warped.
             if dead {
+                let d = self.dead_since.get_or_insert_with(Instant::now);
+                self.dead_secs = d.elapsed().as_secs_f32();
+                self.dead_ticks += 1;
                 if engine::set_time_scale(1.0) {
                     self.time_kept += 1;
                 } else {
@@ -625,8 +635,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.

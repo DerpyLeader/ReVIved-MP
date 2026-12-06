@@ -35,3 +35,8 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
   is dead the tick holds the time scale at 1.0 (counts kept/blocked), so remote bodies keep real time on the dying player's PC
   and nothing time-warped is sent. Remote kills use CPed::SetHealth on a non-player ped (no player death cam, no slow-mo).
   a74-15 kills the local player (test-only REVIVED_TEST_SELF_KILL_AT) to check both, with the bot logging peer DEAD/alive.
+- 2026-12-06T19:58Z (agent-a, A-1): a74-15 (0.0.26): local kill worked; set_time_scale(1.0) accepted every dead tick
+  (time_kept 44, blocked 0) **but** the tick ran ~5.8/s while dead vs ~28/s alive, so slow motion likely still applied
+  (something re-applies it per frame). Bigger bug: the death camera made in_world false, so **nothing was sent while dead**
+  (91–99 s); the bot saw "dead" for 0.4 s only after the respawn. 0.0.27: session keeps sending (and keeps others' bodies)
+  while the local player is dead; dead_ticks/dead_secs logged to measure slow motion. Job a74-16.

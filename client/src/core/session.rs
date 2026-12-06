@@ -229,11 +229,16 @@ impl Session {
             self.puppet_retry_us.remove(&id);
         }
         self.in_world = game.in_world();
-        if !self.in_world {
+        // The death camera isn't the gameplay camera, so in_world is false while the local player is
+        // dead. Keep sending (others must see the death for as long as it lasts) and keep the
+        // others' bodies (A74).
+        let local = game.local_state();
+        let dead = local.is_some_and(|s| s.has(revived_proto::flags::DEAD));
+        if !self.in_world && !dead {
             self.views.clear();
             return out;
         }
-        self.local = game.local_state();
+        self.local = local;
         self.camera = game.camera();
         if self.phase == Phase::Joined {
             if let Some(s) = self.local {
