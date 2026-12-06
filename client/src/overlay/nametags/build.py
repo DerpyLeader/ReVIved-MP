@@ -4,7 +4,7 @@
 Needs haxe 4.3 and DejaVuSans-Bold.ttf (Debian/Ubuntu: apt install haxe fonts-dejavu-core).
 Compiles an uncompressed SWF 10, drops SetBackgroundColor (the movie must stay see-through),
 puts the GFx exporter-info tag (1000) of the previous tags.gfx in front and writes the "GFX"
-signature, as the original A-2 build had.
+signature, as the original A-2 build had. With the old Main.hx this reproduces A-2's tags.gfx byte for byte.
 
     python3 client/src/overlay/nametags/build.py
 """
@@ -50,7 +50,10 @@ def main():
         shutil.copy(os.environ.get("NAMETAG_FONT", FONT), os.path.join(tmp, "DejaVuSans-Bold.ttf"))
         swf = os.path.join(tmp, "tags.swf")
         subprocess.run(["haxe", "-main", "Main", "-swf", swf, "-swf-version", "10",
-                        "-D", "swf-header=1920:1080:30:000000", "-D", "no-swf-compress"],
+                        "-D", "swf-header=1920:1080:30:000000", "-D", "no-swf-compress",
+                        # Declares playerTag/joinAlert/debugMenu on the root class: the game's AS3 root
+                        # is sealed, so assigning undeclared properties throws and main() never finishes.
+                        "--macro", "addMetadata('@:build(TagBuild.fields())', 'flash.Boot')"],
                        cwd=tmp, check=True)
         data = open(swf, "rb").read()
     if data[:3] != b"FWS":
