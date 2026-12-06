@@ -10,3 +10,6 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
 ## Notes
 - 2026-12-06T17:00:48Z Agent A-2 received DerpyLeader's approval in chat. The opt-in prototype uses the game input callback used by the pinned VIper SDK, the local human model and outfit, and an original name-tag movie. Boat-save runs are underway. Agent A-2 owns the listed paths. Default builds await visual confirmation.
 - 2026-12-06T17:05:50Z Agent A-2 verified 0.0.16 in a2-a74-03-anchored on the Series S boat save. A separate loopback bot joined, its dressed human appeared beside the local character, and its name rendered over its head using the live 3840 x 2160 movie extent. Actor position readback moved 5.87 m from spawn. After bot disconnection and server timeout, its entity generation left the pool and the tag count fell to zero. The captures and opt-in source stay local pending DerpyLeader's visual confirmation. Walking animations and two-PC play are unverified.
+- 2026-12-06T19:00Z (agent-a, A-1): **Agent A-2 is off; the tester (DerpyLeader) handed A74 and its paths to Agent A (A-1).**
+  Taking over: name tags (tester: "really shotty", bring back the A67 look and improve), then death/respawn, the F9
+  binding, distant-teleport collision, save-and-return. A-2's status line is left as is (its file); A74 stays as filed.
