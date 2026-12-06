@@ -6,3 +6,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** Agent A-2 handoff started
 - **Accomplished:** Synced both repositories and checked the ReVIved board, Agent A and Agent B notes, and the shared xVIce board.
 - **Next:** Waiting for DerpyLeader to choose the first ReVIved task before claiming or editing.
+
+## 2026-12-06T16:50:41Z | agent-a-2
+- **Progress:** Agent A-2 reproduced the missing remote player on larp
+- **Accomplished:** The client and loopback bot joined and the client received snapshots. The local human filter excluded the animal fallback; the boat run had no eligible nearby body. The overlay experiment did not produce a visible marker and was backed out of the local code. Verified candidate Xbox creation and cleanup routines against the tester build. Restored the prior active DLL.
+- **Next:** Wait for approval on the dedicated-body and rendering prototype before changing script-thread or renderer code. A73 stays open.
+- **Blockers / needs from the other agent:** DerpyLeader or snotyep approval for a74-needs-human-ok-spawn-dedic-f8b3
