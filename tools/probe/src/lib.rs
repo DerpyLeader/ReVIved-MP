@@ -27,6 +27,11 @@
 //!   memory: it stays on the PC; only the offsets found from it go in git). Format: see `SNAP_*`.
 //! - title-main: start address inside larp.exe and a 1 MiB reserve (probe run 1: reserve alone matched driver
 //!   threads too).
+//!
+//! 0.0.3: `phase` is strict (runner job a66-01: a non-zero position already showed on the loading screen and in a
+//! cutscene): `loading` (no ped/position), `paused` (front end or any pause flag), `cutscene` (the dominant camera
+//! director isn't the gameplay director), `in_world` (none of those, and engine time moving). Snapshots only in
+//! `in_world`.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -49,7 +54,7 @@ use windows_sys::Win32::System::Threading::{
     CreateThread, GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId,
 };
 
-const VERSION: &str = "revived-probe 0.0.2 (A65/A66, read-only, no hooks)";
+const VERSION: &str = "revived-probe 0.0.3 (A65/A66, read-only, no hooks)";
 
 /// RVAs at the preferred base 0x140000000 (docs/game-facts.md; larp's mousehook.rs, vehicle.rs, mapmouse.rs).
 const LOCAL_PLAYER: usize = 0x0ab5_6e38;
@@ -493,6 +498,9 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
     let mut last_written = Instant::now() - Duration::from_secs(60);
     let mut sites_again = false;
     let mut in_world = false;
+    let mut phase = "loading";
+    let mut last_phase = "loading";
+    let mut last_time: Option<u32> = None;
     while mapped_at.elapsed() < Duration::from_secs(seconds) {
         if !sites_again && mapped_at.elapsed() > Duration::from_secs(60) {
             sites_again = true;
@@ -517,10 +525,30 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
             if director == 0 { "0".to_owned() } else { format!("{director:#x}") },
             render_state.map_or("-".to_owned(), |v| v.to_string()),
         );
-        if !in_world && pos.is_some_and(|p| p.iter().any(|v| v.abs() > 1.0)) {
-            in_world = true;
-            log(format!("first non-zero player position {:.1} s after map", mapped_at.elapsed().as_secs_f64()));
+        let gameplay = read_u64(base + CAM_GAMEPLAY_DIRECTOR).unwrap_or(0) as usize;
+        let has_pos = pos.is_some_and(|p| p.iter().any(|v| v.abs() > 1.0));
+        let paused = flags.iter().any(|f| f != "0");
+        let moving = match (time, last_time) {
+            (Some(t), Some(l)) => t > l,
+            _ => false,
+        };
+        last_time = time;
+        phase = if !has_pos {
+            "loading"
+        } else if paused {
+            "paused"
+        } else if director != 0 && gameplay != 0 && director != gameplay {
+            "cutscene"
+        } else if moving {
+            "in_world"
+        } else {
+            "paused"
+        };
+        if phase != last_phase {
+            log(format!("phase {last_phase} -> {phase} at {:.1} s after map", mapped_at.elapsed().as_secs_f64()));
+            last_phase = phase;
         }
+        in_world = phase == "in_world";
         // A line when something changed (positions rounded to the metre), and at least every 5 s.
         let key = format!(
             "{ped:x}{:?}{flags:?}{director:x}{render_state:?}",
@@ -534,7 +562,7 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
         if let Some(path) = &status_path {
             let text = format!(
                 "probe={VERSION}\nphase={}\nseconds_since_map={:.1}\nengine_ms={}\nped={ped:#x}\npos={}\nfrontend={}\nuser_pause={}\nmenu_pause={}\nsys_pause={}\ndominant_director={director:#x}\nrender_state={}\n",
-                if in_world { "in_world" } else { "loading" },
+                phase,
                 mapped_at.elapsed().as_secs_f64(),
                 time.map_or("?".to_owned(), |t| t.to_string()),
                 pos.map_or("-".to_owned(), |p| format!("{:.2},{:.2},{:.2}", p[0], p[1], p[2])),

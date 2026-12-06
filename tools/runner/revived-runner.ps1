@@ -14,6 +14,12 @@
 #   5. stops larp after the job's world time (or its cap), writes runner\results\<id>\result.json and moves
 #      the job file to runner\done\.
 #
+# 0.2.0: job "saves_from" (a folder holding 0009000000000001\, or a .zip of it, under Downloads: the job's saves
+# are replaced by a copy of it),
+# job "mods" (the revived-*.dll names to keep in Larp\mods; other revived-*.dll are moved to Larp\mods-off\,
+# never deleted), self-update (a new script in runner\update\ replaces this one between jobs; the old one is
+# kept in runner\old\) and a STOP file left from before is cleared at start.
+#
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
 #
@@ -24,11 +30,12 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.1.0 (A69)'
+$Version = 'revived-runner 0.2.0 (A69)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
 $LarpExe = Join-Path $Larp 'bin\larp.exe'
+$Downloads = Split-Path -Parent (Split-Path -Parent $Root)   # ...\Downloads (saves_from must be under it)
 foreach ($d in @($Queue, $Done, $Results)) { New-Item -ItemType Directory -Force $d | Out-Null }
 
 function Say([string]$m) {
@@ -153,9 +160,48 @@ function Run-Job($jobFile) {
         $result.mods += [ordered]@{ name = $m.Name; sha256 = (Hash $m.FullName) }
     }
 
-    # The job's own copy of the tester's saves.
+    # The job's own copy of the tester's saves, or of the job's saves_from.
     $data = Join-Path $out 'data'
     Copy-Item -LiteralPath $DataBase -Destination $data -Recurse -Force
+    if ($job.saves_from) {
+        $src = [string]$job.saves_from
+        if (-not ($src.StartsWith($Downloads, [StringComparison]::OrdinalIgnoreCase))) { throw "saves_from must be under $Downloads" }
+        $saves = Join-Path $data '7952987A\saves'
+        Remove-Item -LiteralPath $saves -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force $saves | Out-Null
+        if ($src -match '\.zip$') {
+            # A zip of the 0009000000000001 folder (as the tester keeps saves): read, never changed.
+            if (-not (Test-Path -LiteralPath $src)) { throw "saves_from: no $src" }
+            Expand-Archive -LiteralPath $src -DestinationPath $saves -Force
+            if (-not (Test-Path -LiteralPath (Join-Path $saves '0009000000000001'))) { throw "saves_from: $src has no 0009000000000001 folder" }
+        } else {
+            if ((Split-Path -Leaf $src) -ne '0009000000000001') { $src = Join-Path $src '0009000000000001' }
+            if (-not (Test-Path -LiteralPath $src)) { throw "saves_from: no $src" }
+            Copy-Item -LiteralPath $src -Destination $saves -Recurse -Force
+        }
+        $result.saves_from = $src
+        Say "job ${id}: saves from $src"
+    }
+    # Only the job's mods active: other revived-*.dll go to Larp\mods-off\ (moved, never deleted).
+    if ($job.mods) {
+        $keep = @($job.mods | ForEach-Object { [string]$_ })
+        $off = Join-Path $Larp 'mods-off'; New-Item -ItemType Directory -Force $off | Out-Null
+        foreach ($m in @(Get-ChildItem -LiteralPath (Join-Path $Larp 'mods') -Filter 'revived-*.dll' -File -ErrorAction SilentlyContinue)) {
+            if ($keep -notcontains $m.Name) { Move-Item -LiteralPath $m.FullName -Destination (Join-Path $off $m.Name) -Force; Say "mods: $($m.Name) moved to mods-off" }
+        }
+        foreach ($k in $keep) {
+            $p = Join-Path (Join-Path $Larp 'mods') $k
+            if (-not (Test-Path -LiteralPath $p)) {
+                $o = Join-Path $off $k
+                if (Test-Path -LiteralPath $o) { Move-Item -LiteralPath $o -Destination $p -Force; Say "mods: $k moved back from mods-off" }
+                else { throw "mods: $k is in neither Larp\mods nor Larp\mods-off" }
+            }
+        }
+        $result.mods = @()
+        foreach ($m in @(Get-ChildItem -LiteralPath (Join-Path $Larp 'mods') -File -ErrorAction SilentlyContinue)) {
+            $result.mods += [ordered]@{ name = $m.Name; sha256 = (Hash $m.FullName) }
+        }
+    }
 
     # larp's switches as launch.ps1 sets them (Series S), nothing from this shell.
     $gameDir = (Get-Content (Join-Path $Larp 'game-dir.txt') -TotalCount 1).Trim()
@@ -246,6 +292,22 @@ function Run-Job($jobFile) {
 }
 
 Remove-Item -LiteralPath (Join-Path $Root 'PAUSED.txt') -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $Root 'STOP') -ErrorAction SilentlyContinue
+
+# Self-update between jobs: runner\update\revived-runner.ps1 replaces this script (old copy in runner\old\),
+# then a new window starts it and this one exits.
+function Check-Update {
+    $new = Join-Path $Root 'update\revived-runner.ps1'
+    if (-not (Test-Path -LiteralPath $new)) { return }
+    $me = Join-Path $Root 'revived-runner.ps1'
+    $oldDir = Join-Path $Root 'old'; New-Item -ItemType Directory -Force $oldDir | Out-Null
+    Copy-Item -LiteralPath $me -Destination (Join-Path $oldDir ('revived-runner-{0}.ps1' -f (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss'))) -Force
+    Move-Item -LiteralPath $new -Destination $me -Force
+    Say "self-update: new revived-runner.ps1 in place (SHA-256 $(Hash $me)); restarting"
+    Set-Status 'restarting'
+    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "`"$(Join-Path $Root 'START-RUNNER.cmd')`"" -WorkingDirectory $Root
+    exit
+}
 if (-not (Test-Path -LiteralPath $DataBase)) {
     Copy-Item -LiteralPath (Join-Path $Larp 'data') -Destination $DataBase -Recurse -Force
     Say "saves snapshot: $(Join-Path $Larp 'data') copied to $DataBase (jobs start from copies of it)"
@@ -254,6 +316,7 @@ Say "$Version started; larp $LarpExe; queue $Queue"
 while ($true) {
     if (Test-Path -LiteralPath (Join-Path $Root 'STOP')) { Say 'STOP file: exiting'; Set-Status 'stopped'; break }
     if (Test-Path -LiteralPath (Join-Path $Root 'PAUSED.txt')) { Set-Status 'paused'; Start-Sleep -Seconds 10; continue }
+    Check-Update
     if ((Get-LarpProcs).Count -gt 0) { Set-Status 'waiting_tester_playing'; Start-Sleep -Seconds 15; continue }
     $next = Get-ChildItem -LiteralPath $Queue -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
     if (-not $next) { Set-Status 'idle'; Start-Sleep -Seconds 10; continue }
