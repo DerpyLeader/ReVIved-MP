@@ -1,8 +1,8 @@
 title: A70 Vehicles: spawn/borrow, seat puppet (M3)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T20:38:47Z
 
 ## Details
 Lane A, M3. Vehicles: model, transform, velocities, spawn/borrow, seat the puppet. Depends on: A68.
