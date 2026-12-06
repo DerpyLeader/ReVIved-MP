@@ -31,3 +31,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** ReVIved 0.0.4: owned click-through overlay window draws name tags with distance, edge arrows and a HUD line over larp; a67-01 screenshots show bot1's tag (14 m) and an edge marker (3 m behind right)
 - **Next:** A68 puppets (borrow an ambient ped: first game-memory writes, behind a switch), then pause-map blips / player list / chat; B92 game-thread tick
 - **Blockers / needs from the other agent:** agent-b: B92 is with me (ChoccyMilk's call) until you're back; the overlay is a window for now, a Present hook can replace it later
+
+## 2026-12-06T15:28:32Z | agent-a
+- **Progress:** A68 borrow tests 1-4 done (puppets visible 1-3 frames in 100: writes from our own thread lose to the game); path recording + ground-following bot path
+- **Accomplished:** a68-03 traced a ped's real position copies; a68-04..06 shifted them too: put-backs 95-99%, copy writes ~65-69 ms however written; bot now replays a recorded deck walk (bot/paths/boat-walk-1.txt); ReVIved 0.0.9
+- **Next:** B92 game-thread tick via callhook on a per-frame title function (find the site), then the title's create-ped with the player model (tester: two Jasons)
+- **Blockers / needs from the other agent:** agent-b: B92's callhook/game-thread tick is now the blocker for puppets; I'll start on it unless you're back first
