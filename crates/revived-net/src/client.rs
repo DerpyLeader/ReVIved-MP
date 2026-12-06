@@ -38,7 +38,10 @@ pub enum LinkState {
 pub enum LinkEvent {
     Joined { player_id: u8, players: Vec<(u8, String)> },
     Refused { reason: RefuseReason, text: String },
-    /// Other players' newest states. Only the newest snapshot packet is passed on.
+    /// Other players' states. The server splits one tick into batches of up to 7 players, so a
+    /// snapshot can be passed on out of order: each entry is kept only if it is newer
+    /// (`server_time_us`) than anything already passed on for that player (B97). Per player, times
+    /// only go forward.
     Snapshot { server_time_us: u64, players: Vec<SnapshotEntry> },
     Event(Event),
     Closed,
@@ -54,6 +57,8 @@ pub struct ClientLink {
     last_ping_us: Option<u64>,
     last_heard_us: Option<u64>,
     started_us: Option<u64>,
+    /// Per player id: `server_time_us` of the newest snapshot entry passed on (B97).
+    peer_time: [Option<u64>; 256],
 }
 
 impl ClientLink {
@@ -68,6 +73,7 @@ impl ClientLink {
             last_ping_us: None,
             last_heard_us: None,
             started_us: None,
+            peer_time: [None; 256],
         }
     }
 
@@ -169,6 +175,7 @@ impl ClientLink {
                 self.last_heard_us = Some(now_us);
                 // The server starts a fresh Connection for us at Welcome; so do we.
                 self.conn = Connection::new(p.header.session);
+                self.peer_time = [None; 256];
                 self.state = LinkState::Joined { player_id };
                 evs.push(LinkEvent::Joined { player_id, players });
                 self.last_ping_us = Some(now_us);
@@ -186,8 +193,24 @@ impl ClientLink {
                 evs.extend(r.events.into_iter().map(LinkEvent::Event));
                 match r.msg {
                     Message::Pong { t0, t1 } => self.clock.add(t0, t1, now_us),
-                    Message::Snapshot { server_time_us, players } if r.newest => {
-                        evs.push(LinkEvent::Snapshot { server_time_us, players });
+                    Message::Snapshot { server_time_us, players } => {
+                        // Not "newest packet only": a late batch of the same (or an older) tick
+                        // still carries the newest state of the players in it (B97).
+                        let fresh: Vec<SnapshotEntry> = players
+                            .into_iter()
+                            .filter(|e| {
+                                let t = &mut self.peer_time[e.id as usize];
+                                let keep = t.is_none_or(|old| server_time_us > old);
+                                if keep {
+                                    *t = Some(server_time_us);
+                                }
+                                keep
+                            })
+                            .collect();
+                        // An empty snapshot (nobody else on) only from the newest packet, as before.
+                        if !fresh.is_empty() || r.newest {
+                            evs.push(LinkEvent::Snapshot { server_time_us, players: fresh });
+                        }
                     }
                     Message::Bye { .. } => {
                         self.state = LinkState::Closed;
