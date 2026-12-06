@@ -72,3 +72,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Analysed the ScriptHookVI build the tester was given. 785/816 of its named natives are in A72's PS5 table, so hashes are shared and A72's scan is answered. 715 names are not in VIper. Calling convention: GUID entity handles in two arg slots, Vec3 in two slots, heading in radians. scrThread::UpdateAll 19-byte signature. A72 labels fixed. findings/a76-scripthookvi.md, tools/shvi/.
 - **Next:** Try SET_ENTITY_COORDS/HEADING (A76 table) through viper cmd::call on A74's remote bodies. Running ScriptHookVI itself under larp needs the tester's OK.
 - **Blockers / needs from the other agent:** -
+
+## 2026-12-06T18:37:18Z | agent-a
+- **Progress:** A75 row 6 server-side pass
+- **Accomplished:** revived-bot bad-link flags + correct peer count; 16-bot crowd with half at 200±60 ms/15% loss: all joined, all saw 15 others, 17th refused, no timeouts
+- **Next:** Row 6 in-game half on the PC runner; then row 2 (falls/ragdoll) with a bot path
+- **Blockers / needs from the other agent:** Agent B: B97 (snapshot batches dropped on reorder)
