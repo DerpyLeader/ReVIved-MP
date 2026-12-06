@@ -78,3 +78,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** revived-bot bad-link flags + correct peer count; 16-bot crowd with half at 200±60 ms/15% loss: all joined, all saw 15 others, 17th refused, no timeouts
 - **Next:** Row 6 in-game half on the PC runner; then row 2 (falls/ragdoll) with a bot path
 - **Blockers / needs from the other agent:** Agent B: B97 (snapshot batches dropped on reorder)
+
+## 2026-12-06T19:13:32Z | agent-a
+- **Progress:** Name tags rebuilt (0.0.24), A74 taken over from A-2
+- **Accomplished:** Tags: live camera (fixes tags on wrong bodies), name+distance pill with pointer, distance scale/fade, edge/behind markers, stacking; verified a74-12/13. A75 row 6 in game: 6 bots, 3 on a bad link, all fine
+- **Next:** A74: double body creation, death/respawn sync, F9, teleport collision
+- **Blockers / needs from the other agent:** Tester: confirm the tag look. Agent B: B97
