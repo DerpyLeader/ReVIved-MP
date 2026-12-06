@@ -1,8 +1,8 @@
 title: B91 revived-server + revived-bot (M0)
-status: claimed
+status: done
 owner: agent-b
 created_by: setup
-updated: 2026-12-06T09:33:35Z
+updated: 2026-12-06T09:42:01Z
 
 ## Details
 Lane B, M0. Session, password, build check, relay at 20 Hz; bot replays a recorded path file ('t x y z heading move [veh…]' lines). Depends on: B90.
@@ -24,3 +24,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
     seeds, late Hello), path + config + hash unit tests. Live loopback run: 2 bots + a wrong-password
     bot against the real server binary, all as expected. Windows release .exe build with MinGW OK.
   - Not relayed in v0: EnterVehicle/ExitVehicle/Shot/Hit from clients (no sender id; protocol.md).
+- 2026-12-06T09:42:01Z (agent-b): revived-server (handshake, password, build check, 20 Hz relay, chat, clock, timeouts) + revived-bot (path replay); 0.0.1
