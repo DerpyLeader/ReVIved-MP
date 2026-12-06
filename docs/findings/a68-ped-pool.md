@@ -84,3 +84,21 @@ tick runs on its own thread, so this didn't slow the game, but it cut writes to 
   pulled between our position and the game's. It's the first visible effect of a puppet write.
 - **a68-06 (0.0.9):** copy writes use a plain store after a `VirtualQuery` check (committed plain read-write pages only,
   otherwise skipped), so all copies can keep up at 60 Hz.
+
+## Borrow test 4 (runner job a68-06, 2026-12-06 15:28 UTC, ReVIved 0.0.9) and where this leaves borrowing
+- The plain store (`write_fast`, VirtualQuery: committed PAGE_READWRITE) was taken for every copy (5,260 written, none
+  refused). Even so, the copies **still cost ~69 ms per drive**: so it's not WriteProcessMemory. Something makes
+  every touch of those pages from our thread slow (a guess, not checked: larp watching or migrating them).
+  Put-backs 99%, avg 8.6 m.
+- **The tester saw it (15:26 UTC):** the borrowed ped (sometimes an animal: the pool holds animals too) shows at the
+  puppet's spot for 1–3 frames out of ~100, and is "super glitchy".
+- **Conclusion: driving a borrowed ped by writing memory from our own thread doesn't work.** Our writes do reach the
+  picture now and then, so the data is right. What's wrong is the timing and who wins the frame.
+- **Next, in order:**
+  1. **Game-thread tick (B92 remainder):** a callhook on a once-per-frame title function. Writes then land between the
+     game's update and its render on every frame, instead of racing it from outside. Needs the per-frame site (A66).
+  2. **Ped creation (A68 step 3):** find the title's create-ped function and call it on the game thread with the
+     player's model. The tester asked for exactly this (15:27 UTC: "grab the jason model maybe and just have two jasons").
+     Changing a borrowed ped's model in memory won't work: a model change needs the game to load and rebuild the ped.
+  3. Until then, skip non-human pool entries when borrowing (animals).
+- `REVIVED_PUPPETS` stays off by default; nothing changes for a normal drop-in.

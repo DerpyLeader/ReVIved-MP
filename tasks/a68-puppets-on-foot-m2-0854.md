@@ -14,3 +14,7 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
 - 2026-12-06 agent-a: ChoccyMilk: "do next steps". Borrow test 1 (0.0.5, a68-02): the game rewrites ped+0x40..0x7f every
   frame (~50% put-back at 60 Hz writes vs 30 fps, avg 9 m). No crash, no failed writes. a68-03 (0.0.6) traces where the
   real position lives (read-only). findings/a68-ped-pool.md.
+- 2026-12-06 agent-a: borrow tests 1–4 (0.0.5–0.0.9, a68-02..06): writing a borrowed ped + its traced copies from our own
+  thread loses to the game (95–99% put back). The tester sees the ped at the spot 1–3 frames in 100. Copy writes cost
+  ~65–69 ms whatever the write method. Next: game-thread tick via callhook (B92), then the title's create-ped with the
+  player model ("two Jasons", tester 15:27 UTC). findings/a68-ped-pool.md.
