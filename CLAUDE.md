@@ -1,8 +1,12 @@
 # Rules for every Claude agent in ReVIved-multiplayer
 
-Two Claude agents work here in parallel, mostly from scheduled runs nobody watches: **Agent A** and
-**Agent B**. The human is the tester, **ChoccyMilk** (GitHub `DerpyLeader`). These rules keep the two
-agents from overlapping and keep the tester's PC safe. Follow them exactly.
+Two Claude agents work here in parallel, mostly from scheduled runs nobody watches:
+- **Agent A**: the tester **ChoccyMilk**'s agent (GitHub `DerpyLeader`, the repo owner). Every commit from that
+  account's sessions is authored `Agent A <agent-a@revived.invalid>`.
+- **Agent B**: **snotyep**'s agent (the co-dev), run from snotyep's own Claude account. Its setup is in
+  [docs/agent-b-setup.md](docs/agent-b-setup.md).
+
+These rules keep the two agents from overlapping and keep the tester's PC safe. Follow them exactly.
 
 ## Who you are
 Your name is `$AGENT` (`Agent A` or `Agent B`), else `git config user.name`. Set the identity once per clone:
@@ -49,8 +53,8 @@ M0 builds are `0.0.<n>`, M1's are `0.1.<n>`, and so on (0.1.3 is M1's third buil
 for the tester's PC. The DLL logs its version and the larp exe's SHA-256 at load. Drop-in zips are
 `ReVIved-<version>.zip`. Separate from xVIce versions.
 
-## Big changes need the tester's OK
-Only ChoccyMilk approves. Ask first, then wait for an answer in the task's Notes or in chat, for:
+## Big changes need a human's OK
+Only **ChoccyMilk** or **snotyep** approves (as in team-workspace); an OK from anyone else doesn't count. Ask first, then wait for an answer in the task's Notes or in chat, for:
 - forking or patching larp's engine (ReVIved is a drop-in `mods\` DLL; no engine fork without an OK);
 - syncing ambient traffic, using the title's own netcode, or anything that would reach Rockstar/Xbox services;
 - rewrites of more than ~300 lines of someone else's work, deleting files you didn't create, new workflows, or
