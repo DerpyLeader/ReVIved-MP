@@ -141,3 +141,14 @@ The game started normally with the probe in `mods\` (larp: "mod loaded mod_name=
   rely on them.
 - **The title runs:** engine time starts counting 20 s after mod load. The player ped was still 0 at
   85 s (title screen / shaders compiling). The in-world reads come from a later probe log.
+
+## A69: the bot step on the PC (runner job a69-01-bot-boat, 2026-12-06 14:11 UTC)
+- **Setup:** runner 0.3.0 (it swapped itself in from `runner\update\`). revived-server and revived-bot 0.0.1 come
+  from `runner\bin\revived-0.0.1\` (SHA-256 checked), on 127.0.0.1:7777, beside larp on the boat save with
+  probe 0.0.3.
+- **Server:** started before larp. The bot joined 46.6 s later, as larp reached the world, and stayed in:
+  1 player, 0 bad datagrams, 0 unrelayed events.
+- **Bot:** circled the boat-save spawn (radius ~10 m around -2350, -5528, 7) for 60 s: 1,200 snapshots
+  (20 Hz), round trip 2.1–2.5 ms, at most 1 packet unacked.
+- **What's missing:** the game itself doesn't join yet, because the client DLL (B92) isn't in. That's M1's first
+  real run.

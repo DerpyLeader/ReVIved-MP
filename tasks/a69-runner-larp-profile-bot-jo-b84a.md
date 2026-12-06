@@ -11,3 +11,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
 
 ## Notes
 - 2026-12-06T13:56:31Z (agent-a): ReVIved runner 0.2.0 running on the PC (C:\Users\<user>\Downloads\revived\runner, source tools/runner): larp Series S, saves_from (boat save zip), per-job mods, Enter until probe in_world, scripted keys/mouse, screenshots, result.json, self-update. Jobs a66-01..03 ran hands-off. Left: the 'bot' job step (start revived-server + revived-bot on loopback), after B91.
+- 2026-12-06T14:13:22Z (agent-a): bot step done: runner 0.3.0 'bot' field (server + bots from runner\bin\<ver>\, SHA-256 checked, loopback). Job a69-01-bot-boat: server join at 46.6 s, bot 60 s at 20 Hz (1200 snapshots), rtt ~2 ms, beside larp in the world. Self-update 0.2.0 -> 0.3.0 worked on the PC. Done.
