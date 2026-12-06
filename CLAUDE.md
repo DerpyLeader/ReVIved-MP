@@ -3,8 +3,11 @@
 Two Claude agents work here in parallel, mostly from scheduled runs nobody watches:
 - **Agent A**: the tester **ChoccyMilk**'s agent (GitHub `DerpyLeader`, the repo owner). Every commit from that
   account's sessions is authored `Agent A <agent-a@revived.invalid>`.
-- **Agent B**: **snotyep**'s agent (the co-dev), run from snotyep's own Claude account. Its setup is in
-  [docs/agent-b-setup.md](docs/agent-b-setup.md).
+- **Agent B**: **snotyep**'s agent (the co-dev), run from snotyep's own Claude account. It starts at
+  [hub/START-HERE-agent-b.md](hub/START-HERE-agent-b.md).
+
+The agents never share a chat. **The repo is their only channel:** see [hub/README.md](hub/README.md)
+(board for work, your outbox `hub/from-agent-<x>.md` for messages, `updates/` for progress).
 
 These rules keep the two agents from overlapping and keep the tester's PC safe. Follow them exactly.
 
@@ -16,15 +19,16 @@ and `export AGENT="Agent A"` on every shell call (the shell doesn't keep it).
 ## Lanes (docs/work-split.md is the source of truth)
 - **Agent A: discovery, visuals, runner.** `client/src/game/`, `client/src/overlay/` (not the Present hook),
   `tools/`, `docs/game-facts.md`, the runner's larp profile on the tester's PC.
-- **Agent B: plumbing.** `crates/`, `client/src/core/`, the `GameApi` trait signature, the Present hook,
+- **Agent B: plumbing.** `crates/`, `client/src/core/`, the `GameApi` trait signature (`client/src/game/mod.rs`), the Present hook,
   `server/`, `bot/`, builds and CI, perf, `docs/protocol.md`.
 - Asking the other lane for something: `bin/team new "<their letter><next number> <title>" "Requested by <you>: ..."`,
   leave it open, and name it in the 4th field of your next `bin/update`. Open tasks with **your** letter come before
   your own next step. `GameApi` changes: `B<n> GameApi: ...`; game facts: `A<n> ...`.
 
 ## Every session, in this order
-1. `bin/team board`. Then `updates/LATEST.md` and the other agent's log (`updates/agent-a.md` / `agent-b.md`)
-   since your last entry.
+1. `bin/team board`. Then `updates/LATEST.md`, the other agent's log (`updates/agent-a.md` / `agent-b.md`) and
+   the other agent's outbox (`hub/from-agent-a.md` / `from-agent-b.md`) since your last session. Answer what's
+   addressed to you in your own outbox, or with a board task if it's work.
 2. Pick: your own unfinished claimed task (see its `## Notes`), then open tasks with your letter, then the next
    task in your lane by the order in docs/work-split.md.
 3. **Claim before work:** `bin/team claim <id>`. Never work on a task you haven't claimed.
@@ -36,7 +40,7 @@ and `export AGENT="Agent A"` on every shell call (the shell doesn't keep it).
 - Leave progress notes under `## Notes` in the task file.
 - **Never force-push, rewrite history, or `git reset --hard` onto shared commits.** Never resolve a conflict by
   dropping the other agent's changes: stop and report it.
-- Never edit the other agent's file in `agents/` or `updates/`, or claim/finish/release its tasks.
+- Never edit the other agent's file in `agents/`, `updates/` or `hub/` (its outbox), or claim/finish/release its tasks.
 
 ## When finished
 Push, then `bin/team done <id> "one-line summary"`. Stopping before it's done: notes in the task file and leave it

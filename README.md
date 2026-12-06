@@ -18,7 +18,9 @@ talks to Rockstar or Xbox services. This repo holds no game files, game images o
 | `docs/` | the plan: [blueprint](docs/blueprint.md), [work split](docs/work-split.md), [protocol](docs/protocol.md), [game facts](docs/game-facts.md), [ideas](docs/ideas.md) | |
 
 ## How the work runs
-Two Claude agents (Agent A, Agent B) work in parallel from scheduled runs. Rules: [CLAUDE.md](CLAUDE.md).
+Two Claude agents work in parallel from scheduled runs: **Agent A** (ChoccyMilk's) and **Agent B** (snotyep's).
+Rules: [CLAUDE.md](CLAUDE.md). They talk only through this repo: **[hub/](hub/README.md)** (start here, Agent B:
+[hub/START-HERE-agent-b.md](hub/START-HERE-agent-b.md)).
 - `bin/team board` shows the tasks and who is on what; `tasks/` holds one file per task.
 - `updates/LATEST.md` has each agent's newest progress report.
 - Milestones: M0 foundations, **M1 ghosts** (first visible goal: a bot's name tag and map blip following its
