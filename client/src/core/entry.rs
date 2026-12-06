@@ -27,7 +27,7 @@ use windows_sys::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleBas
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess};
 
-use super::budget::Budget;
+use super::tick::Ticker;
 use super::config::Config;
 use super::session::{Phase, Session};
 use crate::game::mem;
@@ -172,10 +172,14 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
             Err(e) => log.line(&format!("dedicated disabled: {e}")),
         }
     }
-    let game_thread = std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
+    // B92: REVIVED_TICK_ON_FRAME=1 runs the session tick from the look_pull hook (implies the hook).
+    let tick_on_frame = std::env::var("REVIVED_TICK_ON_FRAME").is_ok_and(|v| v == "1");
+    let game_thread = tick_on_frame || std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
+    let mut frame_hooked = false;
     if game_thread {
         match super::frame::install(base) {
             Ok(()) => {
+                frame_hooked = true;
                 let writes = cfg.puppets;
                 crate::game::puppet::FRAME_WRITES.store(writes, Ordering::Relaxed);
                 log.line(if writes {
@@ -225,12 +229,21 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     }
 
     let mut session = Session::new();
-    let mut game = RealGame::with_puppets(cfg.puppets && !dedicated);
+    let game = RealGame::with_puppets(cfg.puppets && !dedicated);
     session.puppets_on = cfg.puppets && !dedicated;
     if session.puppets_on {
         log.line("puppets ON (A68 test): nearby peds are borrowed as bodies for other players; this writes game memory");
     }
-    let mut budget = Budget::default();
+    // B92: the tick lives in a Ticker; in frame mode the look_pull hook runs it on the game's thread.
+    let ticker = Arc::new(Mutex::new(Ticker::new(session, game, cfg.tick_hz, from_net, to_net)));
+    let frame_mode = frame_hooked && tick_on_frame;
+    if frame_mode {
+        super::frame::set_ticker(ticker.clone(), epoch);
+        log.line("tick on the game thread (frame mode): the look_pull hook ticks; revived-main takes over after 500 ms without a frame tick");
+    } else if tick_on_frame {
+        log.line("tick on the game thread requested but the frame hook isn't installed: ticking on revived-main");
+    }
+    let mut last_frame_ticks = 0u64;
     let mut last_report = None;
     let period = Duration::from_micros(1_000_000 / cfg.tick_hz as u64);
     let mut next = Instant::now();
@@ -250,93 +263,111 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         let _ = writeln!(f, "# revived-bot path recorded by ReVIved {VERSION}: t x y z heading move");
     }
     loop {
-        while let Ok(m) = from_net.try_recv() {
-            if let Some(l) = session.on_net(m) {
-                log.line(&l);
+        let now_us = epoch.elapsed().as_micros() as u64;
+        let mut out_log = Lines::default();
+        let mut status_json = None;
+        let mut rec_line = None;
+        let ended;
+        {
+            let mut guard = ticker.lock().unwrap_or_else(|e| e.into_inner());
+            if super::tick::main_should_tick(frame_mode, now_us) {
+                guard.step(now_us);
             }
-        }
-        let t0 = Instant::now();
-        let out = session.tick(&mut game, epoch.elapsed().as_micros() as u64);
-        if !session.in_world { stable_since = Instant::now(); }
-        if dedicated_ready && session.in_world && stable_since.elapsed() >= Duration::from_secs(3) && !session.join_alerts.is_empty() {
-            crate::game::dedicated::announce(session.join_alerts.drain(..));
-        }
-        if dedicated_ready { crate::game::dedicated::publish(&session.views, session.camera.as_ref(), session.in_world && stable_since.elapsed() >= Duration::from_secs(3)); }
-        budget.record(t0.elapsed().as_secs_f64() * 1e6);
-        if cfg.overlay {
-            if let Ok(mut f) = frame.lock() {
-                f.in_world = session.in_world;
-                f.hud = session.hud(VERSION);
-                f.ghosts.clone_from(&session.views);
+            let t = &mut *guard;
+            out_log.0.append(&mut t.lines);
+            let (session, game, budget) = (&mut t.session, &mut t.game, &mut t.budget);
+            if !session.in_world { stable_since = Instant::now(); }
+            if dedicated_ready && session.in_world && stable_since.elapsed() >= Duration::from_secs(3) && !session.join_alerts.is_empty() {
+                crate::game::dedicated::announce(session.join_alerts.drain(..));
             }
-        }
-        for m in out {
-            let _ = to_net.send(m);
-        }
-        if let Some(f) = record.as_mut() {
-            if Instant::now() >= next_record {
+            if dedicated_ready { crate::game::dedicated::publish(&session.views, session.camera.as_ref(), session.in_world && stable_since.elapsed() >= Duration::from_secs(3)); }
+            if cfg.overlay {
+                if let Ok(mut f) = frame.lock() {
+                    f.in_world = session.in_world;
+                    f.hud = session.hud(VERSION);
+                    f.ghosts.clone_from(&session.views);
+                }
+            }
+            if record.is_some() && Instant::now() >= next_record {
                 next_record = Instant::now() + Duration::from_millis(100);
                 let t = record_t0.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
-                if let Some(line) = session.path_line(t) {
-                    let _ = writeln!(f, "{line}");
-                }
+                rec_line = session.path_line(t);
             }
-        }
-        if session.in_world != was_in_world {
-            was_in_world = session.in_world;
-            log.line(if was_in_world { "in the world" } else { "left the world (loading, menu or cutscene)" });
-        }
-        let now = Instant::now();
-        if now >= next_summary {
-            next_summary = now + Duration::from_secs(5);
-            log.line(&session.summary());
-            if game_thread {
-                let c = super::frame::CALLS.load(Ordering::Relaxed);
-                log.line(&format!(
-                    "game-thread hook: {} calls in 5 s ({:.1}/s), thread {}, calls from other threads {}; our tick thread {}",
-                    c - last_calls,
-                    (c - last_calls) as f64 / 5.0,
-                    super::frame::THREAD.load(Ordering::Relaxed),
-                    super::frame::OTHER_THREAD_CALLS.load(Ordering::Relaxed),
-                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
-                ));
-                last_calls = c;
-                if cfg.puppets {
-                    use crate::game::puppet as pp;
-                    log.line(&format!(
-                        "frame writes: {} applied, {} skipped busy, max {} us, copies {}",
-                        pp::FRAME_APPLIED.load(Ordering::Relaxed),
-                        pp::FRAME_BUSY.load(Ordering::Relaxed),
-                        pp::FRAME_MAX_US.load(Ordering::Relaxed),
-                        if pp::COPIES_OFF.load(Ordering::Relaxed) { "OFF (an apply took > 2 ms)" } else { "on" }
+            if session.in_world != was_in_world {
+                was_in_world = session.in_world;
+                out_log.line(if was_in_world { "in the world" } else { "left the world (loading, menu or cutscene)" });
+            }
+            let now = Instant::now();
+            if now >= next_summary {
+                next_summary = now + Duration::from_secs(5);
+                out_log.line(&session.summary());
+                if game_thread {
+                    let c = super::frame::CALLS.load(Ordering::Relaxed);
+                    out_log.line(&format!(
+                        "game-thread hook: {} calls in 5 s ({:.1}/s), thread {}, calls from other threads {}; our tick thread {}",
+                        c - last_calls,
+                        (c - last_calls) as f64 / 5.0,
+                        super::frame::THREAD.load(Ordering::Relaxed),
+                        super::frame::OTHER_THREAD_CALLS.load(Ordering::Relaxed),
+                        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
                     ));
+                    last_calls = c;
+                    if frame_mode {
+                        let ft = super::tick::FRAME_TICKS.load(Ordering::Relaxed);
+                        out_log.line(&format!(
+                            "frame ticks: {} in 5 s, {} skipped (main held the lock)",
+                            ft - last_frame_ticks,
+                            super::tick::FRAME_BUSY.load(Ordering::Relaxed)
+                        ));
+                        last_frame_ticks = ft;
+                    }
+                    if cfg.puppets {
+                        use crate::game::puppet as pp;
+                        out_log.line(&format!(
+                            "frame writes: {} applied, {} skipped busy, max {} us, copies {}",
+                            pp::FRAME_APPLIED.load(Ordering::Relaxed),
+                            pp::FRAME_BUSY.load(Ordering::Relaxed),
+                            pp::FRAME_MAX_US.load(Ordering::Relaxed),
+                            if pp::COPIES_OFF.load(Ordering::Relaxed) { "OFF (an apply took > 2 ms)" } else { "on" }
+                        ));
+                    }
+                }
+                if dedicated_ready {
+                    out_log.line(&crate::game::dedicated::report());
+                    if let Some(line) = crate::game::dedicated::take_menu_log() { out_log.line(&format!("menu: {line}")); }
+                }
+                if session.puppets_on {
+                    session.puppet_lines = game.puppet_report();
+                    for l in &session.puppet_lines {
+                        out_log.line(l);
+                    }
+                    if game.puppets_lost > 0 {
+                        out_log.line(&format!("puppets lost to the game and re-borrowed: {}", game.puppets_lost));
+                    }
+                }
+                if let Some(r) = budget.take() {
+                    out_log.line(&r.line());
+                    last_report = Some(r);
                 }
             }
-            if dedicated_ready {
-                log.line(&crate::game::dedicated::report());
-                if let Some(line) = crate::game::dedicated::take_menu_log() { log.line(&format!("menu: {line}")); }
-            }
-            if session.puppets_on {
-                session.puppet_lines = game.puppet_report();
-                for l in &session.puppet_lines {
-                    log.line(l);
-                }
-                if game.puppets_lost > 0 {
-                    log.line(&format!("puppets lost to the game and re-borrowed: {}", game.puppets_lost));
+            if let Some(path) = &cfg.status_file {
+                if now >= next_status {
+                    next_status = now + Duration::from_secs(1);
+                    status_json = Some((path.clone(), session.status_json(VERSION, last_report.as_ref())));
                 }
             }
-            if let Some(r) = budget.take() {
-                log.line(&r.line());
-                last_report = Some(r);
-            }
+            ended = matches!(session.phase, Phase::Refused | Phase::Closed);
         }
-        if let Some(path) = &cfg.status_file {
-            if now >= next_status {
-                next_status = now + Duration::from_secs(1);
-                write_status(path, &session.status_json(VERSION, last_report.as_ref()));
-            }
+        for l in &out_log.0 {
+            log.line(l);
         }
-        if matches!(session.phase, Phase::Refused | Phase::Closed) {
+        if let (Some(f), Some(line)) = (record.as_mut(), rec_line) {
+            let _ = writeln!(f, "{line}");
+        }
+        if let Some((path, json)) = status_json {
+            write_status(&path, &json);
+        }
+        if ended {
             // The net thread has ended; keep the status file current but tick slowly.
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -347,6 +378,16 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         } else {
             next = now;
         }
+    }
+}
+
+/// Log lines gathered while the ticker is locked, written after it is released.
+#[derive(Default)]
+struct Lines(Vec<String>);
+
+impl Lines {
+    fn line(&mut self, msg: &str) {
+        self.0.push(msg.to_string());
     }
 }
 

@@ -2,13 +2,25 @@
 //! `REVIVED_GAME_THREAD=1` hooks its entry (A65: larp hooks it only with `LARP_MOUSE_CAMERA` =
 //! direct/1/native, which the runner never sets) with a routine that only counts calls and notes the
 //! calling thread. The log line every 5 s compares the rate with larp's frame rate (~30 fps on Series
-//! S). If it holds, the tick moves into this callback in the next step.
+//! S). Step 2 (B92): with `REVIVED_TICK_ON_FRAME=1` the session tick runs here, see `core::tick`.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 use super::hook::{hook_entry, Regs};
+use super::tick::{frame_step, Ticker};
+use crate::game::real::RealGame;
+
+/// Set in frame mode (REVIVED_TICK_ON_FRAME=1): the session tick runs from the hook (B92).
+static TICKER: OnceLock<(Arc<Mutex<Ticker<RealGame>>>, Instant)> = OnceLock::new();
+
+/// Frame mode on: the hook ticks `ticker`, timing from `epoch` like revived-main.
+pub fn set_ticker(ticker: Arc<Mutex<Ticker<RealGame>>>, epoch: Instant) {
+    let _ = TICKER.set((ticker, epoch));
+}
 
 /// `look_pull` entry (RVA) and its prologue in build 1.0.2.1 (larp-hle `mousehook.rs`).
 pub const LOOK_PULL: usize = 0x00e4_e3d0;
@@ -26,6 +38,9 @@ unsafe extern "C" fn look_entered(_: *mut Regs) {
         if first != me {
             OTHER_THREAD_CALLS.fetch_add(1, Ordering::Relaxed);
         }
+    }
+    if let Some((t, epoch)) = TICKER.get() {
+        frame_step(t, epoch.elapsed().as_micros() as u64);
     }
     if crate::game::puppet::FRAME_WRITES.load(Ordering::Relaxed) {
         crate::game::puppet::on_frame();
