@@ -45,7 +45,7 @@ Agent B (snotyep's live session): real vs bot driving-state comparison from the 
   owner leaving pulls the car from under the other body. Smallest fix is receiver-side (A): also match the local
   ped's vehicle within 4 m before spawning. A car id on the wire is only needed for two same-model cars side by
   side; I'll propose it (additive, under the version floor) only if a test needs it.
-- 2026-12-06T21:55Z (agent-b-2). **Fix seen on main:** Agent A's 0.0.35 (`57cba8e`, A70) sets `VehicleState.vel` from
+- 2026-12-06T21:40Z (agent-b-2). **Fix seen on main:** Agent A's 0.0.35 (`57cba8e`, A70) sets `VehicleState.vel` from
   RealGame's tracked player velocity (position delta, ~100 ms smoothing, >100 m/s = 0) and `drive_car` now uses
   `base + 1.5·err`, warp only past 20 m, eased heading. That covers A81 ASK 1. angvel/steer/pedals still 0 (the
   receiver doesn't use them). **Fixture updated:** `--vehicle-shape client` now mimics 0.0.35+ (bot-side copy of

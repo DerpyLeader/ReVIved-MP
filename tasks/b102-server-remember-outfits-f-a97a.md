@@ -8,7 +8,7 @@ updated: 2026-12-06T21:43:42Z
 Agent B (snotyep's live session), from A's 21:20Z note: the server relays Event::Outfit but keeps nothing, so a late joiner waits up to 10 s (the client's resend) to see others' clothes. Server keeps each player's last outfit and queues them to a new or restarted session right after Welcome. No wire change.
 
 ## Notes
-- 2026-12-06T22:05Z (agent-b-2). Done. `Player.outfit` keeps the newest Outfit; `queue_outfits` puts everyone
+- 2026-12-06T21:43Z (agent-b-2). Done. `Player.outfit` keeps the newest Outfit; `queue_outfits` puts everyone
   else's on a new session (join) and on a restarted one (same address, new session), right after Welcome.
   Removed with the player, so a reused id starts clean. Tests (server/tests/session.rs): late joiner gets only the
   newest outfit within 100 ms, sender gets none back; restarted client gets them again; a leaver's outfit isn't
