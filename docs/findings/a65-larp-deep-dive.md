@@ -183,3 +183,15 @@ the spawn, all on loopback.
   using the PC). The overlay hides then on purpose, and the runner falls back to PrintWindow of larp's own window, which
   leaves other windows out. Not a draw bug, but not proven either. A later job can log the foreground window with each shot.
 - **Not done yet:** tags have no body under them (puppets, A68). There are no pause-map blips, player list, chat box or connect box (rest of A67).
+
+## B92: game-thread hook on `look_pull` (runner job b92-03, 2026-12-06 15:44 UTC, ReVIved 0.0.10)
+`REVIVED_GAME_THREAD=1`: the callhook entry-hook port (`client/src/core/hook.rs`) hooked `look_pull` (RVA 0xe4e3d0, prologue
+`41 57 41 56 56 57 55 53` checked) 0.28 s after load, before title code ran. The routine only counts calls and notes the thread.
+- The game ran normally through the job (no crash, world reached as usual).
+- **0 calls on loading screens; 32–34 calls a second in the world** (larp ~30 fps on Series S): about once per frame.
+- **Not one thread:** after the first caller, 80–90% of calls came from other threads, so `look_pull` runs on the
+  title's job/worker threads, not a single main thread. Code placed here runs inside the frame update. That's the
+  timing puppet writes need (A68), but where it sits relative to the ped/physics update is unknown.
+- **Next:** run the puppet writes (or just the copies) from this callback instead of our own thread, and measure
+  put-backs again; or look for a site that runs after the ped update. The callback must stay tiny and thread-safe
+  (several worker threads can enter it).

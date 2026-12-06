@@ -39,3 +39,6 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   Budget avg 2–5 µs outside the world, 40–135 µs in it. 0.0.3 fixed the status variable and an origin state.
   **Left in B92:** the callhook port + game-thread tick (needs a per-frame site; until then the tick is on our
   own thread, read-only), a clean leave on exit. Next after B92: A67 overlay (Present hook, B lane) to draw the ghosts.
+- 2026-12-06 agent-a: callhook entry-hook port done (core/hook.rs). b92-03: look_pull hooked before the title ran, ~33 calls/s
+  in the world (≈ once a frame), on the title's worker threads (not one thread). Game fine. Next: drive puppets from
+  this callback (A68) and measure put-backs.
