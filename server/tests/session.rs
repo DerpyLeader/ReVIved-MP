@@ -218,6 +218,27 @@ fn chat_relays_with_the_sender_id() {
     assert!(chat(&w.clients[a]).is_empty(), "not echoed back");
 }
 
+/// B92 clean leave: a Bye built ahead of time (what the DLL sends from DLL_PROCESS_DETACH once its
+/// net thread is gone) is still taken after the link sent more packets, and others get Leave at once.
+#[test]
+fn a_parting_bye_built_earlier_still_leaves() {
+    let mut w = World::new(Config::default());
+    let a = w.add(cfg("alice", ""));
+    let b = w.add(cfg("bob", ""));
+    assert!(w.clients[b].link.parting_bye().is_none(), "nothing to leave before joining");
+    w.run(5);
+    let parting = w.clients[b].link.parting_bye().expect("joined");
+    // A second of states (and pings) after it was built, then the process dies without a word.
+    w.run(20);
+    let from = w.clients[b].addr;
+    w.put(None, from, parting);
+    w.deliver();
+    w.clients[b].cut = true;
+    w.run(2);
+    assert!(w.clients[a].events.contains(&LinkEvent::Event(Event::Leave { id: 2 })));
+    assert_eq!(w.server.player_names(), vec![(1, "alice".to_string())]);
+}
+
 #[test]
 fn bye_and_timeout_send_leave() {
     let mut w = World::new(Config::default());

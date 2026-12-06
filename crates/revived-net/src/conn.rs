@@ -104,6 +104,19 @@ impl Connection {
         }
     }
 
+    /// A packet around `msg` numbered `ahead` past the next one, built without touching any state
+    /// (B92 parting Bye). The peer takes it as its newest packet as long as fewer than `ahead`
+    /// packets are sent after it is built, and `ahead` stays below half the sequence space.
+    pub fn build_detached(&self, msg: Message, ahead: u16) -> Packet {
+        let header = Header {
+            session: self.session,
+            seq: self.next_seq.wrapping_add(ahead),
+            ack: self.remote_seq.unwrap_or(u16::MAX),
+            ack_bits: if self.remote_seq.is_some() { self.recv_bits } else { 0 },
+        };
+        Packet { header, events: Vec::new(), msg }
+    }
+
     /// Builds the next outgoing packet around `msg`, with acks and every in-flight event that fits.
     pub fn build(&mut self, msg: Message) -> Packet {
         let seq = self.next_seq;

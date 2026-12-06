@@ -15,6 +15,8 @@ use super::session::{FromNet, ToNet};
 
 /// The net thread's loop: until `stop` is set, the link closes or the tick side hangs up.
 /// `epoch` is the clock both threads count µs from. `log` gets one line per event worth one.
+/// With `parting`, a ready Bye is kept in `core::parting` while joined, for `DllMain` to send when
+/// the process ends (B92 clean leave); only the DLL's one net thread sets it.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     server: SocketAddr,
@@ -23,6 +25,7 @@ pub fn run(
     to_tick: Sender<FromNet>,
     from_tick: Receiver<ToNet>,
     stop: Arc<AtomicBool>,
+    parting: bool,
     log: impl Fn(String),
 ) {
     let now = || epoch.elapsed().as_micros() as u64;
@@ -43,9 +46,17 @@ pub fn run(
         }
     };
     let mut last_clock: Option<(i64, u64)> = None;
+    let mut armed = false;
+    let mut next_refresh = Instant::now();
+    let leave = |sock: &Socket, link: &mut ClientLink, armed: bool| {
+        if armed {
+            super::parting::disarm();
+        }
+        send(sock, &link.bye());
+    };
     loop {
         if stop.load(Ordering::Relaxed) {
-            send(&sock, &link.bye());
+            leave(&sock, &mut link, armed);
             log("net: left (shutting down)".into());
             return;
         }
@@ -89,6 +100,9 @@ pub fn run(
                 }
             };
             if to_tick.send(m).is_err() {
+                if armed {
+                    super::parting::disarm();
+                }
                 return; // the tick side is gone
             }
         }
@@ -99,7 +113,21 @@ pub fn run(
             }
         }
         if closed {
+            if armed {
+                super::parting::disarm();
+            }
             return;
+        }
+        if parting && Instant::now() >= next_refresh {
+            next_refresh = Instant::now() + Duration::from_millis(250);
+            if let Some(bye) = link.parting_bye() {
+                if armed {
+                    super::parting::refresh(&bye);
+                } else if let Ok(clone) = sock.try_clone_std() {
+                    super::parting::arm(clone, server, &bye);
+                    armed = true;
+                }
+            }
         }
         loop {
             match from_tick.try_recv() {
@@ -112,7 +140,7 @@ pub fn run(
                 Ok(ToNet::Outfit(items)) => link.send_event(Event::Outfit { id: 0, items }),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    send(&sock, &link.bye());
+                    leave(&sock, &mut link, armed);
                     return;
                 }
             }
@@ -167,12 +195,12 @@ mod tests {
         let (bot_in_tx, _bot_in_rx) = channel();
         let (bot_out_tx, bot_out_rx) = channel();
         let bstop = stop.clone();
-        let bot = std::thread::spawn(move || run(addr, cfg("bot"), epoch, bot_in_tx, bot_out_rx, bstop, |_| {}));
+        let bot = std::thread::spawn(move || run(addr, cfg("bot"), epoch, bot_in_tx, bot_out_rx, bstop, false, |_| {}));
         // Our client.
         let (in_tx, in_rx) = channel();
         let (out_tx, out_rx) = channel();
         let nstop = stop.clone();
-        let net = std::thread::spawn(move || run(addr, cfg("me"), epoch, in_tx, out_rx, nstop, |_| {}));
+        let net = std::thread::spawn(move || run(addr, cfg("me"), epoch, in_tx, out_rx, nstop, false, |_| {}));
         let mut s = Session::new();
         let mut g = MockGame::new();
         let mut seen = false;
@@ -198,5 +226,83 @@ mod tests {
         assert!(seen, "no ghost: {}", s.summary());
         assert_eq!(max_players, 2);
         assert!(s.states_sent > 0 && s.rtt_us.is_some());
+    }
+
+    /// B92 clean leave, end to end on loopback: our net thread (parting on) joins the real server;
+    /// then, as if the process ended, only `parting::send` speaks for us. The other player gets
+    /// Leave right away instead of after the server's 10 s timeout.
+    #[test]
+    fn the_parting_bye_from_detach_makes_the_server_send_leave() {
+        let _l = crate::core::parting::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::core::parting::disarm();
+        let mut srv_sock = Socket::bind("127.0.0.1:0").unwrap();
+        let addr = srv_sock.local_addr().unwrap();
+        let mut server = revived_server::Server::new(revived_server::Config::default(), [0, 0, 1]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let srv_stop = stop.clone();
+        let srv = std::thread::spawn(move || {
+            let start = Instant::now();
+            let mut next_tick = 0;
+            let mut left = Vec::new();
+            while !srv_stop.load(Ordering::Relaxed) {
+                let t = start.elapsed().as_micros() as u64;
+                while let Ok(Some((p, from))) = srv_sock.recv() {
+                    for (q, to) in server.handle(p, from, t) {
+                        let _ = srv_sock.send(&q, to);
+                    }
+                }
+                if t >= next_tick {
+                    next_tick = t + revived_server::TICK_US;
+                    for (q, to) in server.tick(t) {
+                        let _ = srv_sock.send(&q, to);
+                    }
+                }
+                for l in server.log.drain(..) {
+                    if let revived_server::LogLine::Left { name, why, .. } = l {
+                        left.push(format!("{name} {why}"));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            left
+        });
+        let epoch = Instant::now();
+        let cfg = |name: &str| ClientConfig { name: name.into(), password: String::new(), version: [0, 0, 1], exe_sha256: [0; 32] };
+        let (other_tx, other_rx) = channel();
+        let (_other_out, other_out_rx) = channel::<ToNet>();
+        let ostop = stop.clone();
+        let other = std::thread::spawn(move || run(addr, cfg("other"), epoch, other_tx, other_out_rx, ostop, false, |_| {}));
+        let (me_tx, _me_rx) = channel();
+        let (me_out, me_out_rx) = channel::<ToNet>();
+        let mstop = stop.clone();
+        let me = std::thread::spawn(move || run(addr, cfg("me"), epoch, me_tx, me_out_rx, mstop, true, |_| {}));
+        let wait = Instant::now();
+        while !crate::core::parting::is_armed() && wait.elapsed() < Duration::from_secs(3) {
+            let _ = me_out.send(ToNet::State(PlayerState::default()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(crate::core::parting::is_armed(), "the net thread never armed a parting Bye");
+        // Some traffic after it was armed, so the ready Bye isn't the very next packet.
+        for _ in 0..10 {
+            let _ = me_out.send(ToNet::State(PlayerState::default()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let sent_at = Instant::now();
+        assert!(crate::core::parting::send());
+        let mut leave_after = None;
+        while sent_at.elapsed() < Duration::from_secs(3) {
+            if let Ok(FromNet::Event(Event::Leave { .. })) = other_rx.recv_timeout(Duration::from_millis(50)) {
+                leave_after = Some(sent_at.elapsed());
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        me.join().unwrap();
+        other.join().unwrap();
+        let left = srv.join().unwrap();
+        let after = leave_after.expect("no Leave within 3 s of the parting Bye");
+        assert!(after < Duration::from_secs(1), "Leave took {after:?}");
+        assert_eq!(left.first().map(String::as_str), Some("me bye"), "server log: {left:?}");
+        assert!(!crate::core::parting::is_armed(), "stopping disarms");
     }
 }

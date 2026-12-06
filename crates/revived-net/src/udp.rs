@@ -23,6 +23,12 @@ impl Socket {
         self.inner.local_addr()
     }
 
+    /// A second handle on the same OS socket (same local port), e.g. for a send from another
+    /// thread or from `DllMain` after this one's thread is gone.
+    pub fn try_clone_std(&self) -> io::Result<UdpSocket> {
+        self.inner.try_clone()
+    }
+
     pub fn send(&self, p: &Packet, to: SocketAddr) -> io::Result<usize> {
         let bytes = p.encode().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         self.inner.send_to(&bytes, to)

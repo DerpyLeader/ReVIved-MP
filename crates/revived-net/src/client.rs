@@ -151,6 +151,15 @@ impl ClientLink {
         p
     }
 
+    /// A Bye that can be sent later without the link (B92 clean leave): numbered `PARTING_AHEAD`
+    /// past the next packet, so the server still takes it after up to that many more packets. The
+    /// client core refreshes it while joined and sends it from `DLL_PROCESS_DETACH`, when the net
+    /// thread is already gone. `None` until joined.
+    pub fn parting_bye(&self) -> Option<Packet> {
+        self.player_id()?;
+        Some(self.conn.build_detached(Message::Bye { reason: 0 }, PARTING_AHEAD))
+    }
+
     /// Takes in a packet from the server. Returns what happened and packets to send right away.
     pub fn receive(&mut self, p: Packet, now_us: u64) -> (Vec<Packet>, Vec<LinkEvent>) {
         let mut out = Vec::new();
@@ -226,6 +235,9 @@ impl ClientLink {
 }
 
 /// A packet outside any session (Hello, Challenge, Refuse, a Bye before joining).
+/// How far ahead `parting_bye` numbers its packet (well inside half the u16 sequence space).
+pub const PARTING_AHEAD: u16 = 4096;
+
 pub fn raw(msg: Message) -> Packet {
     Packet { header: Header::default(), events: Vec::new(), msg }
 }

@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{BOOL, FALSE, HMODULE, TRUE};
 use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW};
 use windows_sys::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleBaseNameW};
-use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess};
 
 use super::tick::Ticker;
@@ -201,7 +201,8 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
 
     let (to_tick, from_net) = channel();
     let (to_net, from_tick) = channel();
-    // Never set yet: larp ends the process without unloading mods. Kept for a clean leave later.
+    // Never set: larp ends the process without unloading mods. The leave on exit is the parting Bye
+    // that DllMain sends on DLL_PROCESS_DETACH (core/parting.rs).
     let stop = Arc::new(AtomicBool::new(false));
     let link_cfg = revived_net::ClientConfig {
         name: cfg.name.clone(),
@@ -213,7 +214,7 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     let nstop = stop.clone();
     if let Err(e) = std::thread::Builder::new()
         .name("revived-net".into())
-        .spawn(move || super::net::run(server, link_cfg, epoch, to_tick, from_tick, nstop, move |l| nlog.line(&l)))
+        .spawn(move || super::net::run(server, link_cfg, epoch, to_tick, from_tick, nstop, true, move |l| nlog.line(&l)))
     {
         log.line(&format!("off: can't start the net thread: {e}"));
         return 0;
@@ -409,6 +410,10 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _: *mut c_vo
         if thread.is_null() {
             return FALSE;
         }
+    } else if reason == DLL_PROCESS_DETACH {
+        // B92 clean leave: one ready-made Bye so the others drop our body now, not after the
+        // server's 10 s timeout. No waiting, no allocation, no log file here (core/parting.rs).
+        super::parting::send();
     }
     TRUE
 }

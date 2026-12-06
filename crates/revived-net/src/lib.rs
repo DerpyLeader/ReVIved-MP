@@ -13,7 +13,7 @@ pub mod path;
 mod seq;
 mod udp;
 
-pub use client::{raw, ClientConfig, ClientLink, LinkEvent, LinkState, HELLO_RESEND_US, PING_EVERY_US, SERVER_TIMEOUT_US};
+pub use client::{raw, ClientConfig, ClientLink, LinkEvent, LinkState, HELLO_RESEND_US, PARTING_AHEAD, PING_EVERY_US, SERVER_TIMEOUT_US};
 pub use clock::{ClockSync, Sample};
 pub use conn::{Connection, Received, Stats};
 pub use interp::{InterpBuffer, SampleKind, DEFAULT_DELAY_US, DEFAULT_MAX_EXTRAPOLATION_US};
