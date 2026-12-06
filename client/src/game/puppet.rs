@@ -204,7 +204,20 @@ pub struct Borrowed {
     /// Copy writes made / copies found missing, over all drives (borrow test 2).
     pub copy_writes: u64,
     pub copy_missing: u64,
+    /// Copy addresses, re-resolved every [`COPY_REFRESH`] (resolving each write cost ~70 ms a tick in a68-04).
+    copies: Vec<(usize, usize)>,
+    copies_at: Option<std::time::Instant>,
+    /// Per copy: times it couldn't be resolved / its write failed.
+    pub missing_by_copy: [u64; COPIES.len()],
+    /// Time spent (µs, summed) and drives, for the cost per drive.
+    pub resolve_us: f64,
+    pub copy_us: f64,
+    pub rows_us: f64,
+    pub drives: u64,
 }
+
+/// How often the copies' addresses are looked up again.
+pub const COPY_REFRESH: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Borrowed {
     pub fn new(slot: usize, ped: usize) -> Self {
@@ -220,6 +233,13 @@ impl Borrowed {
             putback_sum_m: 0.0,
             copy_writes: 0,
             copy_missing: 0,
+            copies: Vec::new(),
+            copies_at: None,
+            missing_by_copy: [0; COPIES.len()],
+            resolve_us: 0.0,
+            copy_us: 0.0,
+            rows_us: 0.0,
+            drives: 0,
         }
     }
 
@@ -232,16 +252,52 @@ impl Borrowed {
     /// [`drive`](Self::drive), and first shifts the game's own copies of the position ([`COPIES`]) by
     /// the same amount, so the game has nothing to put it back from (borrow test 2).
     pub fn drive_with_copies(&mut self, base: usize, pos: [f64; 3], heading: f32) {
-        let now = ped_position(self.ped);
-        let d = [pos[0] - now[0], pos[1] - now[1], pos[2] - now[2]];
-        let found = copy_addresses(base, self.ped);
-        self.copy_missing += (COPIES.len() - found.len()) as u64;
-        for (_, at) in found {
-            if shift_copy(at, d) {
-                self.copy_writes += 1;
+        use std::time::Instant;
+        self.drives += 1;
+        let t0 = Instant::now();
+        if self.copies_at.is_none_or(|t| t.elapsed() >= COPY_REFRESH) {
+            self.copies = copy_addresses(base, self.ped);
+            self.copies_at = Some(Instant::now());
+            for (i, m) in self.missing_by_copy.iter_mut().enumerate() {
+                if !self.copies.iter().any(|c| c.0 == i) {
+                    *m += 1;
+                }
             }
         }
+        let t1 = Instant::now();
+        let now = ped_position(self.ped);
+        let d = [pos[0] - now[0], pos[1] - now[1], pos[2] - now[2]];
+        self.copy_missing += (COPIES.len() - self.copies.len()) as u64;
+        for &(i, at) in &self.copies {
+            if shift_copy(at, d) {
+                self.copy_writes += 1;
+            } else {
+                self.missing_by_copy[i] += 1;
+            }
+        }
+        let t2 = Instant::now();
         self.drive(pos, heading);
+        self.resolve_us += (t1 - t0).as_secs_f64() * 1e6;
+        self.copy_us += (t2 - t1).as_secs_f64() * 1e6;
+        self.rows_us += t2.elapsed().as_secs_f64() * 1e6;
+    }
+
+    /// Per-drive cost and which copies went missing, for the log.
+    pub fn cost_report(&self) -> String {
+        let n = self.drives.max(1) as f64;
+        let missing: Vec<String> = COPIES
+            .iter()
+            .zip(self.missing_by_copy.iter())
+            .filter(|(_, &m)| m > 0)
+            .map(|(c, m)| format!("{} x{m}", c.0))
+            .collect();
+        format!(
+            "cost per drive: resolve {:.0} us, copies {:.0} us, rows {:.0} us; missing: {}",
+            self.resolve_us / n,
+            self.copy_us / n,
+            self.rows_us / n,
+            if missing.is_empty() { "none".into() } else { missing.join(", ") }
+        )
     }
 
     /// Puts the ped at `pos` facing `heading`, after checking whether the game moved it since our last write.

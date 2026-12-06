@@ -61,3 +61,15 @@ body the game copies into ped+0x70 every frame. One ped with 0 components (slot 
 **Borrow test 2 (a68-04, 0.0.7):** shifts these copies by the same amount as the ped before each write (as xVIce's
 teleport does), skips slot 0, and records the local player's walk (`REVIVED_RECORD_PATH`) so the bot can replay a
 path that follows the ground.
+
+## Borrow test 2 (runner job a68-04, 2026-12-06 15:20 UTC, ReVIved 0.0.7)
+The copies were shifted with the ped, but resolving them **on every write** cost ~70 ms a tick (budget NOT held). Our
+tick runs on its own thread, so this didn't slow the game, but it cut writes to ~14 a second. Results:
+- Put-backs fell to **24–29%** from 75 to 100 s in the world (with 70 ms between writes; test 1 was ~50% at 60 Hz, i.e.
+  every game frame). So the copies matter. Later the "missing copies" count rose (pointer chains stopped resolving), and
+  put-backs climbed back to ~60%.
+- No crash, 0 failed writes, 5,565 copy writes.
+- **Path recorded:** 599 points, 36 m of walking on the deck, z 5.9–8.0. It's now `bot/paths/boat-walk-1.txt`, so the bot
+  follows the ground instead of floating round a 10 m circle (the tester noticed, 15:10 UTC).
+- **a68-05 (0.0.8):** copy addresses cached, re-resolved every 500 ms; cost per drive and missing copies are now logged.
+  The bot replays the recorded walk.

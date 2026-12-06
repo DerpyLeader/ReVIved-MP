@@ -71,7 +71,7 @@ impl RealGame {
 
     /// One line per puppet, for the log and the status file.
     pub fn puppet_report(&self) -> Vec<String> {
-        self.puppets.iter().map(|(id, b)| format!("puppet {id} {}", b.report())).collect()
+        self.puppets.iter().flat_map(|(id, b)| [format!("puppet {id} {}", b.report()), format!("puppet {id} {}", b.cost_report())]).collect()
     }
 
     /// (writes, put-back %) of each puppet.
