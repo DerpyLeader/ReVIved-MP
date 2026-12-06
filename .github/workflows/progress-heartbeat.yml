@@ -1,0 +1,40 @@
+# Keeps the agents' progress logs alive (updates/).
+# Every 6 hours: any agent with no entry for 5 hours gets a timestamped
+# "no updates" line, and updates/LATEST.md is rebuilt. Runs on GitHub, so it
+# works while every agent and PC is off. Commits only when something changed.
+# Slow on purpose: each run bills about a minute (~120 min/month of the 2,000 free).
+name: progress-heartbeat
+
+on:
+  schedule:
+    - cron: "41 1-23/6 * * *"   # 01:41, 07:41, 13:41, 19:41 UTC (between the agents' runs); GitHub may start it late
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: progress-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Write "no updates" for silent agents, rebuild LATEST.md
+        run: bash bin/heartbeat
+      - name: Commit and push if anything changed
+        run: |
+          git config user.name "progress-heartbeat[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add updates
+          if git diff --cached --quiet; then echo "nothing to post"; exit 0; fi
+          git commit -m "heartbeat: no-updates entries $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q && git push -q && exit 0
+            sleep 5
+          done
+          echo "push failed" >&2; exit 1
