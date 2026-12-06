@@ -209,6 +209,17 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     let mut next_status = Instant::now();
     let mut next_summary = Instant::now() + Duration::from_secs(5);
     let mut was_in_world = false;
+    // REVIVED_RECORD_PATH: the local player's walk in revived-bot's path format, 10 lines a second.
+    let mut record = std::env::var("REVIVED_RECORD_PATH").ok().and_then(|p| {
+        let f = File::create(&p).ok();
+        log.line(&format!("recording the local player's path to {p}: {}", if f.is_some() { "on" } else { "can't create it" }));
+        f
+    });
+    let mut record_t0: Option<Instant> = None;
+    let mut next_record = Instant::now();
+    if let Some(f) = record.as_mut() {
+        let _ = writeln!(f, "# revived-bot path recorded by ReVIved {VERSION}: t x y z heading move");
+    }
     loop {
         while let Ok(m) = from_net.try_recv() {
             if let Some(l) = session.on_net(m) {
@@ -227,6 +238,15 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         }
         for m in out {
             let _ = to_net.send(m);
+        }
+        if let Some(f) = record.as_mut() {
+            if Instant::now() >= next_record {
+                next_record = Instant::now() + Duration::from_millis(100);
+                let t = record_t0.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
+                if let Some(line) = session.path_line(t) {
+                    let _ = writeln!(f, "{line}");
+                }
+            }
         }
         if session.in_world != was_in_world {
             was_in_world = session.in_world;

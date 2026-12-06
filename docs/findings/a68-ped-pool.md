@@ -42,3 +42,22 @@ ped+0x40..0x7f (rows + packed position) through WriteProcessMemory, after checki
 - **Next (a68-03):** find the real copy. `REVIVED_TRACE_PEDS=1` (read-only, `client/src/game/trace.rs`, ported from
   xVIce's teleport discovery) traces walking ambient peds through their pool record, ECS components and two pointer
   levels, and logs the triples that move with them.
+
+## Where a ped's position really lives (runner job a68-03, 2026-12-06 15:14 UTC, ReVIved 0.0.6, read-only)
+The ped trace followed 6 ambient peds as they walked by themselves (46 peds within 60 m). It mapped each ped's pool record,
+its ECS components (12–18 per ped) and two pointer levels (1,600–2,500 objects). It kept the f32 triples that moved exactly
+as the ped did on every 0.7 s step. On 4 peds it got 4 steps:
+| Copy (path from the ped) | Peds |
+|---|---|
+| `ped+0x70` (the packed position) | 6/6 |
+| `[[comp6+0x1d8]+0x3d0]+0x30` | 6/6 |
+| `[[ped+0xd8]+0xb0]+0x80` | 5/6 |
+| `[[comp6+0x30]+0xa0]+0x30`, `+0xd0` | 3/4 full traces |
+| `[[comp6+0x30]+0xa0]+0xc0` | 2/4 |
+| `[comp21+0x38]+0x210` | 3/4 full traces |
+| `[[comp6+0x4b8]+0x270]+0x170`, `[[comp5+0x160]+0x8]+0x30` | 1 each |
+`[comp6+0x30]+0xa0` looks like a 4×4 matrix with its position row at +0x30, inside component 6: likely the physics
+body the game copies into ped+0x70 every frame. One ped with 0 components (slot 14) had no copies at all.
+**Borrow test 2 (a68-04, 0.0.7):** shifts these copies by the same amount as the ped before each write (as xVIce's
+teleport does), skips slot 0, and records the local player's walk (`REVIVED_RECORD_PATH`) so the bot can replay a
+path that follows the ground.

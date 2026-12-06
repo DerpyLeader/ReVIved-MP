@@ -280,6 +280,13 @@ impl Session {
         self.puppets.len()
     }
 
+    /// The local player's state as a revived-bot path line (`t x y z heading move`), for recording a
+    /// real walk that follows the ground (`REVIVED_RECORD_PATH`). `None` outside the world.
+    pub fn path_line(&self, t_s: f64) -> Option<String> {
+        let l = self.local.filter(|_| self.in_world)?;
+        Some(format!("{t_s:.2} {:.3} {:.3} {:.3} {:.4} {}", l.pos[0], l.pos[1], l.pos[2], l.heading, l.move_mode as u8))
+    }
+
     /// The overlay's one-line HUD.
     pub fn hud(&self, version: &str) -> String {
         let mut s = format!("ReVIved {version} | {}", self.phase.name());

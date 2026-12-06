@@ -86,7 +86,8 @@ pub fn nearest_free(base: usize, pool: &Pool, player: usize, near: [f64; 3], tak
             continue;
         }
         let ped = pool.ped(slot);
-        if ped == player || taken.contains(&ped) {
+        // Slot 1 is the player; slot 0 was picked in a68-02 and is suspect (held ~9 m off): left alone.
+        if slot == 0 || ped == player || taken.contains(&ped) {
             continue;
         }
         let p = ped_position(ped);
@@ -119,6 +120,73 @@ fn row_bytes(r: [f32; 3]) -> [u8; 12] {
     b
 }
 
+/// Where the game really keeps a ped's position (a68-03 trace, 2026-12-06: triples that moved exactly
+/// as walking ambient peds did, on several peds each). `[x+o]` = the pointer at `x+o`.
+/// Each is written **shifted by the same amount as the ped**, so its own format doesn't matter
+/// (as xVIce's teleport writes the player's copies).
+#[derive(Clone, Copy, Debug)]
+enum Root {
+    Ped,
+    Comp(usize),
+}
+
+/// (name, root, pointer offsets followed in turn, final offset)
+const COPIES: &[(&str, Root, &[usize], usize)] = &[
+    ("[[comp6+0x30]+0xa0]+0x30", Root::Comp(6), &[0x30, 0xa0], 0x30),
+    ("[[comp6+0x30]+0xa0]+0xc0", Root::Comp(6), &[0x30, 0xa0], 0xc0),
+    ("[[comp6+0x30]+0xa0]+0xd0", Root::Comp(6), &[0x30, 0xa0], 0xd0),
+    ("[[comp6+0x1d8]+0x3d0]+0x30", Root::Comp(6), &[0x1d8, 0x3d0], 0x30),
+    ("[[ped+0xd8]+0xb0]+0x80", Root::Ped, &[0xd8, 0xb0], 0x80),
+    ("[comp21+0x38]+0x210", Root::Comp(21), &[0x38], 0x210),
+];
+
+/// The addresses of the [`COPIES`] this ped has right now (pointers can change; resolved each write).
+fn copy_addresses(base: usize, ped: usize) -> Vec<(usize, usize)> {
+    let comps = super::vehicle::ped_components(base, ped, 0x20);
+    let mut out = Vec::new();
+    for (i, (_, root, chain, last)) in COPIES.iter().enumerate() {
+        let mut at = match root {
+            Root::Ped => ped,
+            Root::Comp(id) => match comps.iter().find(|c| c.0 == *id) {
+                Some(c) => c.1,
+                None => continue,
+            },
+        };
+        let mut ok = true;
+        for &o in chain.iter() {
+            // SAFETY: fault-safe read.
+            let p = unsafe { mem::read::<u64>(at + o) } as usize;
+            if !ptr_ok(p) {
+                ok = false;
+                break;
+            }
+            at = p;
+        }
+        if ok {
+            out.push((i, at + last));
+        }
+    }
+    out
+}
+
+/// Shifts the f32 triple at `at` by `d`.
+fn shift_copy(at: usize, d: [f64; 3]) -> bool {
+    let mut b = [0u8; 12];
+    if !mem::read_into(at, &mut b) {
+        return false;
+    }
+    let mut out = [0u8; 12];
+    for k in 0..3 {
+        let v = f32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
+        if !v.is_finite() {
+            return false;
+        }
+        out[k * 4..k * 4 + 4].copy_from_slice(&((f64::from(v) + d[k]) as f32).to_le_bytes());
+    }
+    // SAFETY: a copy of the ped's position (COPIES), resolved just now.
+    unsafe { mem::write_bytes(at, &out) }
+}
+
 /// One borrowed ped and what happened to it.
 #[derive(Clone, Debug)]
 pub struct Borrowed {
@@ -133,6 +201,9 @@ pub struct Borrowed {
     pub putback_max_m: f64,
     /// How far the game had moved it, summed over put-backs (for an average).
     pub putback_sum_m: f64,
+    /// Copy writes made / copies found missing, over all drives (borrow test 2).
+    pub copy_writes: u64,
+    pub copy_missing: u64,
 }
 
 impl Borrowed {
@@ -147,6 +218,8 @@ impl Borrowed {
             putbacks: 0,
             putback_max_m: 0.0,
             putback_sum_m: 0.0,
+            copy_writes: 0,
+            copy_missing: 0,
         }
     }
 
@@ -154,6 +227,21 @@ impl Borrowed {
     /// the position jumps too, but this catches a freed slot first).
     pub fn alive(&self, pool: &Pool) -> bool {
         pool.occupied(self.slot) && pool.ped(self.slot) == self.ped
+    }
+
+    /// [`drive`](Self::drive), and first shifts the game's own copies of the position ([`COPIES`]) by
+    /// the same amount, so the game has nothing to put it back from (borrow test 2).
+    pub fn drive_with_copies(&mut self, base: usize, pos: [f64; 3], heading: f32) {
+        let now = ped_position(self.ped);
+        let d = [pos[0] - now[0], pos[1] - now[1], pos[2] - now[2]];
+        let found = copy_addresses(base, self.ped);
+        self.copy_missing += (COPIES.len() - found.len()) as u64;
+        for (_, at) in found {
+            if shift_copy(at, d) {
+                self.copy_writes += 1;
+            }
+        }
+        self.drive(pos, heading);
     }
 
     /// Puts the ped at `pos` facing `heading`, after checking whether the game moved it since our last write.
@@ -188,8 +276,8 @@ impl Borrowed {
         let pct = if self.writes > 1 { 100.0 * self.putbacks as f64 / (self.writes - 1) as f64 } else { 0.0 };
         let avg = if self.putbacks > 0 { self.putback_sum_m / self.putbacks as f64 } else { 0.0 };
         format!(
-            "slot {}: {} writes, {} put back ({pct:.1}%, avg {avg:.2} m, max {:.2} m), {} failed",
-            self.slot, self.writes, self.putbacks, self.putback_max_m, self.failed_writes
+            "slot {}: {} writes, {} put back ({pct:.1}%, avg {avg:.2} m, max {:.2} m), {} failed; copies {} written, {} missing",
+            self.slot, self.writes, self.putbacks, self.putback_max_m, self.failed_writes, self.copy_writes, self.copy_missing
         )
     }
 
@@ -234,6 +322,7 @@ mod tests {
         assert_eq!((b.writes, b.putbacks), (3, 1));
         assert!((b.putback_max_m - 5.0).abs() < 1e-3);
         assert!(b.report().contains("1 put back (50.0%"), "{}", b.report());
+        assert!(b.report().contains("copies 0 written"));
         drop(ped);
     }
 }

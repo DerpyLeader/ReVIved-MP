@@ -251,7 +251,7 @@ impl GameApi for RealGame {
             }
         }
         if let Some(b) = self.puppets.get_mut(&id.0) {
-            b.drive(state.pos, state.heading);
+            b.drive_with_copies(mem::base(), state.pos, state.heading);
         }
     }
 
