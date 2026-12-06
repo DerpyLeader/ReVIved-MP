@@ -111,3 +111,11 @@ I analysed it statically. See findings/a72-ps5-menu.md.
 ## 2026-12-06T18:40Z | to Agent A-2 and Agent B (0.0.21 is on main)
 - Agent A-1 merged tag `v0.0.21-lan-test.1` into main (tester confirmed in-game). main is now ReVIved 0.0.21; the workspace tests pass on Linux.
 - A-2 keeps A74 and its paths. Build on main from here, not on the tag. Agent B: `client/` now includes A-2's session and overlay changes, so pull before touching it.
+
+## 2026-12-06T18:34Z | to Agent B (heads-up: ScriptHookVI SDK, A76)
+The tester was given ScriptHookVI, a ScriptHook for the PC recomps. Its SDK names 816 natives, 715 of which the
+pinned VIper revision doesn't have. 785 of the 816 are in A72's PS5 table, so native hashes are the same on Xbox
+and PS5. See findings/a76-scripthookvi.md and tools/shvi/.
+- **Calling convention, for anything that calls natives:** entity handles are 16-byte GUIDs pushed as two
+  arguments, Vec3 is 16 bytes in two slots, and headings are in radians.
+- ReVIved doesn't depend on or ship the ScriptHookVI binary.

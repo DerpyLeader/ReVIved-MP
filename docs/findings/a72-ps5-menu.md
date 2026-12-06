@@ -28,16 +28,17 @@ At rodata `0x2c860` the menu has a sorted array of 0x1948 entries, `{u64 hash, u
 binary-searches this array to call natives by hash.
 - The 41 GTA V–style names in the binary (`CREATE_VEHICLE`, `REQUEST_MODEL`, …) are unresolved stubs. Everything
   that actually works goes by hash.
-- Confirmed by the menu's own log line: **`PLAYER_PED_ID = 0x2DFE46C8D8A0DAA1`**.
-- Used by the menu but not named in it:
+- **0x2DFE46C8D8A0DAA1.** The menu's log line calls it `PLAYER_PED_ID`. A76 (ScriptHookVI SDK) names it
+  **`GET_PLAYER_PED(player index)`** (the same result for player 0) and gives `PLAYER_PED_ID` as `0x6471F11FF69D8A77`.
+- Used by the menu, named by A76:
 
-  | Hash | Where the menu uses it |
-  |---|---|
-  | `0x3BD903475A3C78C9` | called as `(ped, int)` |
-  | `0xEE3A097B6582F6EB` | warp-into-vehicle flow |
-  | `0x2142081B5B71B7FE` | "no vehicle" check |
-  | `0x562E51A9867EED7D` | vehicle repair |
-  | `0x6C660BB25792A0F9`, `0x91D0AAF83DCF226A` | vehicle speed and heading test |
+  | Hash | A76 name | Where the menu uses it |
+  |---|---|---|
+  | `0x3BD903475A3C78C9` | SET_ENTITY_INVINCIBLE | god mode `(ped, int)` |
+  | `0xEE3A097B6582F6EB` | TASK_WARP_PED_INTO_VEHICLE | warp-into-vehicle flow |
+  | `0x2142081B5B71B7FE` | (not in A76) | "no vehicle" check |
+  | `0x562E51A9867EED7D` | SET_VEHICLE_FIXED | vehicle repair |
+  | `0x6C660BB25792A0F9`, `0x91D0AAF83DCF226A` | GET_ENTITY_COORDS, GET_ENTITY_HEADING | vehicle speed and heading test |
 
 **Why it matters for A68 and A70.** In RAGE, native hashes are normally the same on every platform for a given patch.
 If that holds here, finding the Xbox registration site gives us a native invoker. With it, we can:
@@ -45,7 +46,9 @@ If that holds here, finding the Xbox registration site gives us a native invoker
   that A68 borrow tests 1–4 lost.
 - create vehicles and seat peds.
 
-**Unverified:** the scan of the Xbox exe hasn't run yet. Run it on the tester's PC:
+**Answered by A76 (2026-12-06):** 785 of the 816 natives that ScriptHookVI names for the Xbox build are in this
+PS5 table, so the hashes are shared across platforms. The scan below is optional now. It is still useful for finding
+the registration site. Run it on the tester's PC:
 `python -I tools/ps5menu/scan_xbox_natives.py "<dump exe>" tools/ps5menu/ps5_native_table_01.002.001.json`
 - Thousands of distinct hits mean the native set is the same, and the densest 1 MB region is where registration lives.
 - A handful of hits mean the hashes are per-platform, and this section is moot.
@@ -92,7 +95,7 @@ same patch. Use them for runner teleport and screenshot tests, and as spawn poin
 - NpManager calls: PSN online-state checks only. The menu does no networking of its own.
 
 ## Next
-1. Agent A, on the PC: run the scan against the dump exe and record the hit count here.
+1. ~~Run the scan~~ Not needed now: A76 shows the hashes match. The scan only helps to find the registration site.
 2. If the hashes match, find the Xbox native registration and write a native invoker in `client/src/game/`, drained
    in the look_pull hook. Try `SET_ENTITY_COORDS` on a borrowed ped (A68) and the clone native ("two Jasons").
 3. If they don't match, use the "what exists" list in §1 and §4 to guide the hunt for the clone and create functions.

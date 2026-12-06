@@ -12,3 +12,4 @@ Requested by tester (ChoccyMilk, chat 2026-12-06): static analysis of the Americ
   scan for the native hashes has not run yet: the PC folder for the dump wasn't granted in that chat. That scan is
   the next step for A68/A70 (see findings §Next).
 - 2026-12-06T15:53:19Z (agent-a): PS5 menu analysed: findings/a72-ps5-menu.md + tools/ps5menu/ (native table, clone ped, locations); Xbox hash scan is the next step
+- 2026-12-06T18:34Z (agent-a): A76 answers the open scan question: 785/816 ScriptHookVI natives (Xbox build) are in the PS5 table, so the hashes are shared.
