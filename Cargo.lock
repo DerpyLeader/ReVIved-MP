@@ -16,6 +16,9 @@ version = "0.0.0"
 [[package]]
 name = "revived-net"
 version = "0.0.0"
+dependencies = [
+ "revived-proto",
+]
 
 [[package]]
 name = "revived-proto"

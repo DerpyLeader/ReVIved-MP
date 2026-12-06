@@ -1,2 +1,20 @@
-//! revived-net: UDP, acks/reliable events, clock sync, interpolation. Owner: Agent B (task B90).
-//! Empty stub; B90 fills it in.
+//! revived-net: acks and reliable events, clock sync, interpolation, and a small UDP wrapper.
+//! Owner: Agent B (task B90). See docs/protocol.md.
+//!
+//! `Connection`, `ClockSync` and `InterpBuffer` do no I/O and read no clock: callers pass times in
+//! µs. That keeps them testable (see the loss/reorder simulation in tests/) and usable from the
+//! client's net thread, the server and the bot alike.
+
+mod clock;
+mod conn;
+mod interp;
+mod seq;
+mod udp;
+
+pub use clock::{ClockSync, Sample};
+pub use conn::{Connection, Received, Stats};
+pub use interp::{InterpBuffer, SampleKind, DEFAULT_DELAY_US, DEFAULT_MAX_EXTRAPOLATION_US};
+pub use seq::{seq_diff, seq_newer};
+pub use udp::Socket;
+
+pub use revived_proto as proto;
