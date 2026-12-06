@@ -56,3 +56,14 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   itself only when the hook hasn't ticked for 500 ms (loading screens, menus, a hook that never fires). Default (env
   unset) behaves as before. 2 unit tests (period, cross-thread try_lock, takeover); Windows gnu build + clippy clean.
   PC check requested in **A83**. **Left:** make frame mode the default once A83 passes; a clean leave on exit.
+- 2026-12-06 21:40Z agent-b: **clean leave on exit** in commit 406ebcd. larp ends the process without unloading
+  mods, so nobody said Bye and the others kept a frozen body for the server's 10 s timeout. Now the net thread keeps a
+  ready Bye in `core/parting.rs` while joined (`ClientLink::parting_bye`: numbered `PARTING_AHEAD` = 4096 past the next
+  packet, refreshed every 250 ms, so the server still takes it) with a cloned handle on its socket, and `DllMain`
+  sends it once on `DLL_PROCESS_DETACH` (try_lock, one `sendto`, no logging or waiting). Works when larp exits through
+  ExitProcess; after TerminateProcess (incl. the runner's `Stop-Process -Force`) no DLL code runs and the timeout
+  still covers it. Tests: server takes a parting Bye built a second earlier and sends Leave
+  (server/tests/session.rs); loopback end to end with the real net thread and server, Leave in < 1 s
+  (core/net.rs); parting module (once, try_lock). Windows gnu release build + clippy clean. PC check: **A84**.
+  No version bump (Cargo.toml is in agent-a's status; main is 0.0.36): it ships with A's next bump.
+  **Left in B92:** frame mode as the default once A83 passes.
