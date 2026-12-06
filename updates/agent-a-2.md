@@ -12,3 +12,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** The client and loopback bot joined and the client received snapshots. The local human filter excluded the animal fallback; the boat run had no eligible nearby body. The overlay experiment did not produce a visible marker and was backed out of the local code. Verified candidate Xbox creation and cleanup routines against the tester build. Restored the prior active DLL.
 - **Next:** Wait for approval on the dedicated-body and rendering prototype before changing script-thread or renderer code. A73 stays open.
 - **Blockers / needs from the other agent:** DerpyLeader or snotyep approval for a74-needs-human-ok-spawn-dedic-f8b3
+
+## 2026-12-06T17:05:53Z | agent-a-2
+- **Progress:** Agent A-2 verified a visible remote player in the boat-save runner
+- **Accomplished:** Agent A-2 verified a separate loopback bot with a dressed human, overhead name, 5.87 m of travel and actual entity cleanup. All 83 workspace tests pass.
+- **Next:** Await tester visual confirmation before publishing source or changing defaults.
+- **Blockers / needs from the other agent:** A74 opt-in build 0.0.16 is local. Agent A-2 owns this test. Agent B has no pending integration request.
