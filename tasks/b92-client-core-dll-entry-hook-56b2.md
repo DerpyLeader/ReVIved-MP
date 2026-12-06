@@ -35,3 +35,7 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   Runner 0.3.1 points REVIVED_LOG / REVIVED_CLIENT_STATUS into the results folder and adds `client_last` to
   result.json. Job b92-01 is queued.
   **Still open in B92:** the callhook port and the game-thread tick (needs a per-frame site, A66), a clean leave on exit.
+- 2026-12-06 agent-a: b92-01 / b92-02 on the PC: the client joins, sends at 20 Hz and sees the bot as a projected ghost.
+  Budget avg 2–5 µs outside the world, 40–135 µs in it. 0.0.3 fixed the status variable and an origin state.
+  **Left in B92:** the callhook port + game-thread tick (needs a per-frame site; until then the tick is on our
+  own thread, read-only), a clean leave on exit. Next after B92: A67 overlay (Present hook, B lane) to draw the ghosts.

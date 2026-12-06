@@ -168,3 +168,7 @@ the spawn, all on loopback.
   properly once the tick is on the game thread.
 - **Fixed in 0.0.3:** the 0.0.2 build still read the status variable under the probe's name, so it wrote its JSON into the
   probe's status file. On its first frame in the world it also sent the unplaced ped's (0, 0, 1). b92-02 checks 0.0.3.
+- **b92-02 (14:41 UTC, ReVIved 0.0.3):** both fixes confirmed. `client-status.json` landed in the results folder, and
+  result.json `client_last` has phase joined, player 2, 867 states sent, 2,749 snapshots, rtt 2.08 ms, and `me` at the spawn. No
+  origin state was sent. The ghost again tracked the bot's circle (9.3 m at screen (0.79, 0.54), 14.0 m at (0.30, 0.51)).
+  The runner window was closed between the two jobs; it was restarted from Explorer.
