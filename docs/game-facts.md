@@ -83,6 +83,13 @@ bytes for every one listed there.
   - a second frame copy at +0x180 (fov +0x1d0).
   - Dominant ≠ gameplay means a cutscene camera.
 
+### Ped pool (A68, 2026-12-06; findings/a68-ped-pool.md)
+- **Pool** `[0x0abb6918]`:
+  - storage u64 +0x00, element size u32 +0x08 (0x100), **capacity u32 +0x0c (600)**, live count u32 +0x10;
+  - flags array u64 +0x28 (u32 per slot), mask u32 +0x30.
+- **The player is slot 1.**
+- `[ped+0x20]` is the model info, shared by peds of the same model.
+
 ## Unknown (to find, with the board task that finds it)
 | What | Why | Task |
 |---|---|---|
