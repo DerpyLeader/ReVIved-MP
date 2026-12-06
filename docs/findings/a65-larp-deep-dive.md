@@ -172,3 +172,14 @@ the spawn, all on loopback.
   result.json `client_last` has phase joined, player 2, 867 states sent, 2,749 snapshots, rtt 2.08 ms, and `me` at the spawn. No
   origin state was sent. The ghost again tracked the bot's circle (9.3 m at screen (0.79, 0.54), 14.0 m at (0.30, 0.51)).
   The runner window was closed between the two jobs; it was restarted from Explorer.
+
+## A67: ghost overlay v0 on the PC (runner job a67-01, 2026-12-06 14:52 UTC, ReVIved 0.0.4)
+- **The window:** it came up 4.3 s after load over larp's window (owned, click-through) and didn't disturb the runner. Focus,
+  Enter taps, mouse moves and screenshots all worked as before.
+- **What showed:** the HUD line ("ReVIved 0.0.4 | joined as #2 | 1 other | 2 ms") in the picture's top-left. The bot's tag
+  ("bot1", "14 m", yellow marker) floated over the water where the client log put it. When the bot was 3 m away behind the
+  camera to the right, an edge marker "bot1 3 m" sat bottom-right.
+- **Shots with no overlay at all** (in-world 30, 40, 60 s): most likely larp wasn't in front at that moment (the tester was
+  using the PC). The overlay hides then on purpose, and the runner falls back to PrintWindow of larp's own window, which
+  leaves other windows out. Not a draw bug, but not proven either. A later job can log the foreground window with each shot.
+- **Not done yet:** tags have no body under them (puppets, A68). There are no pause-map blips, player list, chat box or connect box (rest of A67).
