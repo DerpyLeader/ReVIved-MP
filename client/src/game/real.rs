@@ -243,6 +243,7 @@ impl GameApi for RealGame {
         if !self.puppets[&id.0].alive(&pool) {
             // The game removed the ped: borrow another one under the same id.
             self.puppets_lost += 1;
+            super::puppet::unpublish(self.puppets[&id.0].ped);
             match self.borrow_one() {
                 Some(b) => {
                     self.puppets.insert(id.0, b);
@@ -257,7 +258,9 @@ impl GameApi for RealGame {
 
     fn puppet_remove(&mut self, id: PuppetId) {
         // Handing the ped back = no longer writing it; the game carries on with it from where it is.
-        self.puppets.remove(&id.0);
+        if let Some(b) = self.puppets.remove(&id.0) {
+            super::puppet::unpublish(b.ped);
+        }
     }
 
     fn set_world(&mut self, _clock_minutes: Option<u32>, _weather: Option<u32>) {}

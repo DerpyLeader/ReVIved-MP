@@ -188,6 +188,80 @@ fn shift_copy(at: usize, d: [f64; 3]) -> bool {
     unsafe { mem::write_fast(at, &out) }
 }
 
+// ---- B92/A68: writes applied from the game's frame (the `look_pull` hook) instead of our thread ----
+
+/// What the frame hook writes: published by the tick, applied by whichever title worker enters the hook.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub ped: usize,
+    pub pos: [f64; 3],
+    pub heading: f32,
+    pub copies: Vec<usize>,
+}
+
+/// On when `REVIVED_GAME_THREAD=1` and puppets are on: `drive_with_copies` publishes, the hook writes.
+pub static FRAME_WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TARGETS: std::sync::Mutex<Vec<Target>> = std::sync::Mutex::new(Vec::new());
+pub static FRAME_APPLIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static FRAME_BUSY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static FRAME_MAX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set when one apply took over 2 ms: copies are then skipped so the game never hitches.
+pub static COPIES_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn publish(t: Target) {
+    if let Ok(mut v) = TARGETS.lock() {
+        match v.iter_mut().find(|x| x.ped == t.ped) {
+            Some(x) => *x = t,
+            None => v.push(t),
+        }
+    }
+}
+
+/// Stops writing `ped` from the frame hook.
+pub fn unpublish(ped: usize) {
+    if let Ok(mut v) = TARGETS.lock() {
+        v.retain(|x| x.ped != ped);
+    }
+}
+
+/// Called from the frame hook on a title worker thread: applies every published target. Never waits.
+pub fn on_frame() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Ok(v) = TARGETS.try_lock() else {
+        FRAME_BUSY.fetch_add(1, Relaxed);
+        return;
+    };
+    if v.is_empty() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let copies_on = !COPIES_OFF.load(Relaxed);
+    for t in v.iter() {
+        let now = ped_position(t.ped);
+        let d = [t.pos[0] - now[0], t.pos[1] - now[1], t.pos[2] - now[2]];
+        if copies_on {
+            for &at in &t.copies {
+                shift_copy(at, d);
+            }
+        }
+        let (r, f, u) = rows(t.heading);
+        // SAFETY: a borrowed pool ped (checked alive by the tick within the last frame); plain
+        // read-write pages only.
+        unsafe {
+            mem::write_fast(t.ped + ROW_RIGHT, &row_bytes(r));
+            mem::write_fast(t.ped + ROW_FORWARD, &row_bytes(f));
+            mem::write_fast(t.ped + ROW_UP, &row_bytes(u));
+            mem::write_fast(t.ped + POSITION, &mem::pack(t.pos));
+        }
+    }
+    let us = t0.elapsed().as_micros() as u64;
+    FRAME_MAX_US.fetch_max(us, Relaxed);
+    if us > 2000 {
+        COPIES_OFF.store(true, Relaxed);
+    }
+    FRAME_APPLIED.fetch_add(1, Relaxed);
+}
+
 /// One borrowed ped and what happened to it.
 #[derive(Clone, Debug)]
 pub struct Borrowed {
@@ -269,7 +343,8 @@ impl Borrowed {
         let now = ped_position(self.ped);
         let d = [pos[0] - now[0], pos[1] - now[1], pos[2] - now[2]];
         self.copy_missing += (COPIES.len() - self.copies.len()) as u64;
-        for &(i, at) in &self.copies {
+        let frame_mode = FRAME_WRITES.load(std::sync::atomic::Ordering::Relaxed);
+        for &(i, at) in self.copies.iter().filter(|_| !frame_mode) {
             if shift_copy(at, d) {
                 self.copy_writes += 1;
             } else {
@@ -277,6 +352,13 @@ impl Borrowed {
             }
         }
         let t2 = Instant::now();
+        if FRAME_WRITES.load(std::sync::atomic::Ordering::Relaxed) {
+            // The frame hook writes; here only the put-back check and the target.
+            self.observe(pos);
+            publish(Target { ped: self.ped, pos, heading, copies: self.copies.iter().map(|c| c.1).collect() });
+            self.copy_us += (t2 - t1).as_secs_f64() * 1e6;
+            return;
+        }
         self.drive(pos, heading);
         self.resolve_us += (t1 - t0).as_secs_f64() * 1e6;
         self.copy_us += (t2 - t1).as_secs_f64() * 1e6;
@@ -299,6 +381,21 @@ impl Borrowed {
             self.rows_us / n,
             if missing.is_empty() { "none".into() } else { missing.join(", ") }
         )
+    }
+
+    /// The put-back check alone (frame-hook mode): where is the ped now, against the last target.
+    fn observe(&mut self, pos: [f64; 3]) {
+        if let Some(w) = self.last_written {
+            let now = ped_position(self.ped);
+            let d = ((now[0] - w[0]).powi(2) + (now[1] - w[1]).powi(2) + (now[2] - w[2]).powi(2)).sqrt();
+            if d > PUTBACK_M {
+                self.putbacks += 1;
+                self.putback_sum_m += d;
+                self.putback_max_m = self.putback_max_m.max(d);
+            }
+        }
+        self.writes += 1;
+        self.last_written = Some(pos);
     }
 
     /// Puts the ped at `pos` facing `heading`, after checking whether the game moved it since our last write.

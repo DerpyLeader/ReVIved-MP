@@ -163,7 +163,15 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     let game_thread = std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
     if game_thread {
         match super::frame::install(base) {
-            Ok(()) => log.line("game-thread hook: look_pull entry hooked (counting calls only)"),
+            Ok(()) => {
+                let writes = cfg.puppets;
+                crate::game::puppet::FRAME_WRITES.store(writes, Ordering::Relaxed);
+                log.line(if writes {
+                    "game-thread hook: look_pull entry hooked; puppet writes happen there (frame mode)"
+                } else {
+                    "game-thread hook: look_pull entry hooked (counting calls only)"
+                });
+            }
             Err(e) => log.line(&format!("game-thread hook: not installed: {e}")),
         }
     }
@@ -275,6 +283,16 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
                     unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
                 ));
                 last_calls = c;
+                if cfg.puppets {
+                    use crate::game::puppet as pp;
+                    log.line(&format!(
+                        "frame writes: {} applied, {} skipped busy, max {} us, copies {}",
+                        pp::FRAME_APPLIED.load(Ordering::Relaxed),
+                        pp::FRAME_BUSY.load(Ordering::Relaxed),
+                        pp::FRAME_MAX_US.load(Ordering::Relaxed),
+                        if pp::COPIES_OFF.load(Ordering::Relaxed) { "OFF (an apply took > 2 ms)" } else { "on" }
+                    ));
+                }
             }
             if cfg.puppets {
                 session.puppet_lines = game.puppet_report();

@@ -27,6 +27,9 @@ unsafe extern "C" fn look_entered(_: *mut Regs) {
             OTHER_THREAD_CALLS.fetch_add(1, Ordering::Relaxed);
         }
     }
+    if crate::game::puppet::FRAME_WRITES.load(Ordering::Relaxed) {
+        crate::game::puppet::on_frame();
+    }
 }
 
 /// Installs the counting hook. Call as soon as the title image is mapped, before title code runs.
