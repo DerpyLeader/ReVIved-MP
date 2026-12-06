@@ -197,6 +197,7 @@ impl GameApi for RealGame {
             ..Default::default()
         };
         s.set(revived_proto::flags::PAUSED, !Self::flags_clear());
+        s.model = super::LOCAL_MODEL.load(std::sync::atomic::Ordering::Relaxed) as u32;
         let life = super::LOCAL_LIFE.load(std::sync::atomic::Ordering::Relaxed);
         if life & super::LIFE_VALID != 0 {
             s.health = (life & 0xff) as u8;

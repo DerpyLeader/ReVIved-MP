@@ -26,6 +26,7 @@
 # 0.3.2 (A75): a bot entry may add latency_ms, jitter_ms, loss (0..1) and seed: passed to revived-bot as its
 # --latency-ms/--jitter-ms/--loss/--seed bad-link simulation (bots from 0.0.21-a1 on).
 # 0.3.4 (A74): die_at and respawn_after (seconds) too: --die-at/--respawn-after (bots from 0.0.25-a1 on).
+# 0.3.5 (A77): model (hex, low 32 bits of a ped model hash): --model (bots from 0.0.31-a1 on).
 #
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
@@ -37,7 +38,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.4 (A74: bot die_at/respawn_after)'
+$Version = 'revived-runner 0.3.5 (A77: bot model)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -267,6 +268,7 @@ function Run-Job($jobFile) {
             if ($b.offset) { $argv += @('--offset', [string]$b.offset) }
             if ($b.path) { $argv += @('--path', (Join-Path (Join-Path (Join-Path $Root 'bin') ([string]$job.bot.bin)) ([string]$b.path))) }
             if ($b.chat) { $argv += @('--chat', [string]$b.chat) }
+            if ($b.model) { if ([string]$b.model -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--model', [string]$b.model) } else { Say "bot '$n': model '$($b.model)' refused" } }
             foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'), @('die_at','--die-at'), @('respawn_after','--respawn-after'))) {
                 $v = $b.($k[0])
                 if ($null -ne $v) {

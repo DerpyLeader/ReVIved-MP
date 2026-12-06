@@ -31,6 +31,8 @@ struct Peer {
     velocity: [f32; 3],
     /// The remote player is dead or dying (state flag DEAD).
     dead: bool,
+    /// Low 32 bits of the remote player's model hash (0 = unknown: use the local model).
+    model: u32,
 }
 
 /// Tag anchor above the ped's root (≈ pelvis): just over the head.
@@ -73,6 +75,7 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     gait: (v.state.move_mode as u8).clamp(1, 3) as f32,
                     velocity: v.state.vel,
                     dead: v.state.has(revived_proto::flags::DEAD),
+                    model: v.state.model,
                     tag: None,
                     behind_x: None,
                     dist: f32::NAN,
@@ -99,6 +102,10 @@ pub fn install(base: usize) -> Result<(), String> {
         g::PED_DEATH_STATE,
         g::COLLISION_REQUEST_AT,
         g::GROUND_Z,
+        g::HAS_MODEL_LOADED,
+        g::MODEL_REQUEST,
+        g::MODEL_REQUEST_LOADED,
+        g::MODEL_REQUEST_RELEASE,
         g::TIME_SCALE_SET,
         g::ENTITY_HEALTH_AND_MAX,
         g::ENTITY_TO_SCRIPT_HANDLE,
@@ -299,6 +306,9 @@ struct World {
     alerts_shown: u64,
     deaths: u64,
     respawns: u64,
+    models: Models,
+    /// Bodies created with the remote player's own model (A77).
+    remote_models: u64,
     /// Ticks while dead where normal time was kept / where the game's time warp blocked it.
     time_kept: u64,
     time_blocked: u64,
@@ -329,6 +339,7 @@ impl World {
             let (h, max) = unsafe { engine::health_and_max(local) };
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
+            super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
             if !dead {
                 self.dead_since = None;
@@ -401,7 +412,18 @@ impl World {
                     .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
             {
                 self.retry.insert(p.id, Instant::now());
-                let hash = unsafe { engine::model_of(local) };
+                let local_hash = unsafe { engine::model_of(local) };
+                // A77: the remote player's own model once it's streamed in; until then (or if it
+                // never resolves, after 10 s) the local player's model, which is always resident.
+                let want = self.models.resolve(p.model).filter(|h| *h != local_hash);
+                let remote = want.and_then(|h| self.models.ready(h, p.id));
+                let waited = self.models.waited(p.id);
+                if want.is_some() && remote.is_none() && waited < Duration::from_secs(10) {
+                    self.detail = format!("streaming model for #{}", p.id);
+                    continue;
+                }
+                let own_model = remote.is_none();
+                let hash = remote.unwrap_or(local_hash);
                 if let Some(model) =
                     engine::lookup_model(hash).filter(|m| m.kind == g::archetype::TYPE_PED)
                 {
@@ -419,7 +441,15 @@ impl World {
                             dressed: false,
                             killed: None,
                         };
-                        actor.stream(local);
+                        if own_model {
+                            // Same model as ours: wear our outfit (captured from the local player).
+                            actor.stream(local);
+                        } else {
+                            // Their own character: keep its default look (no outfit of theirs to copy yet).
+                            actor.dressed = true;
+                            self.remote_models += 1;
+                        }
+                        self.models.done(p.id);
                         self.actors.insert(p.id, actor);
                         self.created += 1;
                     } else {
@@ -643,8 +673,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -785,4 +815,50 @@ fn time_scale_now() -> Option<f32> {
     let addr = (f as isize + 0x13 + 8 + disp) as usize;
     let mut v = [0u8; 4];
     super::mem::read_into(addr, &mut v).then(|| f32::from_le_bytes(v))
+}
+
+/// Remote players' models (A77): the protocol carries the low 32 bits of the 64-bit model hash, so
+/// they're matched against the game's own ped models once; models are streamed in on request.
+#[derive(Default)]
+struct Models {
+    /// low 32 bits -> full hash, for every ped model the game defines (built on first use).
+    peds: Option<std::collections::HashMap<u32, u64>>,
+    /// Per remote player: (request word, first asked).
+    pending: BTreeMap<u8, (u16, Instant)>,
+}
+
+impl Models {
+    fn resolve(&mut self, low: u32) -> Option<u64> {
+        if low == 0 {
+            return None;
+        }
+        let peds = self.peds.get_or_insert_with(|| {
+            engine::all_models()
+                .into_iter()
+                .filter(|(_, kind)| *kind == g::archetype::TYPE_PED)
+                .map(|(h, _)| (h as u32, h))
+                .collect()
+        });
+        peds.get(&low).copied()
+    }
+    /// The full hash once its model is in memory; asks for it (once) otherwise.
+    fn ready(&mut self, hash: u64, id: u8) -> Option<u64> {
+        let info = engine::lookup_model(hash).filter(|m| m.kind == g::archetype::TYPE_PED)?;
+        if engine::model_loaded(info.id) {
+            return Some(hash);
+        }
+        self.pending.entry(id).or_insert_with(|| (engine::request_model(info.id), Instant::now()));
+        None
+    }
+    fn waited(&self, id: u8) -> Duration {
+        self.pending.get(&id).map_or(Duration::ZERO, |(_, t)| t.elapsed())
+    }
+    /// The body exists: its ped keeps the model; drop our request.
+    fn done(&mut self, id: u8) {
+        if let Some((word, _)) = self.pending.remove(&id) {
+            if word != 0 {
+                engine::release_model_request(word);
+            }
+        }
+    }
 }

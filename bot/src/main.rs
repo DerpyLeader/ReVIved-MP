@@ -4,7 +4,8 @@
 //! revived-bot [--server 127.0.0.1:7777] [--name bot] [--password PW] [--path FILE]
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
-//!             [--die-at S] [--respawn-after S]
+//!             [--die-at S] [--respawn-after S] [--model HEX32]
+//! `--model` reports that player model (low 32 bits of the 64-bit hash, hex) for A77 tests.
 //! ```
 //! `--die-at S` (A74/A75 row 2): S seconds after joining the bot reports DEAD with health 0 and stays
 //! where it fell; `--respawn-after S` brings it back alive S seconds later, 8 m from where it died
@@ -28,7 +29,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -42,6 +43,7 @@ struct Args {
     bad: BadLink,
     die_at: Option<f64>,
     respawn_after: Option<f64>,
+    model: u32,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -103,7 +105,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut name, mut password) = ("bot".to_string(), String::new());
     let (mut path_file, mut circle, mut offset) = (None, [0.0; 3], [0.0; 3]);
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
-    let (mut die_at, mut respawn_after) = (None, None);
+    let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
         let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
@@ -135,6 +137,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err("--loss: expected a fraction from 0 to 1".into());
                 }
             }
+            "--model" => model = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--model: {v:?} is not hex"))?,
             "--die-at" => die_at = Some(v.parse::<f64>().map_err(|_| format!("--die-at: {v:?} is not a number"))?),
             "--respawn-after" => {
                 respawn_after = Some(v.parse::<f64>().map_err(|_| format!("--respawn-after: {v:?} is not a number"))?)
@@ -153,7 +156,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, 10.0, 1.5),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model })
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -355,7 +358,8 @@ fn main() -> ExitCode {
             if t >= next_send {
                 next_send = t + SEND_EVERY_US;
                 let since = (t - j) as f64 / 1e6;
-                let state = life_state(&args.path, args.die_at, args.respawn_after, since, &mut life);
+                let mut state = life_state(&args.path, args.die_at, args.respawn_after, since, &mut life);
+                state.model = args.model;
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }
