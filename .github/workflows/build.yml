@@ -1,0 +1,61 @@
+# Manual build (B96, OK by snotyep 2026-12-06): runs bin/dropin and uploads the drop-in zip.
+# Manual trigger ONLY (Actions tab > build > Run workflow). No push/PR/schedule triggers: Actions minutes.
+# About 3-5 minutes per run. Read-only: no pushes, no releases.
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional name tag: ReVIved-<version>-<tag>.zip"
+        required: false
+        default: ""
+      check_only:
+        description: "Only tests + builds (bin/dropin --check), no zip"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dropin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 zip
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: bin/dropin
+        env:
+          TAG: ${{ inputs.tag }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          rm -rf target/dropin
+          if [ "$CHECK_ONLY" = "true" ]; then bin/dropin --check
+          elif [ -n "$TAG" ]; then bin/dropin --tag "$TAG"
+          else bin/dropin
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.check_only }}
+        with:
+          name: ReVIved-${{ github.sha }}
+          path: target/dropin/*
+          retention-days: 14
+          if-no-files-found: error
