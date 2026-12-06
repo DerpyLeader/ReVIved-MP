@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (finished b93-builds-cross-build-manual-b7bb)
-touching:
-updated: 2026-12-06T15:35:52Z
+task: b96-needs-human-ok-manual-ci-w-277f
+doing: B96 manual build workflow (snotyep OK)
+touching: .github/workflows/build.yml
+updated: 2026-12-06T20:46:53Z
