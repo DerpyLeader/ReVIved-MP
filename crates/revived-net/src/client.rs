@@ -1,0 +1,209 @@
+//! `ClientLink`: the client side of a session (Hello → Challenge → Welcome, then State, Ping and
+//! events). No I/O and no clock: the caller passes times in µs and sends the packets it returns.
+//! Shared by revived-bot and the client DLL's net thread.
+
+use revived_proto::{password_hash, Event, Header, Message, Packet, PlayerState, RefuseReason, SnapshotEntry};
+
+use crate::{ClockSync, Connection};
+
+/// Hello is resent this often until the server answers.
+pub const HELLO_RESEND_US: u64 = 500_000;
+/// A Ping goes out this often once joined (docs/protocol.md kind 7).
+pub const PING_EVERY_US: u64 = 1_000_000;
+/// Give up on a server silent this long (joining or joined).
+pub const SERVER_TIMEOUT_US: u64 = 10_000_000;
+
+#[derive(Clone, Debug)]
+pub struct ClientConfig {
+    pub name: String,
+    /// Empty when the server has no password.
+    pub password: String,
+    /// ReVIved version, `[0, milestone, n]`.
+    pub version: [u16; 3],
+    /// SHA-256 of the title exe (larp.exe), for the server's build check.
+    pub exe_sha256: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkState {
+    Connecting,
+    Joined { player_id: u8 },
+    Refused { reason: RefuseReason, text: String },
+    /// Server said Bye, or went silent for `SERVER_TIMEOUT_US`.
+    Closed,
+}
+
+/// What the caller should act on after `receive` or `poll`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkEvent {
+    Joined { player_id: u8, players: Vec<(u8, String)> },
+    Refused { reason: RefuseReason, text: String },
+    /// Other players' newest states. Only the newest snapshot packet is passed on.
+    Snapshot { server_time_us: u64, players: Vec<SnapshotEntry> },
+    Event(Event),
+    Closed,
+}
+
+pub struct ClientLink {
+    cfg: ClientConfig,
+    state: LinkState,
+    salt: Option<[u8; 16]>,
+    conn: Connection,
+    clock: ClockSync,
+    last_hello_us: Option<u64>,
+    last_ping_us: Option<u64>,
+    last_heard_us: Option<u64>,
+    started_us: Option<u64>,
+}
+
+impl ClientLink {
+    pub fn new(cfg: ClientConfig) -> Self {
+        Self {
+            cfg,
+            state: LinkState::Connecting,
+            salt: None,
+            conn: Connection::new(0),
+            clock: ClockSync::new(),
+            last_hello_us: None,
+            last_ping_us: None,
+            last_heard_us: None,
+            started_us: None,
+        }
+    }
+
+    pub fn state(&self) -> &LinkState {
+        &self.state
+    }
+
+    pub fn player_id(&self) -> Option<u8> {
+        match self.state {
+            LinkState::Joined { player_id } => Some(player_id),
+            _ => None,
+        }
+    }
+
+    pub fn clock(&self) -> &ClockSync {
+        &self.clock
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    fn hello(&self) -> Packet {
+        let password_hash = match &self.salt {
+            Some(salt) => password_hash(&self.cfg.password, salt),
+            None => [0; 32],
+        };
+        raw(Message::Hello {
+            name: self.cfg.name.clone(),
+            password_hash,
+            version: self.cfg.version,
+            exe_sha256: self.cfg.exe_sha256,
+        })
+    }
+
+    /// Timers: Hello resends while connecting, Ping while joined, and the silence timeout.
+    /// Call every frame or tick; returns packets to send.
+    pub fn poll(&mut self, now_us: u64) -> (Vec<Packet>, Option<LinkEvent>) {
+        let started = *self.started_us.get_or_insert(now_us);
+        let heard = self.last_heard_us.unwrap_or(started);
+        let mut out = Vec::new();
+        match self.state {
+            LinkState::Connecting | LinkState::Joined { .. } if now_us.saturating_sub(heard) > SERVER_TIMEOUT_US => {
+                self.state = LinkState::Closed;
+                return (out, Some(LinkEvent::Closed));
+            }
+            LinkState::Connecting => {
+                if self.last_hello_us.is_none_or(|t| now_us.saturating_sub(t) >= HELLO_RESEND_US) {
+                    self.last_hello_us = Some(now_us);
+                    out.push(self.hello());
+                }
+            }
+            LinkState::Joined { .. } => {
+                if self.last_ping_us.is_none_or(|t| now_us.saturating_sub(t) >= PING_EVERY_US) {
+                    self.last_ping_us = Some(now_us);
+                    out.push(self.conn.build(Message::Ping { t0: now_us }));
+                }
+            }
+            _ => {}
+        }
+        (out, None)
+    }
+
+    /// The local player's state, to send at the tick rate. `None` until joined.
+    pub fn send_state(&mut self, state: PlayerState, now_us: u64) -> Option<Packet> {
+        self.player_id()?;
+        Some(self.conn.build(Message::State { client_time_us: now_us, state }))
+    }
+
+    /// Queues a reliable event (Chat, ...). It rides on the next packets until acked.
+    pub fn send_event(&mut self, ev: Event) {
+        self.conn.send_event(ev);
+    }
+
+    /// A Bye to send when leaving. The link is closed afterwards.
+    pub fn bye(&mut self) -> Packet {
+        let p = if self.player_id().is_some() { self.conn.build(Message::Bye { reason: 0 }) } else { raw(Message::Bye { reason: 0 }) };
+        self.state = LinkState::Closed;
+        p
+    }
+
+    /// Takes in a packet from the server. Returns what happened and packets to send right away.
+    pub fn receive(&mut self, p: Packet, now_us: u64) -> (Vec<Packet>, Vec<LinkEvent>) {
+        let mut out = Vec::new();
+        let mut evs = Vec::new();
+        match (&self.state, p.msg) {
+            (LinkState::Connecting, Message::Challenge { salt }) => {
+                self.last_heard_us = Some(now_us);
+                self.salt = Some(salt);
+                self.last_hello_us = Some(now_us);
+                out.push(self.hello());
+            }
+            (LinkState::Connecting, Message::Refuse { reason, text }) => {
+                self.state = LinkState::Refused { reason, text: text.clone() };
+                evs.push(LinkEvent::Refused { reason, text });
+            }
+            (LinkState::Connecting, Message::Welcome { player_id, players, .. }) => {
+                self.last_heard_us = Some(now_us);
+                // The server starts a fresh Connection for us at Welcome; so do we.
+                self.conn = Connection::new(p.header.session);
+                self.state = LinkState::Joined { player_id };
+                evs.push(LinkEvent::Joined { player_id, players });
+                self.last_ping_us = Some(now_us);
+                out.push(self.conn.build(Message::Ping { t0: now_us }));
+            }
+            (LinkState::Joined { .. }, msg) => {
+                if p.header.session != self.conn.session {
+                    return (out, evs);
+                }
+                // Welcome resent after we already joined (our first packets were lost): ignore.
+                if matches!(msg, Message::Welcome { .. }) {
+                    return (out, evs);
+                }
+                let pkt = Packet { header: p.header, events: p.events, msg };
+                let Some(r) = self.conn.receive(pkt) else { return (out, evs) };
+                self.last_heard_us = Some(now_us);
+                evs.extend(r.events.into_iter().map(LinkEvent::Event));
+                match r.msg {
+                    Message::Pong { t0, t1 } => self.clock.add(t0, t1, now_us),
+                    Message::Snapshot { server_time_us, players } if r.newest => {
+                        evs.push(LinkEvent::Snapshot { server_time_us, players });
+                    }
+                    Message::Bye { .. } => {
+                        self.state = LinkState::Closed;
+                        evs.push(LinkEvent::Closed);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        (out, evs)
+    }
+}
+
+/// A packet outside any session (Hello, Challenge, Refuse, a Bye before joining).
+pub fn raw(msg: Message) -> Packet {
+    Packet { header: Header::default(), events: Vec::new(), msg }
+}
