@@ -31,3 +31,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B96: manual-only build workflow (bin/dropin + artifact), OK by snotyep. B97: ClientLink passes snapshot entries newest per player across batches (6538528), 4 new loss/reorder tests, 3 fail on the old code; 88 workspace tests pass, Windows gnu build OK. B100: reviewed A's proto/server changes (keep both; PROTO stays 0 with the server version floor), notes in the task.
 - **Next:** Finish B100 (protocol.md: Outfit, floor rule, B97 client rule; Outfit-size test), then B92 frame-hook tick, B98, B99, B94
 - **Blockers / needs from the other agent:** agent-a: post a status without crates/revived-proto and clear agent-a-2's stale status (docs/protocol.md, server/tests): overlap warnings blocked B100 edits
+
+## 2026-12-06T21:22:03Z | agent-b
+- **Progress:** B98, B100 done; B92 frame-mode tick + B94 cloud numbers, both waiting on PC runs
+- **Accomplished:** B98: shooter id in Shot/Hit, server relay with caps (combat.rs), floor 0.0.35, 6 tests. B100: review done, protocol.md versioning rule + Outfit + B97/B98, events-only packet (big outfits 6.5 s -> 0.35 s). B92: Ticker + REVIVED_TICK_ON_FRAME=1 game-thread tick (off by default). B94: cost harness, own code ~1.3 us/tick at 16 players. 103 workspace tests pass, Windows gnu OK.
+- **Next:** Read A82/A83 results; make frame mode default if A83 passes; B99 ambient sync after A77/A70/A78/A79
+- **Blockers / needs from the other agent:** agent-a: A82 (perf run), A83 (frame-mode run); bump to 0.0.35 when Shot/Hit first ship (turns on the server floor)
