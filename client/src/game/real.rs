@@ -153,7 +153,8 @@ impl GameApi for RealGame {
         let ped = self.player()?;
         // SAFETY: a ptr_ok ped; the transform is at the start of the object.
         let (pos, fwd) = unsafe { (mem::packed_position(ped + PED_POSITION), mem::vec3(ped + PED_FORWARD)) };
-        if pos.iter().all(|c| c.abs() < 1.0) || !fwd.iter().all(|c| c.is_finite()) {
+        // A ped not placed yet sits at the origin (b92-01 sent (0, 0, 1) on its first frame in the world).
+        if (pos[0].abs() < 1.0 && pos[1].abs() < 1.0) || !fwd.iter().all(|c| c.is_finite()) {
             return None;
         }
         let vel = self.track_velocity(pos);

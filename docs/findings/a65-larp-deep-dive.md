@@ -152,3 +152,19 @@ The game started normally with the probe in `mods\` (larp: "mod loaded mod_name=
   (20 Hz), round trip 2.1–2.5 ms, at most 1 packet unacked.
 - **What's missing:** the game itself doesn't join yet, because the client DLL (B92) isn't in. That's M1's first
   real run.
+
+## B92: the client DLL on the PC (runner job b92-01, 2026-12-06 14:33 UTC, ReVIved 0.0.2)
+The first M1 loop: larp (Series S, boat save, probe 0.0.3) + revived-0.0.2.dll + revived-server 0.0.1 + one bot circling
+the spawn, all on loopback.
+- **Load:** the DLL loaded at once. It saw the title image 0.3 s later (same base hash as before) and joined the server as #2 at
+  0.32 s with the bot already in. Snapshots came at 20/s for the whole run, rtt 2.0–2.1 ms. The server logged 2 joins,
+  0 leaves, 0 bad datagrams.
+- **In the world (45 s after load):** our state went out at 20 Hz (873 states). The bot showed as an interpolated
+  ghost, with distance and screen position from the game camera: e.g. 9.3 m at screen (0.80, 0.54), 13.9 m at (0.31, 0.51),
+  and "behind" while it circled behind the camera. Positions match the bot's 10 m circle round (-2350, -5528, 7).
+  Nothing is drawn yet (A67).
+- **Budget:** avg 3–5 µs a tick outside the world, 40–135 µs in it (about 30 reads through ReadProcessMemory). Max
+  spikes of 0.3–3.5 ms are scheduling on our own thread. The 0.3 ms average held in every window. B94 measures it
+  properly once the tick is on the game thread.
+- **Fixed in 0.0.3:** the 0.0.2 build still read the status variable under the probe's name, so it wrote its JSON into the
+  probe's status file. On its first frame in the world it also sent the unplaced ped's (0, 0, 1). b92-02 checks 0.0.3.
