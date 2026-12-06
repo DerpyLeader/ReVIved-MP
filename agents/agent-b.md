@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (finished b90-revived-proto-revived-net-5a23)
-touching:
-updated: 2026-12-06T07:53:37Z
+task: b92-client-core-dll-entry-hook-56b2
+doing: B90 done; B92 claimed (client core next), B91 after
+touching: client/src/core/ client/src/game/mod.rs
+updated: 2026-12-06T07:53:43Z
