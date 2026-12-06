@@ -197,6 +197,11 @@ impl GameApi for RealGame {
             ..Default::default()
         };
         s.set(revived_proto::flags::PAUSED, !Self::flags_clear());
+        let life = super::LOCAL_LIFE.load(std::sync::atomic::Ordering::Relaxed);
+        if life & super::LIFE_VALID != 0 {
+            s.health = (life & 0xff) as u8;
+            s.set(revived_proto::flags::DEAD, life & super::LIFE_DEAD != 0);
+        }
         s.set_vehicle(super::vehicle::vehicle_state(mem::base(), ped));
         Some(s)
     }

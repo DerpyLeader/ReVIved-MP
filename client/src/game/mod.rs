@@ -19,6 +19,12 @@ pub mod vehicle;
 
 pub use revived_proto::PlayerState;
 
+/// The local player's life as the game-frame tick last read it (A74 death sync): bits 0..7 health
+/// in percent (0..=100), bit 8 dead/dying, bit 15 valid. Written by `dedicated`, read by `real`.
+pub static LOCAL_LIFE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+pub const LIFE_DEAD: u16 = 1 << 8;
+pub const LIFE_VALID: u16 = 1 << 15;
+
 /// Handle for a remote player's puppet ped, handed out by [`GameApi::puppet_create`].
 /// Opaque to the core: Agent A decides what the number means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

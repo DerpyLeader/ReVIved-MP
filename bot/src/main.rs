@@ -4,7 +4,11 @@
 //! revived-bot [--server 127.0.0.1:7777] [--name bot] [--password PW] [--path FILE]
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
+//!             [--die-at S] [--respawn-after S]
 //! ```
+//! `--die-at S` (A74/A75 row 2): S seconds after joining the bot reports DEAD with health 0 and stays
+//! where it fell; `--respawn-after S` brings it back alive S seconds later, 8 m from where it died
+//! (its path shifted), as a respawn looks to other players.
 //! `--latency-ms`/`--jitter-ms`/`--loss` simulate a bad link (A75 row 6): every packet in either
 //! direction is dropped with probability FRACTION (0..1), else held for MS +- jitter before it is
 //! sent or handed to the link. `--seed` makes the drops repeatable (default 1).
@@ -24,7 +28,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -36,6 +40,8 @@ struct Args {
     seconds: f64,
     chat: Option<String>,
     bad: BadLink,
+    die_at: Option<f64>,
+    respawn_after: Option<f64>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -97,6 +103,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut name, mut password) = ("bot".to_string(), String::new());
     let (mut path_file, mut circle, mut offset) = (None, [0.0; 3], [0.0; 3]);
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
+    let (mut die_at, mut respawn_after) = (None, None);
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
         let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
@@ -128,6 +135,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err("--loss: expected a fraction from 0 to 1".into());
                 }
             }
+            "--die-at" => die_at = Some(v.parse::<f64>().map_err(|_| format!("--die-at: {v:?} is not a number"))?),
+            "--respawn-after" => {
+                respawn_after = Some(v.parse::<f64>().map_err(|_| format!("--respawn-after: {v:?} is not a number"))?)
+            }
             "--seed" => bad.rng = v.parse::<u64>().map_err(|_| format!("--seed: {v:?} is not a whole number"))?.max(1),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
@@ -142,7 +153,44 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, 10.0, 1.5),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after })
+}
+
+/// Where the bot is in its scripted death and respawn.
+#[derive(Default)]
+struct Life {
+    /// State at the moment of death (position frozen there while dead).
+    fell: Option<revived_net::proto::PlayerState>,
+    logged_death: bool,
+    logged_respawn: bool,
+}
+
+/// The path's state at `since` s after joining, with `--die-at` / `--respawn-after` applied.
+fn life_state(path: &Path, die_at: Option<f64>, respawn_after: Option<f64>, since: f64, life: &mut Life) -> revived_net::proto::PlayerState {
+    use revived_net::proto::flags;
+    let mut s = path.sample(since);
+    s.health = 100;
+    let Some(die) = die_at else { return s };
+    let back = respawn_after.map(|r| die + r);
+    if since >= die && back.is_none_or(|b| since < b) {
+        let mut dead = *life.fell.get_or_insert(s);
+        dead.vel = [0.0; 3];
+        dead.health = 0;
+        dead.set(flags::DEAD, true);
+        if !life.logged_death {
+            life.logged_death = true;
+            println!("died at ({:.1}, {:.1}, {:.1})", dead.pos[0], dead.pos[1], dead.pos[2]);
+        }
+        return dead;
+    }
+    if back.is_some_and(|b| since >= b) {
+        s.pos[0] += 8.0;
+        if !life.logged_respawn {
+            life.logged_respawn = true;
+            println!("respawned at ({:.1}, {:.1}, {:.1})", s.pos[0], s.pos[1], s.pos[2]);
+        }
+    }
+    s
 }
 
 fn version() -> [u16; 3] {
@@ -213,6 +261,7 @@ fn main() -> ExitCode {
             }
         }};
     }
+    let mut life = Life::default();
     let mut joined_at: Option<u64> = None;
     let mut next_send = 0u64;
     let mut next_status = 5_000_000u64;
@@ -300,7 +349,8 @@ fn main() -> ExitCode {
             let t = now_us();
             if t >= next_send {
                 next_send = t + SEND_EVERY_US;
-                let state = args.path.sample((t - j) as f64 / 1e6);
+                let since = (t - j) as f64 / 1e6;
+                let state = life_state(&args.path, args.die_at, args.respawn_after, since, &mut life);
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }

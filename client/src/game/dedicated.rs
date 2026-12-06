@@ -29,6 +29,8 @@ struct Peer {
     camera: Option<super::Camera>,
     gait: f32,
     velocity: [f32; 3],
+    /// The remote player is dead or dying (state flag DEAD).
+    dead: bool,
 }
 
 /// Tag anchor above the ped's root (≈ pelvis): just over the head.
@@ -70,6 +72,7 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     camera: camera.copied(),
                     gait: (v.state.move_mode as u8).clamp(1, 3) as f32,
                     velocity: v.state.vel,
+                    dead: v.state.has(revived_proto::flags::DEAD),
                     tag: None,
                     behind_x: None,
                     dist: f32::NAN,
@@ -91,6 +94,10 @@ pub fn install(base: usize) -> Result<(), String> {
         g::PED_POST_CREATE,
         g::STREAMING_REF_RELEASE,
         g::PED_DELETE,
+        g::PED_SET_HEALTH,
+        g::PED_GET_MAX_HEALTH,
+        g::PED_DEATH_STATE,
+        g::ENTITY_HEALTH_AND_MAX,
         g::ENTITY_TO_SCRIPT_HANDLE,
         g::SCRIPT_HANDLE_TO_ENTITY,
         g::OUTFIT_REQUEST,
@@ -203,6 +210,8 @@ struct Actor {
     origin: Vec3,
     last_goal: Option<(Vec3, Instant)>,
     dressed: bool,
+    /// Killed because its player died; replaced by a fresh body when the player respawns.
+    killed: Option<Instant>,
 }
 
 impl Actor {
@@ -279,6 +288,10 @@ struct World {
     drives: u64,
     tags: u64,
     alerts_shown: u64,
+    deaths: u64,
+    respawns: u64,
+    /// death_state of the last killed body, read 1 s after the kill (0 alive .. 5 dying).
+    last_death_state: Option<u8>,
     last_alert: Option<Instant>,
     detail: String,
     menu: super::menu::Menu,
@@ -290,6 +303,13 @@ impl World {
         let local = engine::local_ped();
         let local_ok =
             engine::Pool::Peds.slot_of(local).is_some() && super::puppet::human_ped(local);
+        if local_ok {
+            // SAFETY: a live human ped (checked above); both sites validated in install.
+            let (h, max) = unsafe { engine::health_and_max(local) };
+            let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
+            let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
+            super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
+        }
         self.retiring.retain(|(ptr, generation)| {
             let live = engine::Pool::Peds.slot_of(*ptr) == Some(*generation);
             if !live {
@@ -297,8 +317,15 @@ impl World {
             }
             live
         });
+        let respawned = &mut self.respawns;
         self.actors.retain(|id, a| {
-            if peers.iter().any(|p| p.id == *id) && a.live() {
+            let peer = peers.iter().find(|p| p.id == *id);
+            // A killed body whose player is alive again: replaced at the respawn point.
+            let back = a.killed.is_some() && peer.is_some_and(|p| !p.dead);
+            if back {
+                *respawned += 1;
+            }
+            if peer.is_some() && a.live() && !back {
                 return true;
             }
             a.release_outfit();
@@ -338,6 +365,7 @@ impl World {
                             origin: p.at,
                             last_goal: None,
                             dressed: false,
+                            killed: None,
                         };
                         actor.stream(local);
                         self.actors.insert(p.id, actor);
@@ -350,6 +378,24 @@ impl World {
                 }
             }
             if let Some(actor) = self.actors.get_mut(&p.id) {
+                if p.dead && actor.killed.is_none() && actor.live() {
+                    // The game's own death: health to 0 (ragdoll and death animation included).
+                    unsafe { set_health(actor.ptr, 0.0) };
+                    actor.killed = Some(Instant::now());
+                    self.deaths += 1;
+                }
+                if let Some(t) = actor.killed {
+                    if self.last_death_state.is_none() && t.elapsed() >= Duration::from_secs(1) && actor.live() {
+                        self.last_death_state = Some(unsafe { engine::death_state(actor.ptr) });
+                    }
+                    // A dead body isn't driven; its tag stays (dimmed) where it lies.
+                    let pos = unsafe { engine::position(actor.ptr) };
+                    let cam = super::real::live_camera().or(p.camera);
+                    let head = [pos.x as f64, pos.y as f64, pos.z as f64 + 0.3];
+                    p.dist = cam.map_or(f32::NAN, |c| c.distance(head) as f32);
+                    p.tag = cam.and_then(|c| c.project(head));
+                    continue;
+                }
                 self.furthest = self
                     .furthest
                     .max(unsafe { engine::position(actor.ptr) }.distance(actor.origin));
@@ -545,8 +591,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -593,7 +639,7 @@ fn mark(p: &Peer) -> Option<Mark> {
             if d.is_finite() && d > MAX_TAG_DIST {
                 return None;
             }
-            Some(Mark { mode: 1, at: [x, y], angle: 0.0, scale, alpha })
+            Some(Mark { mode: 1, at: [x, y], angle: 0.0, scale, alpha: if p.dead { alpha * 0.5 } else { alpha } })
         }
         (Some([x, y]), _) => {
             // In front but off the picture: on the edge along the line from the centre (16:9).
@@ -662,4 +708,15 @@ fn declutter(marks: &mut [(u8, Mark)], peers: &[Peer]) {
         marks[i].1.at = at;
         placed.push((mk.mode, at, size));
     }
+}
+
+/// `CPed::SetHealth(ped, health, 1)`, as VIper's `heal` calls it; 0 kills the ped the game's way.
+///
+/// # Safety
+/// `ped` must be a live `CPed` (not the player); `PED_SET_HEALTH` validated in [`install`].
+unsafe fn set_health(ped: usize, health: f32) {
+    let f = core::mem::transmute::<usize, extern "C" fn(usize, f32, u8)>(viper_rt::link::game_addr(
+        g::PED_SET_HEALTH.rva,
+    ));
+    f(ped, health, 1);
 }
