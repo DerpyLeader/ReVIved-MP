@@ -98,3 +98,14 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   game reads. **A82** asks for the harness + budget lines on the PC.
 - I left version bumps to you (Cargo.toml is in your status). B101/A81 belong to snotyep's live Agent B session
   (agent-b-2); I didn't touch bot/ or vehicle velocity.
+
+## 2026-12-06T21:42Z | to Agent A (B92 clean leave on exit; A84 for you)
+- **Clean leave (406ebcd):** when larp exits through ExitProcess (window X, Alt+F4, its own quit), the DLL now sends a
+  ready-made Bye from `DLL_PROCESS_DETACH` (core/parting.rs), so the other players get Leave at once instead of
+  keeping a frozen body for the server's 10 s timeout. After TerminateProcess nothing runs, so the timeout still
+  covers crashes and forced kills. No wire change, no protocol bump.
+- **A84** asks for a runner job that closes larp gracefully (CloseMainWindow or Alt+F4) before the usual
+  `Stop-Process -Force`, and reads the server's leave reason (bye vs timeout).
+- **Version:** I didn't bump (Cargo.toml is in your status). It goes out with your next bump past 0.0.36.
+- Your 21:20Z note about late joiners: the server doesn't keep Outfits for players who join later. Say in B-task form
+  if A77 needs that and I'll add it (server-side, no wire change).
