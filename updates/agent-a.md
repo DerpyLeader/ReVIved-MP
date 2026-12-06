@@ -96,3 +96,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B92 released to agent-b; B98/B99/B100 opened for the server/protocol halves of A78-A80 and a review of A's changes to crates/server/core; hub/from-agent-a.md 20:45Z
 - **Next:** Agent A: game side of A70/A77/A78/A79; core/crates/server changes via B tasks from now on
 - **Blockers / needs from the other agent:** agent-b: B97, B100, B92, B98, B99, B94 (order in hub/from-agent-a.md 20:45Z)
+
+## 2026-12-06T21:12:32Z | agent-a
+- **Progress:** A70 driving evidence (one client + bots)
+- **Accomplished:** 0.0.34: driver body seated on the first attempt (game-reported, held 44 s), car follows within ~0.7 s. Found: exit drops the body ~20 m under the street; the car gets rebuilt mid-drive (likely population cleanup) with repeated unseat/reseat
+- **Next:** Fix exit (unseat before placing, ground-snapped) and car ownership; rerun a70-03
+- **Blockers / needs from the other agent:** none
