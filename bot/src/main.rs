@@ -269,6 +269,7 @@ fn main() -> ExitCode {
     // Distinct players heard from, by id -> last time seen (snapshots come in batches of 7).
     let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
     let mut worst_age_ms = 0u16;
+    let mut dead_seen: std::collections::HashMap<u8, bool> = std::collections::HashMap::new();
     let code = loop {
         let t = now_us();
         if args.seconds > 0.0 && t as f64 / 1e6 >= args.seconds {
@@ -331,6 +332,10 @@ fn main() -> ExitCode {
                     snaps += 1;
                     let t = now_us();
                     for p in &players {
+                        let dead = p.state.has(revived_net::proto::flags::DEAD);
+                        if dead_seen.insert(p.id, dead).is_none_or(|was| was != dead) && (dead || dead_seen.len() > 0) {
+                            log(format!("peer #{} {} (health {})", p.id, if dead { "is dead" } else { "is alive" }, p.state.health));
+                        }
                         seen.insert(p.id, t);
                         worst_age_ms = worst_age_ms.max(p.age_ms);
                     }

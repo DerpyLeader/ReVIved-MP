@@ -97,6 +97,7 @@ pub fn install(base: usize) -> Result<(), String> {
         g::PED_SET_HEALTH,
         g::PED_GET_MAX_HEALTH,
         g::PED_DEATH_STATE,
+        g::TIME_SCALE_SET,
         g::ENTITY_HEALTH_AND_MAX,
         g::ENTITY_TO_SCRIPT_HANDLE,
         g::SCRIPT_HANDLE_TO_ENTITY,
@@ -149,7 +150,12 @@ pub fn install(base: usize) -> Result<(), String> {
     unsafe {
         viper_rt::link::install(link);
     }
-    WORLD.get_or_init(|| Mutex::new(World::default()));
+    WORLD.get_or_init(|| {
+        Mutex::new(World {
+            self_kill_at: std::env::var("REVIVED_TEST_SELF_KILL_AT").ok().and_then(|v| v.parse().ok()),
+            ..World::default()
+        })
+    });
     unsafe {
         hook::hook_entry(
             base + g::CHEAT_PROCESS_PAD_INPUT.rva as usize,
@@ -290,6 +296,12 @@ struct World {
     alerts_shown: u64,
     deaths: u64,
     respawns: u64,
+    /// Ticks while dead where normal time was kept / where the game's time warp blocked it.
+    time_kept: u64,
+    time_blocked: u64,
+    world_since: Option<Instant>,
+    /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
+    self_kill_at: Option<f32>,
     /// death_state of the last killed body, read 1 s after the kill (0 alive .. 5 dying).
     last_death_state: Option<u8>,
     last_alert: Option<Instant>,
@@ -309,6 +321,28 @@ impl World {
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
+            // Test hook (runner only): kill the local player N s after it first stands in the world.
+            // Counted over continuous interactive world time (cutscenes and loads reset it).
+            if !INTERACTIVE.load(Relaxed) {
+                self.world_since = None;
+            }
+            let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
+            if let Some(at) = self
+                .self_kill_at
+                .take_if(|at| !dead && since.is_some_and(|t| t.elapsed().as_secs_f32() >= *at))
+            {
+                unsafe { set_health(local, 0.0) };
+                self.detail = format!("test: local player killed at {at:.0} s");
+            }
+            // The death slow-motion is local only: keep this game at normal speed while dead, so
+            // other players' bodies keep real time here and what we send isn't time-warped.
+            if dead {
+                if engine::set_time_scale(1.0) {
+                    self.time_kept += 1;
+                } else {
+                    self.time_blocked += 1;
+                }
+            }
         }
         self.retiring.retain(|(ptr, generation)| {
             let live = engine::Pool::Peds.slot_of(*ptr) == Some(*generation);
@@ -591,8 +625,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.

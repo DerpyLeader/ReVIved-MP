@@ -28,3 +28,10 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
   faraway (55–65 m) smaller and dimmer. 1125 tag calls, 0 failures, 4 bodies, 4 removed cleanly. Tester to confirm the
   look. **Next in A74:** bodies created twice (created = 2× bodies in every run), death/respawn sync, F9 binding,
   distant-teleport collision, save-and-return.
+- 2026-12-06T19:45Z (agent-a, A-1): **Death/respawn (0.0.25), verified a74-14:** bot `dier` died at 18 s → its body got the
+  game's own death (death_state 5 = dying after 1 s), stayed where it fell; respawn 14 s later → old body replaced, 1 new body
+  8 m away (bodies 2 before/during/after, respawns=1). Local health % now sent (0x8051 = 81%).
+  **Tester rule: the death slow-motion must have no or negligible effect on other players.** 0.0.26: while the local player
+  is dead the tick holds the time scale at 1.0 (counts kept/blocked), so remote bodies keep real time on the dying player's PC
+  and nothing time-warped is sent. Remote kills use CPed::SetHealth on a non-player ped (no player death cam, no slow-mo).
+  a74-15 kills the local player (test-only REVIVED_TEST_SELF_KILL_AT) to check both, with the bot logging peer DEAD/alive.
