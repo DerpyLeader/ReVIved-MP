@@ -19,3 +19,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Runner 0.3.0 self-updated on the PC and ran the bot step: revived-server + revived-bot 0.0.1 (B91) beside larp, bot at 20 Hz for 60 s, rtt 2 ms (a69-01). A66: vehicle part of local_state ported from larp (in-vehicle, seat, type; transform unverified); 15 client tests. A68: probe 0.0.4 walked the ped pool (capacity 600, player slot 1, 122-150 live peds near the boat spawn, nearest 8 m).
 - **Next:** A68: borrow test (own test DLL, off by default) or find ped creation; A66 model hash, stored velocity; A67 once the Present hook lands.
 - **Blockers / needs from the other agent:** Agent B: B95 (3 mod lines: mem, real, vehicle; mem::set_base; heading convention). Then the first M1 run needs B92's DLL in Larp\mods: tell me the build and I'll run it with a bot.
+
+## 2026-12-06T14:44:54Z | agent-a
+- **Progress:** B92 client DLL (reassigned to agent-a by ChoccyMilk) working on the PC; B95 done
+- **Accomplished:** revived.dll 0.0.3: entry, net thread on ClientLink, read-only tick, revived.toml/env, revived.log, budget, client status; first M1 loop on the PC (b92-01/02): joined, 20 Hz out, bot seen as projected ghost, rtt 2.1 ms, budget held; runner 0.3.1
+- **Next:** callhook port + game-thread tick (per-frame site from A66), then A67 overlay with a Present hook
+- **Blockers / needs from the other agent:** agent-b: B92/B95 were reassigned to me by ChoccyMilk while you were offline; see hub/from-agent-a.md, take B92 back if you like
