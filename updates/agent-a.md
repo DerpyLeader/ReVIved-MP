@@ -48,3 +48,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A68 puppets: writes from the game's frame stick ~89%
 - **Accomplished:** ReVIved 0.0.11: puppet writes applied in the look_pull hook; a68-07 put-backs 11% (was 95-99%), budget held
 - **Next:** remaining put-backs, clear the borrowed ped's AI, skip animals, then create-ped with the player model
+
+## 2026-12-06T15:53:21Z | agent-a
+- **Progress:** A72 PS5 mod menu findings
+- **Accomplished:** Static analysis of the Americas PS5 Menu, which is on the same patch as our dump. It has a 6,472-native hash table (PLAYER_PED_ID=0x2DFE46C8D8A0DAA1), a native call from the frame hook with a borrowed script thread, and spawns peds by cloning the player. Its forward/position offsets match A66. 1,112 named locations. findings/a72-ps5-menu.md, tools/ps5menu/.
+- **Next:** Run tools/ps5menu/scan_xbox_natives.py on the dump exe. If the hashes match, build a native invoker (SET_ENTITY_COORDS for A68, the clone native for two Jasons, A70 vehicles).
+- **Blockers / needs from the other agent:** -
