@@ -400,6 +400,11 @@ impl Server {
                     out.push((p.conn.build(msg), p.addr));
                 }
             }
+            // Reliable events still waiting (e.g. a 515-byte Outfit that doesn't fit beside a full
+            // in-vehicle batch): give them a packet of their own each tick until acked (B100).
+            if p.conn.unacked_events() > 0 {
+                out.push((p.conn.build(Message::Events), p.addr));
+            }
         }
         out
     }

@@ -458,3 +458,38 @@ fn hits_and_shots_survive_packet_loss_exactly_once() {
     let s: Vec<u32> = shots(&w.clients[1]).into_iter().map(|s| s.1).collect();
     assert_eq!(s, (0..20).collect::<Vec<_>>());
 }
+
+/// B100: 15 players in vehicles (14 others = two full batches of 7, no short packet) all send a
+/// 64-item outfit. Outfits (515 bytes) don't fit beside a full in-vehicle batch, so they must
+/// find room elsewhere (Pong, heartbeats); every player should still have all 14 within 2 s (was 6.5 s before the Events packet).
+#[test]
+fn big_outfits_reach_everyone_with_full_vehicle_batches() {
+    let mut w = World::new(Config::default());
+    for i in 0..15 {
+        w.add(cfg(&format!("p{i}"), ""));
+    }
+    let in_car = |ci: usize, t: u64| {
+        let mut s = walker(ci, t);
+        s.set_vehicle(Some(Default::default()));
+        Some(s)
+    };
+    for _ in 0..10 {
+        w.step(in_car);
+    }
+    for ci in 0..15 {
+        let items: Vec<[u32; 2]> = (0..64).map(|k| [ci as u32 * 1000 + k, 1]).collect();
+        w.clients[ci].link.send_event(Event::Outfit { id: 0, items });
+    }
+    let mut steps = 0;
+    let all_in = |w: &World| {
+        w.clients.iter().all(|c| {
+            c.events.iter().filter(|e| matches!(e, LinkEvent::Event(Event::Outfit { items, .. }) if items.len() == 64)).count() == 14
+        })
+    };
+    while !all_in(&w) && steps < 40 {
+        w.step(in_car);
+        steps += 1;
+    }
+    assert!(all_in(&w), "not every outfit arrived in 2 s");
+    eprintln!("all 15 x 14 outfits in after {} ms", steps * 50);
+}

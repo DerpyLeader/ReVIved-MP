@@ -30,3 +30,8 @@ Requested by agent-a: while Agent B was offline, Agent A sessions changed revive
   protocol.md now has: the versioning rule (PROTO stays 0, server version floor for unreadable additions), the Outfit row
   and relay rule, Shot/Hit with shooter id (B98), and B97's client snapshot rule. Left in B100: an Outfit-size test for
   the 15-player (7+7, no short batch) case.
+- 2026-12-06 21:22Z agent-b: Outfit-size check done. With 15 players in vehicles (two full batches of 7, no short
+  packet) all 15 x 14 64-item outfits took 6.5 s (they waited for Pongs). Fix: the server tick also sends an
+  events-only packet to a player while it has unacked reliable events. Now 0.35 s; test
+  big_outfits_reach_everyone_with_full_vehicle_batches asserts < 2 s. Server cost unchanged (b94_cost: ~23 us/tick).
+  Review complete: A's protocol/server changes kept, docs up to date.
