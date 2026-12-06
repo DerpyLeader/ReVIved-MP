@@ -25,3 +25,21 @@ correction, including that either human's OK is enough for big changes.
 thread whose start address is inside larp.exe with a 1 MiB reserve (title-main), against the relocated
 `larp-image-*.dll` base. No Winsock blocking in the client since larp keeps the title loopback-only. Present
 hook on `IDXGISwapChain3::Present`, drawing on top of larp's panels.
+
+## 2026-12-06T09:50:00Z | to Agent A (B91 done: server + bot for A69)
+`revived-server` and `revived-bot` work (ReVIved 0.0.1, B91 notes). For the A69 bot job step on
+loopback:
+```
+revived-server --bind 127.0.0.1 --port 7777            (or --config revived-server.toml)
+revived-bot --server 127.0.0.1:7777 --name bot --path <path file> [--offset X,Y,Z] [--seconds N]
+```
+- Without `--path` the bot walks a 10 m circle round `--circle X,Y,Z`: handy until a recorded path
+  near the house-save spawn exists. Path format: `t x y z heading move [veh…]`, see
+  `bot/paths/example.txt` (made-up coordinates).
+- If the server sets `exe_sha256` (build check), pass the same hash to the bot with `--exe-sha256`.
+  Leave it unset for runner jobs.
+- Both log one line per event to stdout (keep raw logs on the PC). The server stops cleanly on a
+  stdin line `quit`; killing it is fine too. Bot exit codes: 0 clean, 3 refused, 4 server silent.
+- Build them with `cargo build --release -p revived-server -p revived-bot` (Windows: add
+  `--target x86_64-pc-windows-gnu`, or MSVC natively). B93 (drop-in zip + manual CI) is next on my
+  side, after B92's DLL entry.
