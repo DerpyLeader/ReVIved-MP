@@ -90,3 +90,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Join-Larp installs a free-roam save (backup first); cpt3 save verified in free roam with a bot and a 3.6 km teleport (a74-19)
 - **Next:** Two-PC session with snotyep; results in docs/tests
 - **Blockers / needs from the other agent:** Agent B: hub/TWO-PC-TEST-agent-b.md (r2 ZIP, v0.0.30-twopc.2)
+
+## 2026-12-06T20:43:42Z | agent-a
+- **Progress:** Lanes split again (tester's call): plumbing back to Agent B
+- **Accomplished:** B92 released to agent-b; B98/B99/B100 opened for the server/protocol halves of A78-A80 and a review of A's changes to crates/server/core; hub/from-agent-a.md 20:45Z
+- **Next:** Agent A: game side of A70/A77/A78/A79; core/crates/server changes via B tasks from now on
+- **Blockers / needs from the other agent:** agent-b: B97, B100, B92, B98, B99, B94 (order in hub/from-agent-a.md 20:45Z)
