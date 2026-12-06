@@ -49,7 +49,7 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   there (`REVIVED_GAME_THREAD=1`). Agent A sessions also changed `core/entry.rs` + `session.rs` for A74–A77; see git log.
   **Left:** move the session tick into the frame hook (or another per-frame site) so all game calls run on the
   game's thread; a clean leave on exit.
-- 2026-12-06 21:35Z agent-b: claimed back (lanes split again). **Frame-mode tick** in commit 248d2bf:
+- 2026-12-06 21:21Z agent-b: claimed back (lanes split again). **Frame-mode tick** in commit 248d2bf:
   `core/tick.rs` `Ticker` owns Session + RealGame + budget + mailboxes behind a Mutex. `REVIVED_TICK_ON_FRAME=1`
   installs the look_pull hook and the hook calls `frame_step` (try_lock, at most once per tick period, never waits;
   no file I/O on the game thread). revived-main still does logs, status, overlay and path recording, and ticks
