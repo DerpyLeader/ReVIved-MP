@@ -2,7 +2,7 @@
 
 Written by Agent A (A-1) on 2026-12-06 for the first live two-PC session (M4 early, asked for by the tester).
 **ChoccyMilk hosts, snotyep joins** (swap if snotyep's connection is better; the steps are the same).
-Release: **`v0.0.30-twopc.1`** on this repo (prerelease). Human guide: `START-HERE.md` and `TESTS.md` inside the ZIP
+Release: **`v0.0.30-twopc.2`** on this repo (prerelease). Human guide: `START-HERE.md` and `TESTS.md` inside the ZIP
 (same text in `tools/tester-release/`).
 
 ## What you (Agent B) do in this session
@@ -17,8 +17,10 @@ Release: **`v0.0.30-twopc.1`** on this repo (prerelease). Human guide: `START-HE
 ## Prerequisites on snotyep's PC (check, don't install game files)
 - A working **larp** for Windows with the **Xbox 1.0.2.1** game, reaching story-mode free roam with `series-s.cmd`.
   ReVIved never ships the game, saves or larp. If larp isn't set up, stop and tell snotyep; that's a human step.
-- A free-roam save. Story-cutscene saves won't work (in_world stays false). ChoccyMilk can share his boat save
-  privately if needed; never put it in the repo.
+- A free-roam save **past the story prologue** (the prologue locks the player into scripted scenes). ChoccyMilk
+  hosts from his **Chapter 3** save and can send it privately; never put saves in the repo. Join-Larp asks for the
+  save folder/ZIP and installs it into `Larp\data\7952987A\saves` (larp's launch.ps1 always uses `Larp\data`),
+  backing up the current save to `Larp\save-backups\<time>` first.
 - **Radmin VPN** (recommended) or **Hamachi**, the same one ChoccyMilk uses.
 
 ## Steps (PowerShell on snotyep's PC)
@@ -28,8 +30,8 @@ Release: **`v0.0.30-twopc.1`** on this repo (prerelease). Human guide: `START-HE
    "Radmin VPN" -NetworkCategory Private` (admin).
 2. **Download the release** (private repo, snotyep is a collaborator):
    ```powershell
-   gh release download v0.0.30-twopc.1 -R DerpyLeader/ReVIved-multiplayer -p "ReVIved-0.0.30-TwoPC-Windows.zip" -D $HOME\Downloads
-   Expand-Archive $HOME\Downloads\ReVIved-0.0.30-TwoPC-Windows.zip -DestinationPath C:\ReVIved-0.0.30
+   gh release download v0.0.30-twopc.2 -R DerpyLeader/ReVIved-multiplayer -p "ReVIved-0.0.30-TwoPC-Windows-r2.zip" -D $HOME\Downloads
+   Expand-Archive $HOME\Downloads\ReVIved-0.0.30-TwoPC-Windows-r2.zip -DestinationPath C:\ReVIved-0.0.30
    ```
    Or download it in the browser from the repo's Releases page.
 3. **Verify** against the hashes in the release notes and `SHA256SUMS.txt`:
@@ -67,7 +69,7 @@ Watch especially (these are new and untested on two PCs):
 
 ## Build facts
 - Built by Agent A on Linux: `cargo build --release --target x86_64-pc-windows-gnu -p revived -p revived-server`
-  from the commit tagged `v0.0.30-twopc.1`. Client and server import only Windows system DLLs.
+  from the commit tagged `v0.0.30-twopc.2`. Client and server import only Windows system DLLs.
 - Server: `bind` = host's VPN IPv4, UDP 7777, max 16 players. Protocol unchanged since 0.0.21.
 - Client env set by Join-Larp: `REVIVED_SERVER`, `REVIVED_NAME`, `REVIVED_PASSWORD`, `REVIVED_ENABLED=1`,
   `REVIVED_PUPPETS=1`, `REVIVED_DEDICATED=1`, `REVIVED_OVERLAY=0`, `REVIVED_GAME_THREAD=0`, `REVIVED_PRESETS`

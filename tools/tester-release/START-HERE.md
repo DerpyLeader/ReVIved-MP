@@ -55,9 +55,13 @@ Close larp first if it's running. Then:
 1. Double-click **`Join-Larp.cmd`**.
 2. Enter your **Larp folder** (the one with `series-s.cmd` and `bin\larp.exe`).
    Any older ReVIved DLL in `Larp\mods` is moved to `Larp\mods-off` automatically.
-3. Enter the **host's VPN address** (the host enters their own), a **player name** (unique), and the password (or Enter).
-4. larp starts (Series S). Load your free-roam save.
-5. When both are in free roam, the server window shows two joins and the game shows `<name> connected | 2/16 players`.
+3. **Save:** it asks which free-roam save to start from. **Don't use a save in the story prologue**: the prologue
+   locks you into scripted scenes and multiplayer can't work there. Give it a folder (or `.zip`) that contains a
+   `0009000000000001` folder from a later save (e.g. the host's Chapter 3 save, sent to you privately), or press
+   Enter / type `-` to keep your current save. Your current save is copied to `Larp\save-backups\<date-time>` first.
+4. Enter the **host's VPN address** (the host enters their own), a **player name** (unique), and the password (or Enter).
+5. larp starts (Series S). Continue the save so you're in free roam.
+6. When both are in free roam, the server window shows two joins and the game shows `<name> connected | 2/16 players`.
 
 ## 5. Meeting up and the menu
 
@@ -82,7 +86,8 @@ Logs to send after a session (both players):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.30-lan.dll` out of `mods` (or into `mods-off`).
+`Larp\mods\revived-0.0.30-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting
 
