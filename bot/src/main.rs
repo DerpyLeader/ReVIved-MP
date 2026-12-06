@@ -5,11 +5,14 @@
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
 //!             [--die-at S] [--respawn-after S] [--model HEX32]
-//!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--outfit H:V,H:V,...]
+//!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client] [--outfit H:V,H:V,...]
 //! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
 //! joining; HEX32 is the car's model (low 32 bits), 0 = any car the receiver has loaded. `--speed`:
 //! circle speed (default 1.5 m/s).
+//! `--vehicle-shape client` (B101): send the vehicle part the way the real client (RealGame, 0.0.33/0.0.34)
+//! fills it: velocity, angular velocity, steer and pedals all 0, only model/seat/position/rotation set.
+//! `bot` (default) keeps the path's velocity. Applies to `--vehicle` and to path files with vehicle columns.
 //! `--model` reports that player model (low 32 bits of the 64-bit hash, hex) for A77 tests.
 //! ```
 //! `--die-at S` (A74/A75 row 2): S seconds after joining the bot reports DEAD with health 0 and stays
@@ -34,7 +37,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--outfit H:V,...]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client] [--outfit H:V,...]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -50,6 +53,8 @@ struct Args {
     respawn_after: Option<f64>,
     model: u32,
     vehicle: Option<(u32, f64, f64)>,
+    /// B101: send the vehicle part as the real client does (no velocities).
+    client_shape: bool,
     outfit: Vec<[u32; 2]>,
 }
 
@@ -115,6 +120,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
+    let mut client_shape = false;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
         let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
@@ -156,6 +162,13 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--speed" => speed = v.parse().map_err(|_| format!("--speed: {v:?} is not a number"))?,
             "--vehicle" => veh = Some(u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--vehicle: {v:?} is not hex"))?),
+            "--vehicle-shape" => {
+                client_shape = match v.as_str() {
+                    "client" => true,
+                    "bot" => false,
+                    _ => return Err(format!("--vehicle-shape: expected bot or client, got {v:?}")),
+                }
+            }
             "--drive-from" => drive_from = v.parse().map_err(|_| format!("--drive-from: {v:?} is not a number"))?,
             "--drive-to" => drive_to = v.parse().map_err(|_| format!("--drive-to: {v:?} is not a number"))?,
             "--model" => model = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--model: {v:?} is not hex"))?,
@@ -177,7 +190,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), outfit })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), client_shape, outfit })
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -215,6 +228,18 @@ fn life_state(path: &Path, die_at: Option<f64>, respawn_after: Option<f64>, sinc
         }
     }
     s
+}
+
+/// B101: the vehicle part as RealGame fills it (client/src/game/vehicle.rs `vehicle_state`, 0.0.33/0.0.34):
+/// model, type, seat, position and rotation only; velocity, angular velocity, steer and pedals stay 0.
+fn client_shaped(state: &mut revived_net::proto::PlayerState) {
+    if let Some(v) = state.vehicle.as_mut() {
+        v.vel = [0.0; 3];
+        v.angvel = [0.0; 3];
+        v.steer = 0.0;
+        v.throttle = 0;
+        v.brake = 0;
+    }
 }
 
 fn version() -> [u16; 3] {
@@ -396,6 +421,9 @@ fn main() -> ExitCode {
                         }));
                     }
                 }
+                if args.client_shape {
+                    client_shaped(&mut state);
+                }
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }
@@ -424,4 +452,56 @@ fn main() -> ExitCode {
         std::thread::sleep(Duration::from_millis(2));
     };
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use revived_net::proto::{PlayerState, VehicleState};
+
+    fn driving(vel: [f32; 3]) -> PlayerState {
+        let mut s = PlayerState { pos: [10.0, 0.0, 0.0], vel, ..Default::default() };
+        s.set_vehicle(Some(VehicleState { model: 7, seat: 0, pos: s.pos, rot: [0.0, 0.0, 0.0, 1.0], vel, ..Default::default() }));
+        s
+    }
+
+    #[test]
+    fn client_shape_keeps_transform_and_drops_velocities() {
+        let mut s = driving([15.0, 0.0, 0.0]);
+        let before = s.vehicle.unwrap();
+        client_shaped(&mut s);
+        let v = s.vehicle.unwrap();
+        assert_eq!((v.model, v.seat, v.pos, v.rot), (before.model, before.seat, before.pos, before.rot));
+        assert_eq!(v.vel, [0.0; 3]);
+        assert_eq!(v.angvel, [0.0; 3]);
+        // On foot nothing changes.
+        let mut foot = PlayerState { vel: [3.0, 0.0, 0.0], ..Default::default() };
+        client_shaped(&mut foot);
+        assert_eq!(foot.vel, [3.0, 0.0, 0.0]);
+    }
+
+    /// B101: the receiver's InterpBuffer extrapolates a car along `vehicle.vel`. A client-shaped car (vel 0)
+    /// stands still past the newest snapshot; a bot-shaped one keeps moving.
+    #[test]
+    fn client_shaped_car_freezes_in_extrapolation() {
+        for (shape, moved) in [(false, true), (true, false)] {
+            let mut b = revived_net::InterpBuffer::new();
+            let mut s = driving([15.0, 0.0, 0.0]);
+            if shape {
+                client_shaped(&mut s);
+            }
+            b.push(1_000_000, s);
+            let (out, _) = b.sample(1_000_000 + 100_000 + 200_000).unwrap(); // 200 ms past it
+            let x = out.vehicle.unwrap().pos[0];
+            assert_eq!(x > 12.0, moved, "shape client={shape}: x={x}");
+        }
+    }
+
+    #[test]
+    fn vehicle_shape_flag() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(!a(&[]).unwrap().client_shape);
+        assert!(a(&["--vehicle-shape", "client"]).unwrap().client_shape);
+        assert!(a(&["--vehicle-shape", "real"]).is_err());
+    }
 }
