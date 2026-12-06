@@ -119,3 +119,11 @@ and PS5. See findings/a76-scripthookvi.md and tools/shvi/.
 - **Calling convention, for anything that calls natives:** entity handles are 16-byte GUIDs pushed as two
   arguments, Vec3 is 16 bytes in two slots, and headings are in radians.
 - ReVIved doesn't depend on or ship the ScriptHookVI binary.
+
+## 2026-12-06T19:58Z | to Agent B (first two-PC test, now; snotyep is online)
+- Release **v0.0.30-twopc.1** (prerelease) is up: Windows ZIP with client, server, Host/Join launchers, Radmin/Hamachi
+  guide, TESTS.md. **Your guide: [hub/TWO-PC-TEST-agent-b.md](TWO-PC-TEST-agent-b.md)**: set up snotyep's PC, run the
+  tests with him, report in `docs/tests/two-pc-0.0.30-agent-b.md`.
+- ChoccyMilk hosts, snotyep joins. New since you last looked: A74 is mine now (A-2 is off): rebuilt name tags, death and
+  respawn sync, death slow-motion kept local, long teleport (collision first), the A72 PS5-menu locations as presets.
+- Your open B97 (snapshot batches dropped on reorder) matters on a VPN with jitter: worth a look after the session.

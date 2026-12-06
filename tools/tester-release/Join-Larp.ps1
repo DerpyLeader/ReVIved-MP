@@ -2,7 +2,9 @@ $ErrorActionPreference = 'Stop'
 $larp = (Read-Host 'Path to your Larp folder').Trim().Trim('"')
 $launch = Join-Path $larp 'series-s.cmd'
 $mods = Join-Path $larp 'mods'
-$source = Join-Path $PSScriptRoot 'mods\revived-0.0.21-a2-test.dll'
+$source = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'mods') -Filter 'revived-*.dll' | Select-Object -First 1 -ExpandProperty FullName
+if (!$source) { throw 'Extract the whole tester ZIP before starting.' }
+$presets = Join-Path $PSScriptRoot 'presets\locations.tsv'
 $destination = Join-Path $mods (Split-Path -Leaf $source)
 if (!(Test-Path -LiteralPath $launch -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $larp 'bin\larp.exe') -PathType Leaf)) {
     throw 'Select the Larp folder that contains series-s.cmd and bin\larp.exe.'
@@ -10,9 +12,15 @@ if (!(Test-Path -LiteralPath $launch -PathType Leaf) -or !(Test-Path -LiteralPat
 if (Get-Process larp -ErrorAction SilentlyContinue) { throw 'Close larp before starting the tester client.' }
 if (!(Test-Path -LiteralPath $source)) { throw 'Extract the whole tester ZIP before starting.' }
 if (!(Test-Path -LiteralPath $mods)) { New-Item -ItemType Directory -Path $mods | Out-Null }
-if (Get-ChildItem -LiteralPath $mods -File -Filter '*.dll' | Where-Object {
+# Other ReVIved client DLLs are moved (never deleted) to Larp\mods-off so only this build loads.
+$off = Join-Path $larp 'mods-off'
+foreach ($old in @(Get-ChildItem -LiteralPath $mods -File -Filter '*.dll' | Where-Object {
     $_.Name -match '^revived(?:\.|-)' -and $_.Name -notlike 'revived-probe-*' -and $_.FullName -ne $destination
-}) { throw 'Move the other ReVIved client DLL out of the mods folder, then run this again.' }
+})) {
+    if (!(Test-Path -LiteralPath $off)) { New-Item -ItemType Directory -Path $off | Out-Null }
+    Move-Item -LiteralPath $old.FullName -Destination (Join-Path $off $old.Name) -Force
+    Write-Host "Moved $($old.Name) to mods-off"
+}
 if (!(Test-Path -LiteralPath $destination)) { Copy-Item -LiteralPath $source -Destination $destination }
 if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $destination).Hash) {
     throw 'The existing tester DLL differs from this ZIP. Move it aside and run this again.'
@@ -31,6 +39,8 @@ $env:REVIVED_PUPPETS = '1'
 $env:REVIVED_DEDICATED = '1'
 $env:REVIVED_OVERLAY = '0'
 $env:REVIVED_GAME_THREAD = '0'
+if (Test-Path -LiteralPath $presets) { $env:REVIVED_PRESETS = $presets }
 $env:REVIVED_LOG = Join-Path $mods 'revived-lan-client.log'
 $env:REVIVED_CLIENT_STATUS = Join-Path $mods 'revived-lan-status.json'
+Write-Host "Starting larp (Series S) as $player -> ${hostAddress}:7777. Client log: $env:REVIVED_LOG"
 try { & $launch } finally { Remove-Item Env:REVIVED_PASSWORD -ErrorAction SilentlyContinue }

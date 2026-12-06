@@ -1,4 +1,5 @@
 //! Local-only debug menu. Character actions are restricted to the local ped.
+use std::time::{Duration, Instant};
 use std::{path::Path, sync::OnceLock};
 
 use viper_rt::{engine, math::Vec3};
@@ -52,6 +53,8 @@ pub struct Menu {
     pub open: bool,
     pub hide_tags: bool,
     saved: Option<Vec3>,
+    /// A long teleport waiting for the destination's collision to load (A74).
+    travel: Option<(Vec3, Instant)>,
     message: String,
     pub text: String,
     pub log: Option<String>,
@@ -63,8 +66,34 @@ pub struct Player<'a> {
     pub at: Option<Vec3>,
 }
 
+/// How long a long teleport waits for collision before giving up (the player stays put).
+const TRAVEL_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl Menu {
+    /// Advances a pending long teleport: keeps asking for the destination's collision, and moves
+    /// the player only once `ground_z` finds ground near the destination height (no falling
+    /// through an unloaded world). Runs every tick, menu open or not.
+    fn travel_step(&mut self, local: usize) {
+        let Some((at, since)) = self.travel else { return };
+        if local == 0 {
+            return;
+        }
+        engine::request_collision_at(at);
+        let ground = engine::ground_z(Vec3::new(at.x, at.y, at.z + 3.0)).filter(|z| (z - at.z).abs() <= 6.0);
+        if let Some(z) = ground {
+            unsafe { engine::set_ped_position(local, Vec3::new(at.x, at.y, z + 0.2), true) };
+            self.travel = None;
+            self.message = format!("Teleported ({:.1} s to load)", since.elapsed().as_secs_f32());
+            self.log = Some(format!("long teleport landed at {:.1}, {:.1}, {:.1} after {:.1} s", at.x, at.y, z, since.elapsed().as_secs_f32()));
+        } else if since.elapsed() >= TRAVEL_TIMEOUT {
+            self.travel = None;
+            self.message = "Destination didn't load in 10 s; stayed here".into();
+            self.log = Some(format!("long teleport to {:.1}, {:.1}, {:.1} timed out", at.x, at.y, at.z));
+        }
+    }
+
     pub fn poll(&mut self, players: &[Player], local: usize, stats: &str) {
+        self.travel_step(local);
         const KEYS: [i32; 6] = [0x77, 0x76, 0x78, 0x79, 0x7a, 0x75]; // F8, F7, F9, F10, F11, F6
         let mut pid = 0;
         let foreground = unsafe { GetForegroundWindow() };
@@ -127,7 +156,7 @@ impl Menu {
                         let distance =
                             p.at.map(|at| format!("{:.1} m away", here.distance(at)))
                                 .unwrap_or_else(|| "body loading".into());
-                        format!("PLAYERS  {}/{}\n#{}  {}   ({distance})\nF11  Teleport to nearby player",self.index+1,len,p.id,p.name)
+                        format!("PLAYERS  {}/{}\n#{}  {}   ({distance})\nF11  Teleport to player",self.index+1,len,p.id,p.name)
                     }
                     None => "PLAYERS\nNo remote players in view".into(),
                 }
@@ -135,7 +164,7 @@ impl Menu {
             1 => match presets.get(self.index) {
                 Some(p) => {
                     target = Some(p.at);
-                    format!("TELEPORT PRESETS  {}/{}\n{}  ({:.0} m away)\nF11  Teleport nearby   F6  Skip 25",self.index+1,len,p.name,here.distance(p.at))
+                    format!("TELEPORT PRESETS  {}/{}\n{}  ({:.0} m away)\nF11  Teleport   F6  Skip 25",self.index+1,len,p.name,here.distance(p.at))
                 }
                 None => {
                     "TELEPORT PRESETS\nSet REVIVED_PRESETS to a tab-separated location list".into()
@@ -157,7 +186,7 @@ impl Menu {
                     self.message = "Diagnostics written to revived.log".into();
                 }
                 target = self.saved;
-                format!("DIAGNOSTICS\n{stats}\nLocal {:.2}, {:.2}, {:.2}\nF9  Log snapshot   F10  Tags: {}\nF6  Save position   F11  Return nearby",here.x,here.y,here.z,if self.hide_tags {"off"} else {"on"})
+                format!("DIAGNOSTICS\n{stats}\nLocal {:.2}, {:.2}, {:.2}\nF9  Log snapshot   F10  Tags: {}\nF6  Save position   F11  Return",here.x,here.y,here.z,if self.hide_tags {"off"} else {"on"})
             }
         };
         if apply {
@@ -170,7 +199,12 @@ impl Menu {
                     unsafe { engine::set_ped_position(local, at, true) };
                     "Teleported local player".into()
                 }
-                Some(_) => "Destination is outside the nearby test range".into(),
+                // Far: load the destination's collision first, then land on its ground.
+                Some(at) if at.is_finite() => {
+                    self.travel = Some((at, Instant::now()));
+                    format!("Loading the destination ({:.0} m)...", here.distance(at))
+                }
+                Some(_) => "Destination is not a valid position".into(),
                 None => "No destination selected".into(),
             };
         }

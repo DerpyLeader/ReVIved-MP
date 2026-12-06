@@ -1,39 +1,96 @@
-# ReVIved 0.0.21 private LAN test
+# ReVIved 0.0.30: first two-PC test
 
-Both players need their own working Xbox 1.0.2.1 game installation and larp for Windows. Validation used larp v1.1.6 Windows NVIDIA Stable, commit c048b3a, launched with Series S. This ZIP includes the ReVIved DLL, the server and launch instructions. The game, loader, VPN, saves and extracted preset data are supplied separately by each tester.
+Two players, two PCs, one private VPN (Radmin VPN **or** Hamachi). One player **hosts** (runs the server and plays),
+the other **joins**. Each player needs their own working larp install with the Xbox 1.0.2.1 game, already able to
+reach story-mode free roam with `series-s.cmd`. Nothing from the game is in this ZIP.
 
-## Host
+What's in the ZIP:
 
-1. In Radmin VPN choose **Create network** and set a private network name and password. Send the tester the network details and your VPN IPv4 privately. In Hamachi, use the equivalent private network and its host IPv4. Both PCs must use the same VPN network.
-2. Extract the ZIP. Open the server folder in PowerShell. Copy `revived-server.example.toml` to `revived-server.toml`. Set `bind` to your own VPN IPv4, keep `port = 7777`, and optionally set a separate `password` for the ReVIved session.
-3. Start the server with `.\revived-server.exe --config .\revived-server.toml` and leave the window open. Check that it reports your VPN IPv4 and port 7777. The Windows Firewall inbound rule, if needed, should allow UDP 7777 for this executable on the VPN adapter, scoped to the tester's VPN IP. Router port forwarding is unnecessary.
-4. Follow the player instructions below on the host PC too, using your own VPN IPv4.
+| Path | What |
+|---|---|
+| `mods\revived-0.0.30-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `server\revived-server.exe` | the session server (host only) |
+| `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab (from the A72 PS5-menu findings) |
+| `Host-Server.cmd` | host: starts the server on your VPN address |
+| `Join-Larp.cmd` | both players: installs the client and starts larp connected to the host |
+| `TESTS.md` | what to test, in order, and how to report |
+| `SHA256SUMS.txt` | checksums |
 
-## Guest and host player
+## 1. The VPN (both players, once)
 
-1. Join the private VPN network and check that the host appears. Configure your own larp install and confirm that `series-s.cmd` reaches story-mode free roam.
-2. Close larp. If you already use ReVIved, move its old client DLL out of `Larp\mods` first. Leave the rest of your setup in place.
-3. Run `Join-Larp.cmd` from the extracted folder. Enter your larp folder, the host's VPN IPv4, a unique player name and the ReVIved server password if set. The launcher copies the client to `Larp\mods`, verifies the copy and starts Series S. If PowerShell execution policy prevents the launcher, use the manual instructions below.
-4. Load a free-roam save near the same location as the other player. The server should print two joins and the game should show a connection count. In free roam, **F8** opens the ReVIved menu and **F7** changes tabs. Walking, player names, join alerts and nearby teleport are the initial tests.
+Pick **one** of the two and both use the same one.
 
-## Manual launch and diagnosis
+**Radmin VPN (recommended, simpler):**
+1. Install Radmin VPN from radmin-vpn.com and open it.
+2. Host: **Network → Create network**. Pick a network name and password. Send both to the other player privately.
+3. Joiner: **Network → Join network**, enter the name and password.
+4. Both: you should see each other in the list with a green dot. Your own address is shown at the top (26.x.x.x).
+   Right-click the other player → **Ping** should answer.
 
-Copy the DLL from the package's `mods` folder into your `Larp\mods` directory. From a PowerShell window, set the following variables and run your own larp launcher from that same window.
+**Hamachi:**
+1. Install LogMeIn Hamachi and power it on.
+2. Host: **Network → Create a new network** (ID + password), send them privately.
+3. Joiner: **Network → Join an existing network**.
+4. Both: you appear in the network list with a green dot. Your address is the 25.x.x.x shown next to the power button.
 
-```powershell
-$env:REVIVED_SERVER = 'HOST_VPN_IPV4:7777'
-$env:REVIVED_NAME = 'YourUniqueName'
-$env:REVIVED_PASSWORD = ''
-$env:REVIVED_ENABLED = '1'
-$env:REVIVED_PUPPETS = '1'
-$env:REVIVED_DEDICATED = '1'
-$env:REVIVED_OVERLAY = '0'
-$env:REVIVED_GAME_THREAD = '0'
-& 'C:\Path\To\Larp\series-s.cmd'
-```
+If the ping fails: on both PCs, make sure Windows set the Radmin/Hamachi network to **Private**
+(Settings → Network → the VPN adapter → Private).
 
-With the supplied launcher, the client log is `Larp\mods\revived-lan-client.log`. A manual launch writes `revived.log` beside the DLL by default. If the host never sees the guest join, verify the VPN IPv4, the host's bind address, and the UDP firewall rule. A missing remote body after a successful join is a separate gameplay issue. Compare in-world state, model spawn lines and positions on both PCs.
+## 2. Unzip
 
-The menu's preset browser needs a local tab-separated `name, x, y, z` list set via `REVIVED_PRESETS`. Cross-map teleport, combat, vehicles, and synced respawn are still under development. F9 can also open larp's performance overlay. Stop hosting with Ctrl+C, and move the tester DLL out of `mods` to return to your normal setup.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.30`. Don't run it from inside the ZIP.
 
-[Radmin VPN setup](https://www.radmin-vpn.com/help/index.html)
+## 3. Host: start the server
+
+1. Double-click **`Host-Server.cmd`**.
+2. It shows the VPN address it found. Press **Enter** to use it (or type your 26.x / 25.x address).
+3. Optionally type a session password, then Enter.
+4. If Windows Firewall asks about `revived-server.exe`, tick **Private networks** and allow.
+5. Leave this window open. It prints `listening on udp <your VPN address>:7777`, then one `join` line per player.
+6. Send the joiner: **your VPN address** (and the session password if you set one).
+
+## 4. Both players: join
+
+Close larp first if it's running. Then:
+1. Double-click **`Join-Larp.cmd`**.
+2. Enter your **Larp folder** (the one with `series-s.cmd` and `bin\larp.exe`).
+   Any older ReVIved DLL in `Larp\mods` is moved to `Larp\mods-off` automatically.
+3. Enter the **host's VPN address** (the host enters their own), a **player name** (unique), and the password (or Enter).
+4. larp starts (Series S). Load your free-roam save.
+5. When both are in free roam, the server window shows two joins and the game shows `<name> connected | 2/16 players`.
+
+## 5. Meeting up and the menu
+
+You probably spawn far apart. In free roam:
+- **F8** opens/closes the ReVIved menu, **F7** changes tab, **F9/F10** browse, **F11** does the action, **F6** extra.
+- **Players** tab: pick the other player, **F11** teleports you to them. Far teleports wait until the ground there is
+  loaded (up to 10 s, "Loading the destination..."), then land you on it. If it says it didn't load, try again.
+- **Presets** tab: 1,112 named locations; **F11** teleports there (same loading rule), **F6** skips 25.
+- **Diagnostics** tab: **F9** writes a snapshot to the log (do this whenever something looks wrong), **F10** turns
+  name tags on/off, **F6** saves your position, **F11** returns to it.
+- F9 may also open larp's own performance overlay; that's harmless.
+
+## 6. Test and report
+
+Follow **`TESTS.md`** in order. When something happens, press F9 in the Diagnostics tab and note the time.
+
+Logs to send after a session (both players):
+- `Larp\mods\revived-lan-client.log` (the client log)
+- `Larp\mods\revived-lan-status.json`
+- host only: the newest `server\server-*.log` in this folder
+
+## 7. Stop and undo
+
+Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
+`Larp\mods\revived-0.0.30-lan.dll` out of `mods` (or into `mods-off`).
+
+## Troubleshooting
+
+- **Host never sees the join:** wrong address (must be the host's VPN address, not their home IP), the VPN network
+  isn't Private, or the firewall blocked `revived-server.exe`. The joiner's client log says `refused` or nothing.
+- **"refused: WrongVersion"**: you're on different builds; both must use this exact ZIP (compare `SHA256SUMS.txt`).
+- **"refused: NameTaken"**: that name is still in the session (e.g. right after a crash). Wait ~10 s or pick another name.
+- **"refused: Password"**: password mismatch.
+- **Joined but no body:** the other player must be in free roam too; bodies only appear once both are in the world.
+  Press F9 in Diagnostics on both PCs and send the logs.
+- **PowerShell won't run the .cmd:** right-click the `.cmd` → Properties → tick **Unblock** → OK, then try again.

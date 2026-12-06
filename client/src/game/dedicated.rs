@@ -97,6 +97,8 @@ pub fn install(base: usize) -> Result<(), String> {
         g::PED_SET_HEALTH,
         g::PED_GET_MAX_HEALTH,
         g::PED_DEATH_STATE,
+        g::COLLISION_REQUEST_AT,
+        g::GROUND_Z,
         g::TIME_SCALE_SET,
         g::ENTITY_HEALTH_AND_MAX,
         g::ENTITY_TO_SCRIPT_HANDLE,
