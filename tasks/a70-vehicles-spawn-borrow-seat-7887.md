@@ -61,3 +61,7 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   fallback the nearest real road vehicle's model and logs its name. Also seen: the local player (no movement input)
   got onto that jet ski: the Chapter 3 save moves the player by itself in several runs; watch, not yet a ReVIved bug.
   Job a70-05 = a70-04 with 0.0.36.
+- 2026-12-06T22:55Z (agent-a, A-1): a70-05 (0.0.36): fallback "Chavos XS" (road car); seated whole loop, exits_clean 1.
+  **Release candidate 0.0.37** (A-1 + B97/B98/B100/B101/B92 from main), a70-06 with the release DLL/server/bot:
+  remote_models 2, own_outfits 2, driver seated first attempt through exit, unseated 0, warps 0, exits_clean 1, parked.
+  **Proof level: one rendered client + bots. Next: two rendered clients** (tester + snotyep), TESTS.md session 2.

@@ -1,48 +1,42 @@
-# ReVIved 0.0.30 two-PC tests
+# ReVIved 0.0.37 two-PC tests (session 2)
 
-Do them in order. For each one, write down what you saw using the report format at the bottom.
-**Host** = the player running the server. **Joiner** = the other player. Both play.
+Host = the player running the server. Joiner = the other player. Both start from a free-roam save past the
+prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick the other player -> F11.
 
-## T1. Join, see each other (most important)
-1. Both join (START-HERE step 4) and reach free roam.
-2. Check: server shows 2 joins; game shows `2/16 players`.
-3. Joiner: F8 → Players → pick host → F11 (teleport). Wait for "Teleported".
-4. Both: do you see the other player's **body** with their **name tag** (name + distance) over the head?
-5. Walk around each other, run, stop. Does the other body walk/run smoothly, in the right direction, without
-   sliding or jumping? How far behind (roughly) is it?
-6. Walk out of sight and back: off-screen players show an arrow at the screen edge.
+## T1. Each other's character (new)
+1. Look at each other. Do you see the **other player's own character and clothes** (not a copy of yours)?
+2. If you change outfit (or character), does the other player see the change within ~10 s?
 
-## T2. Leave and rejoin
-1. Joiner closes larp. Host: does the body and tag disappear within ~10 s? Any leftover body?
-2. Joiner rejoins with the **same name** (if refused with NameTaken, note how long until it works). Host: exactly **one** body, one tag?
-3. Swap roles for the leave (host's game, not the server window).
+## T2. Driving (new) - the main test
+1. Joiner gets into an ordinary car and drives slowly around the host, then a sharp turn, then a stop.
+   Host: is the joiner **sitting in the driver's seat** of a car, and does the car **follow smoothly** (no sliding
+   sideways, no jumping, no driving through walls)? How far behind does it feel (rough seconds)?
+2. Joiner gets out. Host: does the joiner **climb out and walk**, and does the car **stay parked** where it was left?
+3. Swap: host drives, joiner watches. Same questions.
+4. Joiner drives fast down a long road for ~30 s while the host follows on foot or in a car.
+   Any warping or the car disappearing?
+5. Not built yet (just note what happens): riding as a passenger in the other player's car, motorbikes, boats,
+   planes.
 
-## T3. Falls, ragdoll, death, respawn
-1. One player jumps off something tall while the other watches. Observer: fall, ragdoll, getting up, walking again?
-2. One player dies (fall from height, drown, traffic). Observer: does the body die where it should, and stay down?
-   **Slow motion:** the dying player's death slow-mo must **not** slow down anything for the observer (their game,
-   their movement, their view of the world). Note any slowdown on either PC.
-3. The dead player respawns. Observer: one new body at the respawn point, old one gone?
-4. Observer keeps their own health, position and control the whole time?
+## T3. Death (repeat from session 1)
+1. One player dies. Other: does the body die and stay down, then one new body appears on respawn?
+2. **Slow motion:** does the dying player's death slow-mo slow down anything on the **other** PC?
 
-## T4. Connection errors (quick)
-1. Joiner tries a wrong password (if one is set): clear refusal?
-2. Joiner uses a wrong host address: nothing crashes; it just doesn't join.
+## T4. Leave and rejoin (repeat)
+Joiner closes larp, then rejoins with the same name: exactly one body, one tag?
 
-## Not in this build yet (don't test, just note if you try)
-Vehicles (driving together), fighting/damage, flying, chat. Ambient traffic is never synced.
+## Still not synced (don't test, just note if you notice)
+Weapons and shots (being built), damage/kills between players, traffic and pedestrians (approved, after
+driving), chat.
 
-## Report format (one per test; paste into the GitHub issue or Discord)
-
+## Report format (one per test)
 ```
-Test: T1.4
+Test: T2.1
 PC: host | joiner      Name: <player name>
 Result: pass | fail | partly
 What I saw: <one or two sentences>
-Other PC saw: <if you know>
-Time: <clock time, so we can find it in the logs>
+Time: <clock time>
 F9 snapshot taken: yes | no
 ```
-
-After the session, both players send `Larp\mods\revived-lan-client.log`, and the host also sends the newest
-`server\server-*.log`. Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo (words, numbers and hashes only).
+After the session: both send `Larp\mods\revived-lan-client.log`; host also the newest `server\server-*.log`.
+Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo.
