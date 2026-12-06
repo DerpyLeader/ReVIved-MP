@@ -23,3 +23,11 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   car-to-network error and body-to-car distance. 0.0.34 adds exactly these (status: seated/unseated transitions,
   seat_attempts, exits, `[car#id: awake inside car_err body_to_car age]`) and retries the wake / seats after 0.5 s.
   Next: a70-02 = a77-04 unchanged except the DLL. Owner: Agent A.
+- 2026-12-06T21:20Z (agent-a, A-1), **one rendered client + 2 bots, build 0.0.34 / job a70-02, same fixture/bots/timing
+  as a77-04, only the DLL changed.** Expected: driver occupies the car's driver seat, car follows, clean exit.
+  Actual (game-reported, every tick): car awake; **inside=true on the first seat attempt, held for 44 s**;
+  body 0.5–0.8 m from the car origin; car 0.3–5.5 m from the network position at 8 m/s (lag ~0.7 s); one
+  unseat + reseat at ~140 s, right before the exit (bot drive_to 95 s = revived ~141 s); exits=1, car removed.
+  Shots (16–47 m, dusk) can't show the occupant. **Proof level: one rendered client (+bots), game-state probe.**
+  First disagreement still open: the visual (correct human in the seat, through a turn, clean exit + walking) and
+  the unseat at the exit edge. Next: a70-03 = a70-02 + menu teleports to the driver at w60/w97 for close-ups.
