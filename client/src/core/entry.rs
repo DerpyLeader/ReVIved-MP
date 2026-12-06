@@ -160,6 +160,12 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(10));
     };
     mem::set_base(base);
+    if std::env::var("REVIVED_TRACE_PEDS").is_ok_and(|v| v == "1") {
+        let tlog = log.clone();
+        let _ = std::thread::Builder::new()
+            .name("revived-trace".into())
+            .spawn(move || crate::game::trace::run(crate::game::real::LOCAL_PLAYER, move |l| tlog.line(&l)));
+    }
 
     let (to_tick, from_net) = channel();
     let (to_net, from_tick) = channel();

@@ -99,6 +99,29 @@ pub unsafe fn packed_position(at: usize) -> [f64; 3] {
     [x as f64 + SECTOR * sx as f64, y as f64 + SECTOR * sy as f64, z as f64]
 }
 
+/// Reads `out.len()` bytes at `addr`: false (and `out` unspecified) if any of it is unreadable.
+/// Fault-safe on Windows like [`read`]; off Windows the caller must pass readable memory.
+pub fn read_into(addr: usize, out: &mut [u8]) -> bool {
+    if addr < 0x1_0000 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut got = 0usize;
+        // SAFETY: our own process and buffer.
+        let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), addr as *const _, out.as_mut_ptr().cast(), out.len(), &mut got) };
+        ok != 0 && got == out.len()
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: the caller's promise (tests only).
+        unsafe { std::ptr::copy_nonoverlapping(addr as *const u8, out.as_mut_ptr(), out.len()) };
+        true
+    }
+}
+
 /// Writes `bytes` at `addr`: **the only way ReVIved writes game memory** (A68 puppets, behind their
 /// switch). On Windows through `WriteProcessMemory` of our own process, so a page that is gone is a
 /// failed call (false), not a fault. Off Windows (tests) a plain copy.

@@ -17,7 +17,7 @@ use super::{Camera, GameApi, PlayerState, PuppetId};
 use revived_proto::MoveMode;
 
 /// RVAs (game-facts.md).
-const LOCAL_PLAYER: usize = 0x0ab5_6e38;
+pub const LOCAL_PLAYER: usize = 0x0ab5_6e38;
 const ENGINE_TIME_MS: usize = 0x0abb_ef40;
 const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
 const USER_PAUSE: usize = 0x0abb_e2e0;

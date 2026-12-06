@@ -28,3 +28,17 @@ every 5 s. Numbers only.
    ReVIved would write to game memory**, so it starts behind an off-by-default switch, in its own probe/test
    DLL, through the runner.
 3. Alternative: find ped creation (the blueprint's second step) and make our own.
+
+## Borrow test 1: writing the ped's transform (runner job a68-02, 2026-12-06 15:07 UTC, ReVIved 0.0.5)
+`REVIVED_PUPPETS=1`: the client borrowed the nearest ambient ped. Every tick (60 Hz) it wrote the bot's position and heading into
+ped+0x40..0x7f (rows + packed position) through WriteProcessMemory, after checking how far the ped was from the last write.
+- **The game is fine with it:** 3,873 writes, 0 failed, no crash, 100 s in the world.
+- **It doesn't stick:** after settling, 50–55% of writes found the ped put back, on average 9.0 m (max 11.8 m) from
+  where we put it. larp ran at ~30 fps, so the game rewrote the rows on **every one of its frames**, from where it
+  really keeps the ped. It's the same as xVIce found for the player: ped+0x70 is a copy. No borrowed body was seen
+  under the bot's tag in the screenshots.
+- Twice the borrowed ped was removed by the game (slot freed) and another was taken. The third pick was slot 0, which
+  needs a look: slot 1 is the player, so slot 0 may be special.
+- **Next (a68-03):** find the real copy. `REVIVED_TRACE_PEDS=1` (read-only, `client/src/game/trace.rs`, ported from
+  xVIce's teleport discovery) traces walking ambient peds through their pool record, ECS components and two pointer
+  levels, and logs the triples that move with them.

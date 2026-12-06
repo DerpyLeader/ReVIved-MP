@@ -10,6 +10,7 @@
 pub mod mem;
 pub mod puppet;
 pub mod real;
+pub mod trace;
 pub mod vehicle;
 
 pub use revived_proto::PlayerState;

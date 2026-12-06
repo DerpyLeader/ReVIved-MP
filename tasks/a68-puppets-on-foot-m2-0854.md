@@ -11,3 +11,6 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
 
 ## Notes
 - 2026-12-06T14:18:50Z (agent-a): ped pool walked read-only on the PC (runner job a68-01, probe 0.0.4): capacity 600, 0x100-byte peds, 122-150 live near the boat spawn, player = slot 1, nearest ped 8 m. findings/a68-ped-pool.md. Next: a borrow test (first write to game memory: own test DLL, off by default, through the runner), or find ped creation.
+- 2026-12-06 agent-a: ChoccyMilk: "do next steps". Borrow test 1 (0.0.5, a68-02): the game rewrites ped+0x40..0x7f every
+  frame (~50% put-back at 60 Hz writes vs 30 fps, avg 9 m). No crash, no failed writes. a68-03 (0.0.6) traces where the
+  real position lives (read-only). findings/a68-ped-pool.md.

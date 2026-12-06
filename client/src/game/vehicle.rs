@@ -83,6 +83,21 @@ fn ped_comp(base: usize, ped_handle: u32, comp_id: usize) -> Option<usize> {
     }
 }
 
+/// Every ECS component of `ped` among ids `0..max_id`: (id, address, element size). For A68's trace.
+pub(crate) fn ped_components(base: usize, ped: usize, max_id: usize) -> Vec<(usize, usize, usize)> {
+    // SAFETY: fault-safe reads of a pool ped and `.data` globals.
+    let handle = unsafe { mem::read::<u32>(ped + HANDLE_OFF) };
+    let pools = unsafe { mem::read::<u64>(base + PED_COMP_POOLS) } as usize;
+    (0..max_id)
+        .filter_map(|id| {
+            let comp = ped_comp(base, handle, id)?;
+            // SAFETY: as above.
+            let size = unsafe { mem::read::<u64>(pools + id * 16 + 8) } as usize;
+            Some((id, comp, size))
+        })
+        .collect()
+}
+
 fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<usize> {
     let idx = ped_ref & INVALID_HANDLE_IDX;
     if idx == INVALID_HANDLE_IDX {
