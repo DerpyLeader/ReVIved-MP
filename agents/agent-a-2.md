@@ -1,5 +1,5 @@
 agent: agent-a-2
-task: a73-fix-bot-marker-and-verify-e4c1
-doing: Agent A-2 applies the Xbox human-ped filter and verifies the marker on larp
-touching: client/src/game/puppet.rs client/src/overlay/win.rs Cargo.toml Cargo.lock
-updated: 2026-12-06T16:44:42Z
+task: a74-needs-human-ok-spawn-dedic-f8b3
+doing: Agent A-2 approved opt-in human body and tag using the game mod API and boat-save runner
+touching: client/src/game client/src/overlay client/Cargo.toml Cargo.toml Cargo.lock tools/runner tasks/a74-needs-human-ok-spawn-dedic-f8b3.md
+updated: 2026-12-06T16:53:12Z
