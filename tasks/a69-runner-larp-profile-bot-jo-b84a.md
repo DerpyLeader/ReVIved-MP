@@ -1,8 +1,8 @@
 title: A69 Runner: larp profile + bot job step (M1)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T08:09:10Z
 
 ## Details
 Lane A, M1. Runner: a larp profile (larp.exe + mods folder + REVIVED_* env) and a 'bot' job step that starts revived-server + revived-bot on the PC on loopback. Runner: C:\Users\<user>\Downloads\girmy\trustno1-nvidia\runner\ (stopped since 2026-11-30; docs in snotyep/team-workspace gta6-victory/autotest/README.md). Depends on: A65, B91.
