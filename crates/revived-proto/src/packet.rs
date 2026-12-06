@@ -1,0 +1,491 @@
+//! Packet header, messages and events (docs/protocol.md).
+
+use crate::codec::{Error, Reader, Result, Writer};
+use crate::PlayerState;
+
+/// 'RVV0' as the first four bytes on the wire.
+pub const MAGIC: u32 = u32::from_le_bytes(*b"RVV0");
+/// Protocol version. Any wire change bumps it; peers refuse a different one.
+pub const PROTO: u16 = 0;
+/// Largest UDP payload we send or accept.
+pub const MAX_PACKET: usize = 1200;
+/// Header bytes before the reliable part and the body.
+pub const HEADER_LEN: usize = 20;
+/// Most reliable events in flight (and so in one packet).
+pub const MAX_RELIABLE_IN_FLIGHT: usize = 8;
+pub const MAX_NAME: usize = 24;
+pub const MAX_CHAT: usize = 200;
+pub const MAX_REFUSE_TEXT: usize = 200;
+
+/// `flags` bit 0: the packet carries a reliable part.
+pub const FLAG_RELIABLE: u8 = 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Header {
+    pub session: u32,
+    pub seq: u16,
+    pub ack: u16,
+    pub ack_bits: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RefuseReason {
+    WrongBuild = 1,
+    WrongVersion = 2,
+    Password = 3,
+    Full = 4,
+    NameTaken = 5,
+}
+
+impl RefuseReason {
+    fn from_u8(v: u8) -> Result<Self> {
+        Ok(match v {
+            1 => Self::WrongBuild,
+            2 => Self::WrongVersion,
+            3 => Self::Password,
+            4 => Self::Full,
+            5 => Self::NameTaken,
+            _ => return Err(Error::BadValue("refuse reason")),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SnapshotEntry {
+    pub id: u8,
+    /// How old the player's newest state was when the server sent this, ms.
+    pub age_ms: u16,
+    pub state: PlayerState,
+}
+
+/// The unreliable body of a packet; one per packet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    Hello { name: String, password_hash: [u8; 32], version: [u16; 3], exe_sha256: [u8; 32] },
+    Challenge { salt: [u8; 16] },
+    Welcome { player_id: u8, tick_rate: u8, server_time_us: u64, players: Vec<(u8, String)> },
+    Refuse { reason: RefuseReason, text: String },
+    State { client_time_us: u64, state: PlayerState },
+    Snapshot { server_time_us: u64, players: Vec<SnapshotEntry> },
+    /// Clock sync request: `t0` = client send time.
+    Ping { t0: u64 },
+    /// Clock sync reply: `t0` echoed, `t1` = server time when it answered.
+    Pong { t0: u64, t1: u64 },
+    /// No body: a packet that only carries reliable events and acks.
+    Events,
+    Bye { reason: u8 },
+}
+
+impl Message {
+    pub fn kind(&self) -> u8 {
+        match self {
+            Message::Hello { .. } => 1,
+            Message::Challenge { .. } => 2,
+            Message::Welcome { .. } => 3,
+            Message::Refuse { .. } => 4,
+            Message::State { .. } => 5,
+            Message::Snapshot { .. } => 6,
+            Message::Ping { .. } => 7,
+            Message::Events => 8,
+            Message::Bye { .. } => 9,
+            Message::Pong { .. } => 10,
+        }
+    }
+
+    fn encode(&self, w: &mut Writer) {
+        match self {
+            Message::Hello { name, password_hash, version, exe_sha256 } => {
+                w.str(name, MAX_NAME);
+                w.bytes(password_hash);
+                version.iter().for_each(|v| w.u16(*v));
+                w.bytes(exe_sha256);
+            }
+            Message::Challenge { salt } => w.bytes(salt),
+            Message::Welcome { player_id, tick_rate, server_time_us, players } => {
+                w.u8(*player_id);
+                w.u8(*tick_rate);
+                w.u64(*server_time_us);
+                w.u8(players.len() as u8);
+                for (id, name) in players {
+                    w.u8(*id);
+                    w.str(name, MAX_NAME);
+                }
+            }
+            Message::Refuse { reason, text } => {
+                w.u8(*reason as u8);
+                w.str(text, MAX_REFUSE_TEXT);
+            }
+            Message::State { client_time_us, state } => {
+                w.u64(*client_time_us);
+                state.encode(w);
+            }
+            Message::Snapshot { server_time_us, players } => {
+                w.u64(*server_time_us);
+                w.u8(players.len() as u8);
+                for e in players {
+                    w.u8(e.id);
+                    w.u16(e.age_ms);
+                    e.state.encode(w);
+                }
+            }
+            Message::Ping { t0 } => w.u64(*t0),
+            Message::Pong { t0, t1 } => {
+                w.u64(*t0);
+                w.u64(*t1);
+            }
+            Message::Events => {}
+            Message::Bye { reason } => w.u8(*reason),
+        }
+    }
+
+    fn decode(kind: u8, r: &mut Reader) -> Result<Self> {
+        Ok(match kind {
+            1 => Message::Hello {
+                name: r.str(MAX_NAME)?,
+                password_hash: r.array()?,
+                version: [r.u16()?, r.u16()?, r.u16()?],
+                exe_sha256: r.array()?,
+            },
+            2 => Message::Challenge { salt: r.array()? },
+            3 => {
+                let (player_id, tick_rate, server_time_us) = (r.u8()?, r.u8()?, r.u64()?);
+                let n = r.u8()?;
+                let players = (0..n).map(|_| Ok((r.u8()?, r.str(MAX_NAME)?))).collect::<Result<_>>()?;
+                Message::Welcome { player_id, tick_rate, server_time_us, players }
+            }
+            4 => Message::Refuse { reason: RefuseReason::from_u8(r.u8()?)?, text: r.str(MAX_REFUSE_TEXT)? },
+            5 => Message::State { client_time_us: r.u64()?, state: PlayerState::decode(r)? },
+            6 => {
+                let server_time_us = r.u64()?;
+                let n = r.u8()?;
+                let players = (0..n)
+                    .map(|_| Ok(SnapshotEntry { id: r.u8()?, age_ms: r.u16()?, state: PlayerState::decode(r)? }))
+                    .collect::<Result<_>>()?;
+                Message::Snapshot { server_time_us, players }
+            }
+            7 => Message::Ping { t0: r.u64()? },
+            8 => Message::Events,
+            9 => Message::Bye { reason: r.u8()? },
+            10 => Message::Pong { t0: r.u64()?, t1: r.u64()? },
+            k => return Err(Error::UnknownKind(k)),
+        })
+    }
+}
+
+/// Reliable events (kind 8 on the wire, or riding in any packet's reliable part).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Join { id: u8, name: String },
+    Leave { id: u8 },
+    Chat { id: u8, text: String },
+    EnterVehicle { seat: u8 },
+    ExitVehicle,
+    Shot { origin: [f64; 3], dir: [f32; 3], weapon: u32 },
+    Hit { target: u8, damage: u16 },
+    /// `blend` 0..1 towards the new weather.
+    Weather { hash: u32, blend: f32 },
+    /// Minutes since midnight, 0..1440.
+    Clock { minutes: u16 },
+}
+
+impl Event {
+    pub fn type_id(&self) -> u8 {
+        match self {
+            Event::Join { .. } => 1,
+            Event::Leave { .. } => 2,
+            Event::Chat { .. } => 3,
+            Event::EnterVehicle { .. } => 4,
+            Event::ExitVehicle => 5,
+            Event::Shot { .. } => 6,
+            Event::Hit { .. } => 7,
+            Event::Weather { .. } => 8,
+            Event::Clock { .. } => 9,
+        }
+    }
+
+    pub fn encode(&self, w: &mut Writer) {
+        w.u8(self.type_id());
+        match self {
+            Event::Join { id, name } => {
+                w.u8(*id);
+                w.str(name, MAX_NAME);
+            }
+            Event::Leave { id } => w.u8(*id),
+            Event::Chat { id, text } => {
+                w.u8(*id);
+                w.str(text, MAX_CHAT);
+            }
+            Event::EnterVehicle { seat } => w.u8(*seat),
+            Event::ExitVehicle => {}
+            Event::Shot { origin, dir, weapon } => {
+                w.f64s(origin);
+                w.f32s(dir);
+                w.u32(*weapon);
+            }
+            Event::Hit { target, damage } => {
+                w.u8(*target);
+                w.u16(*damage);
+            }
+            Event::Weather { hash, blend } => {
+                w.u32(*hash);
+                w.f32(*blend);
+            }
+            Event::Clock { minutes } => w.u16(*minutes),
+        }
+    }
+
+    pub fn decode(r: &mut Reader) -> Result<Self> {
+        Ok(match r.u8()? {
+            1 => Event::Join { id: r.u8()?, name: r.str(MAX_NAME)? },
+            2 => Event::Leave { id: r.u8()? },
+            3 => Event::Chat { id: r.u8()?, text: r.str(MAX_CHAT)? },
+            4 => Event::EnterVehicle { seat: r.u8()? },
+            5 => Event::ExitVehicle,
+            6 => Event::Shot { origin: r.f64s()?, dir: r.f32s()?, weapon: r.u32()? },
+            7 => Event::Hit { target: r.u8()?, damage: r.u16()? },
+            8 => Event::Weather { hash: r.u32()?, blend: r.f32()? },
+            9 => Event::Clock { minutes: r.u16()? },
+            t => return Err(Error::UnknownEvent(t)),
+        })
+    }
+
+    /// Bytes this event takes in the reliable part, `rseq` and length prefix included.
+    pub fn wire_len(&self) -> usize {
+        let mut w = Writer::default();
+        self.encode(&mut w);
+        4 + w.buf.len()
+    }
+}
+
+/// A whole UDP payload.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Packet {
+    pub header: Header,
+    /// Reliable events with their `rseq`, at most `MAX_RELIABLE_IN_FLIGHT`.
+    pub events: Vec<(u16, Event)>,
+    pub msg: Message,
+}
+
+impl Packet {
+    /// Encodes the packet. Errors if it would exceed `MAX_PACKET` or carry too many events.
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        if self.events.len() > MAX_RELIABLE_IN_FLIGHT {
+            return Err(Error::BadValue("too many reliable events"));
+        }
+        let mut w = Writer { buf: Vec::with_capacity(256) };
+        w.u32(MAGIC);
+        w.u16(PROTO);
+        w.u8(self.msg.kind());
+        w.u8(if self.events.is_empty() { 0 } else { FLAG_RELIABLE });
+        w.u32(self.header.session);
+        w.u16(self.header.seq);
+        w.u16(self.header.ack);
+        w.u32(self.header.ack_bits);
+        if !self.events.is_empty() {
+            w.u8(self.events.len() as u8);
+            for (rseq, ev) in &self.events {
+                w.u16(*rseq);
+                let at = w.buf.len();
+                w.u16(0);
+                ev.encode(&mut w);
+                let len = (w.buf.len() - at - 2) as u16;
+                w.buf[at..at + 2].copy_from_slice(&len.to_le_bytes());
+            }
+        }
+        self.msg.encode(&mut w);
+        if w.buf.len() > MAX_PACKET {
+            return Err(Error::TooBig(w.buf.len()));
+        }
+        Ok(w.buf)
+    }
+
+    /// Reads just enough to tell whether bytes are a ReVIved packet of our `PROTO`.
+    pub fn peek_proto(buf: &[u8]) -> Result<u16> {
+        let mut r = Reader::new(buf);
+        if r.u32()? != MAGIC {
+            return Err(Error::BadMagic);
+        }
+        r.u16()
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self> {
+        if buf.len() > MAX_PACKET {
+            return Err(Error::TooBig(buf.len()));
+        }
+        let mut r = Reader::new(buf);
+        if r.u32()? != MAGIC {
+            return Err(Error::BadMagic);
+        }
+        let proto = r.u16()?;
+        if proto != PROTO {
+            return Err(Error::BadProto(proto));
+        }
+        let kind = r.u8()?;
+        let flags = r.u8()?;
+        let header = Header { session: r.u32()?, seq: r.u16()?, ack: r.u16()?, ack_bits: r.u32()? };
+        let mut events = Vec::new();
+        if flags & FLAG_RELIABLE != 0 {
+            let n = r.u8()? as usize;
+            if n == 0 || n > MAX_RELIABLE_IN_FLIGHT {
+                return Err(Error::BadValue("reliable count"));
+            }
+            for _ in 0..n {
+                let rseq = r.u16()?;
+                let len = r.u16()? as usize;
+                let mut er = Reader::new(r.take(len)?);
+                let ev = Event::decode(&mut er)?;
+                if er.remaining() != 0 {
+                    return Err(Error::Trailing(er.remaining()));
+                }
+                events.push((rseq, ev));
+            }
+        }
+        let msg = Message::decode(kind, &mut r)?;
+        if r.remaining() != 0 {
+            return Err(Error::Trailing(r.remaining()));
+        }
+        Ok(Packet { header, events, msg })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{flags, MoveMode, VehicleState};
+
+    fn vehicle_state(i: u8) -> PlayerState {
+        let mut s = PlayerState {
+            pos: [i as f64 * 100.0, -5000.0, 12.5],
+            move_mode: MoveMode::Sprint,
+            health: 150,
+            ..Default::default()
+        };
+        s.set(flags::FIRING, true);
+        s.set_vehicle(Some(VehicleState { model: 9, rot: [0.0, 0.0, 0.7, 0.7], ..Default::default() }));
+        s
+    }
+
+    fn all_messages() -> Vec<Message> {
+        vec![
+            Message::Hello { name: "snotyep".into(), password_hash: [7; 32], version: [0, 1, 3], exe_sha256: [9; 32] },
+            Message::Challenge { salt: [3; 16] },
+            Message::Welcome { player_id: 2, tick_rate: 20, server_time_us: 123_456_789, players: vec![(1, "bot".into())] },
+            Message::Refuse { reason: RefuseReason::WrongBuild, text: "exe hash differs".into() },
+            Message::State { client_time_us: 42, state: vehicle_state(1) },
+            Message::Snapshot {
+                server_time_us: 99,
+                players: (0..8).map(|i| SnapshotEntry { id: i, age_ms: 30, state: vehicle_state(i) }).collect(),
+            },
+            Message::Ping { t0: 1 },
+            Message::Pong { t0: 1, t1: 2 },
+            Message::Events,
+            Message::Bye { reason: 0 },
+        ]
+    }
+
+    fn all_events() -> Vec<Event> {
+        vec![
+            Event::Join { id: 1, name: "bot".into() },
+            Event::Leave { id: 1 },
+            Event::Chat { id: 1, text: "hi 👋".into() },
+            Event::EnterVehicle { seat: 0 },
+            Event::ExitVehicle,
+            Event::Shot { origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },
+            Event::Hit { target: 2, damage: 25 },
+            Event::Weather { hash: 0xABCD, blend: 0.5 },
+            Event::Clock { minutes: 720 },
+        ]
+    }
+
+    #[test]
+    fn every_message_round_trips() {
+        for (i, msg) in all_messages().into_iter().enumerate() {
+            let p = Packet {
+                header: Header { session: 0xC0FFEE, seq: i as u16, ack: 65535, ack_bits: 0xF0F0_0001 },
+                events: vec![],
+                msg,
+            };
+            let bytes = p.encode().unwrap();
+            assert_eq!(Packet::decode(&bytes).unwrap(), p);
+        }
+    }
+
+    #[test]
+    fn events_ride_with_any_message() {
+        let evs = all_events();
+        let p = Packet {
+            header: Header::default(),
+            events: evs[..8].iter().cloned().enumerate().map(|(i, e)| (1000 + i as u16, e)).collect(),
+            msg: Message::State { client_time_us: 5, state: PlayerState::default() },
+        };
+        assert_eq!(Packet::decode(&p.encode().unwrap()).unwrap(), p);
+        let p2 = Packet { events: vec![(7, evs[8].clone())], msg: Message::Events, ..p };
+        assert_eq!(Packet::decode(&p2.encode().unwrap()).unwrap(), p2);
+    }
+
+    #[test]
+    fn full_snapshot_fits_in_one_packet() {
+        let snap = all_messages().remove(5);
+        let p = Packet { header: Header::default(), events: vec![], msg: snap };
+        let n = p.encode().unwrap().len();
+        assert_eq!(n, 1085, "docs/protocol.md quotes this size");
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        let p = Packet { header: Header::default(), events: vec![], msg: Message::Ping { t0: 1 } };
+        let good = p.encode().unwrap();
+        assert_eq!(Packet::decode(&good[..good.len() - 1]), Err(Error::Short));
+        let mut extra = good.clone();
+        extra.push(0);
+        assert_eq!(Packet::decode(&extra), Err(Error::Trailing(1)));
+        let mut magic = good.clone();
+        magic[0] = b'X';
+        assert_eq!(Packet::decode(&magic), Err(Error::BadMagic));
+        let mut proto = good.clone();
+        proto[4] = 1;
+        assert_eq!(Packet::decode(&proto), Err(Error::BadProto(1)));
+        assert_eq!(Packet::peek_proto(&proto), Ok(1));
+        let mut kind = good.clone();
+        kind[6] = 200;
+        assert_eq!(Packet::decode(&kind), Err(Error::UnknownKind(200)));
+        assert_eq!(Packet::decode(&[]), Err(Error::Short));
+        assert_eq!(good.len(), HEADER_LEN + 8);
+    }
+
+    #[test]
+    fn decode_never_panics_on_truncations_and_flips() {
+        let p = Packet {
+            header: Header::default(),
+            events: all_events().into_iter().take(8).enumerate().map(|(i, e)| (i as u16, e)).collect(),
+            msg: all_messages().remove(4),
+        };
+        let good = p.encode().unwrap();
+        for n in 0..good.len() {
+            let _ = Packet::decode(&good[..n]);
+        }
+        let mut x: u32 = 1;
+        for _ in 0..5000 {
+            let mut b = good.clone();
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let at = (x as usize >> 8) % b.len();
+            b[at] ^= (x >> 24) as u8 | 1;
+            let _ = Packet::decode(&b);
+        }
+    }
+
+    #[test]
+    fn long_names_are_cut_on_a_char_boundary() {
+        let name = "é".repeat(20); // 40 bytes
+        let p = Packet {
+            header: Header::default(),
+            events: vec![],
+            msg: Message::Hello { name, password_hash: [0; 32], version: [0; 3], exe_sha256: [0; 32] },
+        };
+        match Packet::decode(&p.encode().unwrap()).unwrap().msg {
+            Message::Hello { name, .. } => assert_eq!(name, "é".repeat(12)),
+            _ => unreachable!(),
+        }
+    }
+}

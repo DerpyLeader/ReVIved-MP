@@ -109,6 +109,76 @@ impl PlayerState {
     }
 }
 
+use crate::codec::{Error, Reader, Result, Writer};
+
+impl PlayerState {
+    /// Bytes on the wire: 53 on foot, 129 in a vehicle.
+    pub fn encoded_len(&self) -> usize {
+        53 + if self.vehicle.is_some() { 76 } else { 0 }
+    }
+
+    pub fn encode(&self, w: &mut Writer) {
+        let mut f = self.flags;
+        if self.vehicle.is_some() {
+            f |= flags::IN_VEHICLE;
+        } else {
+            f &= !flags::IN_VEHICLE;
+        }
+        w.u16(f);
+        w.f64s(&self.pos);
+        w.f32(self.heading);
+        w.f32s(&self.vel);
+        w.u8(self.move_mode as u8);
+        w.u32(self.model);
+        w.u8(self.health);
+        w.u8(self.armor);
+        w.u32(self.weapon);
+        if let Some(v) = &self.vehicle {
+            w.u32(v.model);
+            w.u8(v.veh_type);
+            w.u8(v.seat);
+            w.f64s(&v.pos);
+            w.f32s(&v.rot);
+            w.f32s(&v.vel);
+            w.f32s(&v.angvel);
+            w.f32(v.steer);
+            w.u8(v.throttle);
+            w.u8(v.brake);
+        }
+    }
+
+    pub fn decode(r: &mut Reader) -> Result<Self> {
+        let flags = r.u16()?;
+        let mut s = PlayerState {
+            flags,
+            pos: r.f64s()?,
+            heading: r.f32()?,
+            vel: r.f32s()?,
+            move_mode: MoveMode::from_u8(r.u8()?).ok_or(Error::BadValue("move"))?,
+            model: r.u32()?,
+            health: r.u8()?,
+            armor: r.u8()?,
+            weapon: r.u32()?,
+            vehicle: None,
+        };
+        if flags & flags::IN_VEHICLE != 0 {
+            s.vehicle = Some(VehicleState {
+                model: r.u32()?,
+                veh_type: r.u8()?,
+                seat: r.u8()?,
+                pos: r.f64s()?,
+                rot: r.f32s()?,
+                vel: r.f32s()?,
+                angvel: r.f32s()?,
+                steer: r.f32()?,
+                throttle: r.u8()?,
+                brake: r.u8()?,
+            });
+        }
+        Ok(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +200,46 @@ mod tests {
             assert_eq!(MoveMode::from_u8(v).unwrap() as u8, v);
         }
         assert_eq!(MoveMode::from_u8(7), None);
+    }
+
+    fn round_trip(s: &PlayerState) -> PlayerState {
+        let mut w = Writer::default();
+        s.encode(&mut w);
+        assert_eq!(w.buf.len(), s.encoded_len());
+        let mut r = Reader::new(&w.buf);
+        let out = PlayerState::decode(&mut r).unwrap();
+        assert_eq!(r.remaining(), 0);
+        out
+    }
+
+    #[test]
+    fn encode_round_trips_on_foot_and_in_vehicle() {
+        let mut s = PlayerState {
+            pos: [-1234.5, 6789.25, 31.0],
+            heading: 1.5,
+            vel: [1.0, -2.0, 0.5],
+            move_mode: MoveMode::Run,
+            model: 0xDEADBEEF,
+            health: 200,
+            armor: 50,
+            weapon: 0x1234,
+            ..Default::default()
+        };
+        s.set(flags::AIMING, true);
+        assert_eq!(round_trip(&s), s);
+        s.set_vehicle(Some(VehicleState {
+            model: 42, veh_type: 1, seat: 0, pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 0.0, 1.0],
+            vel: [4.0, 5.0, 6.0], angvel: [0.1, 0.2, 0.3], steer: -0.5, throttle: 255, brake: 3,
+        }));
+        assert_eq!(round_trip(&s), s);
+    }
+
+    #[test]
+    fn decode_rejects_short_and_bad_move() {
+        let mut w = Writer::default();
+        PlayerState::default().encode(&mut w);
+        assert_eq!(PlayerState::decode(&mut Reader::new(&w.buf[..20])), Err(Error::Short));
+        w.buf[2 + 24 + 4 + 12] = 99;
+        assert_eq!(PlayerState::decode(&mut Reader::new(&w.buf)), Err(Error::BadValue("move")));
     }
 }
