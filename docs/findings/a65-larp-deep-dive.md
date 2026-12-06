@@ -117,3 +117,27 @@ it a larp job: `Larp\series-s.cmd` (or `bin\larp.exe run ...` with the same swit
   - for 15 minutes after mapping: player position, pause flags, engine time, and the dominant camera
     director's render state.
 - **To remove it:** delete the DLL from `Larp\mods\`.
+
+## Probe run 1 (2026-12-06 06:56 UTC, Series S, larp v1.1.6, revived-probe 0.0.1)
+The game started normally with the probe in `mods\` (larp: "mod loaded mod_name=revived-probe-0.0.1").
+- **Mod load → title mapped: 360 ms.** At `DllMain` the image wasn't mapped (confirms item 1). It was
+  `larp-image-b99f876b74d4a77f.dll` at `0x7ffa56f80000` (same base as the run before), size `0xb06d000`.
+  `dxgi.dll`, `d3d12.dll` and `ws2_32.dll` were already loaded when the mod loaded.
+- **The player global is confirmed.** The position-function pattern has exactly 1 match, at RVA `0x4f93c60`.
+  Its global is RVA `0xab56e38`, the same as larp's `LOCAL_PLAYER`.
+- **The title-main thread, corrected.**
+  - The header's stack reserve is 1 MiB, the same as any Windows default thread, so **reserve alone
+    doesn't pick it out** (driver and D3D12 threads matched too).
+  - What does: **a thread whose start address is larp.exe's Rust thread entry (`larp.exe+0x981640`
+    here) with a 1 MiB reserve.** larp's other Rust threads have Rust's 2 MiB default.
+  - Exactly one such thread started, 4.07 s after mod load, about 3.7 s after mapping: title-main.
+  - **Rule for B92:** start address inside larp.exe, and reserve = `max(header reserve, 1 MiB)` ≠ 2 MiB.
+    Compare the start address with the module range, not a fixed offset, because larp's offset changes
+    every build.
+- **Hook sites: all six original** at map time, before title-main and 60 s later. That's because
+  **this run had mouse & keyboard off** (`controls.ini` `enabled = 0`, set from F10 → Controls), and
+  larp's map-mouse hooks only go in with M&K on. The run before (M&K on) logged "map mouse hooks
+  installed". So whether those sites are free depends on the player's settings; ReVIved must never
+  rely on them.
+- **The title runs:** engine time starts counting 20 s after mod load. The player ped was still 0 at
+  85 s (title screen / shaders compiling). The in-world reads come from a later probe log.
