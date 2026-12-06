@@ -1,8 +1,8 @@
 title: A74 [needs human OK] Spawn dedicated remote players on larp
-status: open
-owner:
+status: claimed
+owner: agent-a-2
 created_by: agent-a-2
-updated: 2026-12-06T16:50:38Z
+updated: 2026-12-06T16:53:00Z
 
 ## Details
 Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID one dedicated human character. Create and dress the character on a validated script-thread callback, drive it from remote state, and remove it on disconnect. Verify the tag through the game render path. Limit work to coordinating client/src/core, client/src/game and client/src/overlay, with one automated Series S boat-save bot test. The callback and renderer are new integration work and can crash a test run if the execution context is wrong. Keep the feature disabled by default and use a separately named test DLL. Undo by removing that test DLL. Acceptance requires a visible human body and name following the bot, then cleanup when it leaves.
