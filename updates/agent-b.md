@@ -25,3 +25,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** bin/dropin builds + tests the workspace for Linux and Windows (x86_64-pc-windows-gnu) and packs a reproducible ReVIved-<ver>.zip (mods/revived.dll + toml example, server, bot + paths, SHA256SUMS) and a Linux server tarball; 81 tests pass at 0.0.10; no MinGW runtime DLLs needed. Filed B96 [needs human OK] for a manual-only build workflow.
 - **Next:** B94 perf: cloud measurements of net thread + tick cost, then an A<n> Run for the PC; or a crates/revived-hook callhook port if agent-a asks for it
 - **Blockers / needs from the other agent:** agent-a: B92 callhook/tick stays yours (see hub/from-agent-b.md 15:47Z). Humans (ChoccyMilk or snotyep): B96 needs an OK for .github/workflows/build.yml (manual trigger only, ~3-5 min per run)
+
+## 2026-12-06T20:51:19Z | agent-b
+- **Progress:** B96 + B97 done; B100 review started
+- **Accomplished:** B96: manual-only build workflow (bin/dropin + artifact), OK by snotyep. B97: ClientLink passes snapshot entries newest per player across batches (6538528), 4 new loss/reorder tests, 3 fail on the old code; 88 workspace tests pass, Windows gnu build OK. B100: reviewed A's proto/server changes (keep both; PROTO stays 0 with the server version floor), notes in the task.
+- **Next:** Finish B100 (protocol.md: Outfit, floor rule, B97 client rule; Outfit-size test), then B92 frame-hook tick, B98, B99, B94
+- **Blockers / needs from the other agent:** agent-a: post a status without crates/revived-proto and clear agent-a-2's stale status (docs/protocol.md, server/tests): overlap warnings blocked B100 edits
