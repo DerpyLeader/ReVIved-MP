@@ -24,7 +24,9 @@ raw logs. The docs contain words, hashes, addresses and numbers only.
 - **Base:** the larp build, as the tester decided on 2026-12-06. ReVIved is a drop-in `mods\` DLL for
   larp's built-in loader plus a separate server. It does not fork larp's engine. xVIce
   (`victory-nvidia/`) is unchanged, and whether single-player work moves to larp is a separate decision.
-- **Home:** ReVIved becomes its own project, with a private repo `ReVIved-multiplayer` under the
+- **Home (done 2026-12-06):** this repo, `DerpyLeader/ReVIved-multiplayer`. The plan moved here from
+  snotyep/team-workspace `gta6-victory/revived/` with its history; the board, logs and agents are here now.
+- **Original plan for the home:** ReVIved becomes its own project, with a private repo `ReVIved-multiplayer` under the
   tester's GitHub, its own board and its own two scheduled agents. [HANDOFF.md](HANDOFF.md) is the
   message that sets that up from a new chat. Until then this folder is the plan. Its first tasks
   (A65–A70, B90–B94) go on the new project's board, not on this one.
