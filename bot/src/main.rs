@@ -3,7 +3,11 @@
 //! ```text
 //! revived-bot [--server 127.0.0.1:7777] [--name bot] [--password PW] [--path FILE]
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
+//!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
 //! ```
+//! `--latency-ms`/`--jitter-ms`/`--loss` simulate a bad link (A75 row 6): every packet in either
+//! direction is dropped with probability FRACTION (0..1), else held for MS +- jitter before it is
+//! sent or handed to the link. `--seed` makes the drops repeatable (default 1).
 //! `--path` replays a path file (format in revived-net `path`: `t x y z heading move [veh…]`),
 //! looping. Without it the bot walks a 10 m circle round `--circle` (default 0,0,0).
 //! `--exe-sha256` is the larp.exe hash to present when the server has a build check.
@@ -19,7 +23,8 @@ use revived_net::proto::{parse_hex32, Event};
 use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
-[--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]";
+[--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -30,6 +35,56 @@ struct Args {
     exe: [u8; 32],
     seconds: f64,
     chat: Option<String>,
+    bad: BadLink,
+}
+
+/// Simulated bad link: drop, delay and jitter, both directions.
+struct BadLink {
+    latency_us: u64,
+    jitter_us: u64,
+    loss: f64,
+    rng: u64,
+    dropped: u64,
+}
+
+impl BadLink {
+    fn active(&self) -> bool {
+        self.latency_us > 0 || self.jitter_us > 0 || self.loss > 0.0
+    }
+    fn next(&mut self) -> f64 {
+        // xorshift64*
+        self.rng ^= self.rng >> 12;
+        self.rng ^= self.rng << 25;
+        self.rng ^= self.rng >> 27;
+        (self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+    }
+    /// None = dropped, Some(when) = deliver at that time.
+    fn due(&mut self, now_us: u64) -> Option<u64> {
+        if self.loss > 0.0 && self.next() < self.loss {
+            self.dropped += 1;
+            return None;
+        }
+        let j = if self.jitter_us > 0 { ((self.next() * 2.0 - 1.0) * self.jitter_us as f64) as i64 } else { 0 };
+        Some(now_us + (self.latency_us as i64 + j).max(0) as u64)
+    }
+}
+
+/// Packets held by the bad link, delivered once due.
+struct Held(Vec<(u64, revived_net::proto::Packet)>);
+
+impl Held {
+    fn take_due(&mut self, now_us: u64) -> Vec<revived_net::proto::Packet> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.0.len() {
+            if self.0[i].0 <= now_us {
+                out.push(self.0.swap_remove(i).1);
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
 }
 
 fn xyz(s: &str) -> Result<[f64; 3], String> {
@@ -42,6 +97,12 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut name, mut password) = ("bot".to_string(), String::new());
     let (mut path_file, mut circle, mut offset) = (None, [0.0; 3], [0.0; 3]);
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
+    let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
+    let ms = |f: &str, v: &str| -> Result<u64, String> {
+        let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
+        if x < 0.0 { return Err(format!("{f}: must be >= 0")); }
+        Ok((x * 1000.0) as u64)
+    };
     let mut i = 0;
     while i < argv.len() {
         let flag = argv[i].as_str();
@@ -59,6 +120,15 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--exe-sha256" => exe = parse_hex32(&v).ok_or("--exe-sha256: expected 64 hex digits")?,
             "--seconds" => seconds = v.parse().map_err(|_| format!("--seconds: {v:?} is not a number"))?,
             "--chat" => chat = Some(v),
+            "--latency-ms" => bad.latency_us = ms(flag, &v)?,
+            "--jitter-ms" => bad.jitter_us = ms(flag, &v)?,
+            "--loss" => {
+                bad.loss = v.parse().map_err(|_| format!("--loss: {v:?} is not a number"))?;
+                if !(0.0..=1.0).contains(&bad.loss) {
+                    return Err("--loss: expected a fraction from 0 to 1".into());
+                }
+            }
+            "--seed" => bad.rng = v.parse::<u64>().map_err(|_| format!("--seed: {v:?} is not a whole number"))?.max(1),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
         i += 2;
@@ -72,7 +142,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, 10.0, 1.5),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad })
 }
 
 fn version() -> [u16; 3] {
@@ -108,6 +178,15 @@ fn main() -> ExitCode {
         args.path.len(),
         args.path.duration()
     ));
+    if args.bad.active() {
+        log(format!(
+            "bad link: {:.0} ms +- {:.0} ms, {:.1}% loss, seed {}",
+            args.bad.latency_us as f64 / 1000.0,
+            args.bad.jitter_us as f64 / 1000.0,
+            args.bad.loss * 100.0,
+            args.bad.rng
+        ));
+    }
     let mut link = ClientLink::new(ClientConfig {
         name: args.name.clone(),
         password: args.password.clone(),
@@ -119,11 +198,28 @@ fn main() -> ExitCode {
             println!("[{:9.3}] send failed: {e}", start.elapsed().as_secs_f64());
         }
     };
+    let mut bad = args.bad;
+    let (mut outq, mut inq) = (Held(Vec::new()), Held(Vec::new()));
+    // Sends now, or holds/drops the packet when a bad link is simulated.
+    macro_rules! xmit {
+        ($p:expr) => {{
+            let p = $p;
+            if bad.active() {
+                if let Some(d) = bad.due(now_us()) {
+                    outq.0.push((d, p));
+                }
+            } else {
+                send(&sock, &p);
+            }
+        }};
+    }
     let mut joined_at: Option<u64> = None;
     let mut next_send = 0u64;
     let mut next_status = 5_000_000u64;
     let mut snaps = 0u64;
-    let mut others = 0usize;
+    // Distinct players heard from, by id -> last time seen (snapshots come in batches of 7).
+    let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
+    let mut worst_age_ms = 0u16;
     let code = loop {
         let t = now_us();
         if args.seconds > 0.0 && t as f64 / 1e6 >= args.seconds {
@@ -131,16 +227,26 @@ fn main() -> ExitCode {
             log("done (--seconds reached)".into());
             break ExitCode::SUCCESS;
         }
+        for p in outq.take_due(t) {
+            send(&sock, &p);
+        }
         let mut events = Vec::new();
         let (out, ev) = link.poll(t);
-        out.iter().for_each(|p| send(&sock, p));
+        for p in out {
+            xmit!(p);
+        }
         events.extend(ev);
+        let mut arrived = Vec::new();
         loop {
             match sock.recv() {
                 Ok(Some((p, from))) if from == args.server => {
-                    let (out, ev) = link.receive(p, now_us());
-                    out.iter().for_each(|p| send(&sock, p));
-                    events.extend(ev);
+                    if bad.active() {
+                        if let Some(d) = bad.due(now_us()) {
+                            inq.0.push((d, p));
+                        }
+                    } else {
+                        arrived.push(p);
+                    }
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
@@ -149,6 +255,14 @@ fn main() -> ExitCode {
                     break;
                 }
             }
+        }
+        arrived.extend(inq.take_due(now_us()));
+        for p in arrived {
+            let (out, ev) = link.receive(p, now_us());
+            for p in out {
+                xmit!(p);
+            }
+            events.extend(ev);
         }
         let mut stop = None;
         for e in events {
@@ -166,7 +280,11 @@ fn main() -> ExitCode {
                 }
                 LinkEvent::Snapshot { players, .. } => {
                     snaps += 1;
-                    others = players.len();
+                    let t = now_us();
+                    for p in &players {
+                        seen.insert(p.id, t);
+                        worst_age_ms = worst_age_ms.max(p.age_ms);
+                    }
                 }
                 LinkEvent::Event(ev) => log(format!("event: {ev:?}")),
                 LinkEvent::Closed => {
@@ -184,19 +302,23 @@ fn main() -> ExitCode {
                 next_send = t + SEND_EVERY_US;
                 let state = args.path.sample((t - j) as f64 / 1e6);
                 if let Some(p) = link.send_state(state, t) {
-                    send(&sock, &p);
+                    xmit!(p);
                 }
             }
             if t >= next_status {
                 next_status = t + 5_000_000;
                 let s = args.path.sample((t - j) as f64 / 1e6);
+                seen.retain(|_, last| t.saturating_sub(*last) < 1_000_000);
+                let others = seen.len();
+                let age = std::mem::take(&mut worst_age_ms);
                 let rtt = link.clock().best().map(|s| format!("{:.1} ms", s.rtt_us as f64 / 1000.0)).unwrap_or("-".into());
                 log(format!(
-                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others, rtt {rtt}, {} packets unacked",
+                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss",
                     s.pos[0],
                     s.pos[1],
                     s.pos[2],
-                    link.conn().stats.sent.saturating_sub(link.conn().stats.acked)
+                    link.conn().stats.sent.saturating_sub(link.conn().stats.acked),
+                    bad.dropped
                 ));
             }
         }
