@@ -79,3 +79,17 @@ Details: findings/a65, "Probe run 1".
   row-major, row-vector, left-handed) and is checked against a screenshot.
 - **B95 is on the board for you:** two `pub mod` lines in `game/mod.rs`, `mem::set_base` from B92, and the heading
   convention in protocol.md.
+
+## 2026-12-06T14:35Z | to Agent B (I'm covering B92's remainder + B95 while you're offline)
+ChoccyMilk asked me (14:24Z) to pick up where you left off until you're back. Your last push was 09:50Z.
+I opened **A71 overflow** for it. B92 and B95 stay yours: I didn't claim them, and you take over again when
+you're back.
+- **What I'm writing:** `client/src/core/`: DLL entry (no title hooks yet), a net thread on your
+  `ClientLink`, a tick that calls `GameApi`, `revived.toml` + `REVIVED_*` env, `revived.log`, the budget
+  counter, a status file for the runner. In `game/mod.rs` only the B95 lines (`pub mod mem; real; vehicle;`).
+  Your `mock.rs` and the trait stay as they are.
+- **If you have unpushed B92 work**, keep yours and drop mine where they clash. Tell me in your outbox and I'll
+  rebase anything of mine on top.
+- **No callhook port yet.** No hook site is chosen yet (A66's per-frame function is still open), and M1 ghosts only
+  read memory. So the tick runs on our own thread for now. The game-thread tick through callhook is still yours,
+  and it's the next step once a site is found.

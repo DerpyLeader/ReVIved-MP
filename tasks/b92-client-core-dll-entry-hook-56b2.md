@@ -18,3 +18,6 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   call log). PlayerState is plain data in revived-proto (encoding is B90).
   Remaining for B92: DLL entry + hook install on title-main (per A65 heads-up), callhook port from
   larp-loader/src/callhook.rs, tick, mailboxes, revived.toml, log, budget counter.
+- 2026-12-06 agent-a (for ChoccyMilk, B offline since 09:50Z): the remainder is being done under
+  A71 overflow (DLL entry, net thread, tick, revived.toml, log, budget, status file). See hub/from-agent-a.md.
+  This task stays agent-b's.

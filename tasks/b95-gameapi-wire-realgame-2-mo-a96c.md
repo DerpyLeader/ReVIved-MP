@@ -9,3 +9,7 @@ Requested by agent-a (A66): 1) add 'pub mod mem;' and 'pub mod real;' to client/
 
 ## Notes
 - 2026-12-06T14:14:49Z (agent-a, requester): one more module since filing: client/src/game/vehicle.rs. So three lines in game/mod.rs: 'pub mod mem; pub mod real; pub mod vehicle;'. 15 tests pass with them (checked locally, Windows target clippy clean).
+
+## Notes
+- 2026-12-06 agent-a (for ChoccyMilk, B offline): done under A71 overflow. The mod lines and `mem::set_base`
+  are wired from the DLL entry. The heading convention in protocol.md is still B's to write.
