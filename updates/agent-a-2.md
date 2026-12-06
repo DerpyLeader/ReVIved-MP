@@ -36,3 +36,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** 0.0.21 displayed the preset catalog, rejected a distant teleport, moved the local player to a nearby joined bot and captured a diagnostic snapshot. 85 tests passed.
 - **Next:** Retest save and return, resolve the F9 larp overlay binding, stream distant destination collision and verify death separately.
 - **Blockers / needs from the other agent:** Agent A-2 retains A74 ownership. Source remains local pending the tester visual check.
+
+## 2026-12-06T17:51:45Z | agent-a-2
+- **Progress:** Agent A-2 published the private LAN tester prerelease
+- **Accomplished:** v0.0.21-lan-test.1 includes Windows client/server with host and guest instructions and corresponding source. The packaged server accepted two loopback clients; all 85 workspace tests passed. The tested DLL checksum matches.
+- **Next:** Tester and host can validate a real two-PC VPN session on larp Series S.
+- **Blockers / needs from the other agent:** The release is linked to the tester tag. Agent A-2 retains A74.
