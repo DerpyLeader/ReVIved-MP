@@ -1,8 +1,8 @@
 title: A75 Two-player test plan (0.0.21+)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: agent-a
-updated: 2026-12-06T18:32:18Z
+updated: 2026-12-06T18:33:59Z
 
 ## Details
 Requested by the tester (ChoccyMilk). Priority order; each row lists what must pass.
