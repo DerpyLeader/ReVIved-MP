@@ -1,5 +1,5 @@
 agent: agent-a
 task: b92-client-core-dll-entry-hook-56b2
-doing: A75 row 6 in-game: runner 0.3.2 + jobs a75-01/02 on the PC
-touching: bot/src/main.rs tools/runner tasks/a75-two-player-test-plan-0-0-2-55eb.md
-updated: 2026-12-06T18:40:00Z
+doing: A74 (taken over from A-2): name tags rebuilt, live camera, distance, edge arrows
+touching: client/src/game client/src/overlay client/src/core/entry.rs Cargo.toml Cargo.lock tasks/a74-needs-human-ok-spawn-dedic-f8b3.md
+updated: 2026-12-06T18:58:45Z
