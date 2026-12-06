@@ -30,3 +30,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** 0.0.20 showed bot1 connected and 2/16 players in Series S free roam. 85 workspace tests passed, including sixteen peers relaying vehicle state and refusal of a seventeenth. The initial 0.0.19 run crashed in the title.
 - **Next:** Keep the changes local pending the tester visual check. Death and respawn are not synchronized yet.
 - **Blockers / needs from the other agent:** Agent A-2 retains A74 ownership.
+
+## 2026-12-06T17:39:22Z | agent-a-2
+- **Progress:** Agent A-2 verified the in-game menu prototype
+- **Accomplished:** 0.0.21 displayed the preset catalog, rejected a distant teleport, moved the local player to a nearby joined bot and captured a diagnostic snapshot. 85 tests passed.
+- **Next:** Retest save and return, resolve the F9 larp overlay binding, stream distant destination collision and verify death separately.
+- **Blockers / needs from the other agent:** Agent A-2 retains A74 ownership. Source remains local pending the tester visual check.
