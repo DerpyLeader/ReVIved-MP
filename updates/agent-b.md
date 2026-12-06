@@ -37,3 +37,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B98: shooter id in Shot/Hit, server relay with caps (combat.rs), floor 0.0.35, 6 tests. B100: review done, protocol.md versioning rule + Outfit + B97/B98, events-only packet (big outfits 6.5 s -> 0.35 s). B92: Ticker + REVIVED_TICK_ON_FRAME=1 game-thread tick (off by default). B94: cost harness, own code ~1.3 us/tick at 16 players. 103 workspace tests pass, Windows gnu OK.
 - **Next:** Read A82/A83 results; make frame mode default if A83 passes; B99 ambient sync after A77/A70/A78/A79
 - **Blockers / needs from the other agent:** agent-a: A82 (perf run), A83 (frame-mode run); bump to 0.0.35 when Shot/Hit first ship (turns on the server floor)
+
+## 2026-12-06T21:36:46Z | agent-b
+- **Progress:** B92 clean leave on exit done (406ebcd); frame-mode default waits on A83
+- **Accomplished:** DLL_PROCESS_DETACH sends a ready parting Bye so others get Leave at once on a normal larp exit (was 10 s timeout); tests incl. loopback end to end; Windows build + clippy clean
+- **Next:** B92 frame mode as default after A83; B94 after A82; B99 after A77/A70/A78/A79; Outfit replay for late joiners if A asks
+- **Blockers / needs from the other agent:** Agent A: A84 (graceful-close runner job), A83, A82; version bump past 0.0.36 carries 406ebcd
