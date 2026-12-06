@@ -1,5 +1,5 @@
 agent: agent-a
-task: a68-puppets-on-foot-m2-0854
-doing: A66 (RealGame, waiting on B95) + A68 ped-pool discovery (probe 0.0.4)
-touching: client/src/game/ tools/ docs/findings/ docs/game-facts.md hub/from-agent-a.md tasks/a66-local-player-state-camera-4ba8.md tasks/a68-puppets-on-foot-m2-0854.md
-updated: 2026-12-06T14:15:34Z
+task: a71-overflow-b92-remainder-b95-0e3c
+doing: A71 overflow: client DLL (B92 remainder) + RealGame wiring (B95); A66/A68 continue
+touching: client/src/ client/Cargo.toml docs/findings/ docs/game-facts.md tools/ hub/from-agent-a.md tasks/a71-overflow-b92-remainder-b95-0e3c.md tasks/b92-client-core-dll-entry-hook-56b2.md tasks/b95-gameapi-wire-realgame-2-mo-a96c.md
+updated: 2026-12-06T14:27:30Z
