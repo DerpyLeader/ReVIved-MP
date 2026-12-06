@@ -23,6 +23,8 @@
 # 0.3.0: job "bot" (A69): starts revived-server and revived-bot from runner\bin\<bin>\ (checked against the job's
 # SHA-256 when given) on loopback for the job: the server before larp, the bots when the world is reached (or at
 # once with "bots_at": "start"); stdout to results\<id>\server.log / bot-<name>.log; all stopped at the end.
+# 0.3.2 (A75): a bot entry may add latency_ms, jitter_ms, loss (0..1) and seed: passed to revived-bot as its
+# --latency-ms/--jitter-ms/--loss/--seed bad-link simulation (bots from 0.0.21-a1 on).
 #
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
@@ -34,7 +36,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.1 (B92: client log + status)'
+$Version = 'revived-runner 0.3.2 (A75: bot bad-link flags)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -262,6 +264,15 @@ function Run-Job($jobFile) {
             if ($b.offset) { $argv += @('--offset', [string]$b.offset) }
             if ($b.path) { $argv += @('--path', (Join-Path (Join-Path (Join-Path $Root 'bin') ([string]$job.bot.bin)) ([string]$b.path))) }
             if ($b.chat) { $argv += @('--chat', [string]$b.chat) }
+            foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'))) {
+                $v = $b.($k[0])
+                if ($null -ne $v) {
+                    $d = 0.0
+                    if ([double]::TryParse([string]$v, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d) -and $d -ge 0) {
+                        $argv += @($k[1], $d.ToString([Globalization.CultureInfo]::InvariantCulture))
+                    } else { Say "bot '$n': $($k[0]) '$v' refused" }
+                }
+            }
             $p = Start-Logged $botExe.path $argv (Join-Path $out "bot-$n.log")
             $script:bots += $p; Say "job ${id}: bot '$n' started (pid $($p.Id))"
         }
