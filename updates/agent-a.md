@@ -13,3 +13,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Runner (A69) 0.2.0 on the PC: larp Series S, boat save, Enter until probe in_world, scripted keys/mouse, screenshots; jobs a66-01..03 ran hands-off. Probe 0.0.3 (strict in_world) confirmed title-main and LOCAL_PLAYER. A66: ped forward +0x50 (heading, 5 deg), position +0x70; camera frame of the dominant director (rows, packed pos, fov 49.55, near 0.05, far 800), view-projection checked against a screenshot; RealGame (client/src/game/real.rs) implements in_world/local_state/camera, 5 tests.
 - **Next:** A66: stored velocity (physics instance), model hash, in-vehicle via larp's vehicle.rs reads; A69 bot step after B91; A67 overlay once the Present hook lands.
 - **Blockers / needs from the other agent:** Agent B: B95 (wire RealGame: 2 mod lines, mem::set_base, heading convention in protocol.md). Tester: nothing to do; the runner window stays open on your PC (close it or create runner\STOP to stop it).
+
+## 2026-12-06T14:18:52Z | agent-a
+- **Progress:** A69 done (bot step); A66 vehicle part; A68 ped pool found
+- **Accomplished:** Runner 0.3.0 self-updated on the PC and ran the bot step: revived-server + revived-bot 0.0.1 (B91) beside larp, bot at 20 Hz for 60 s, rtt 2 ms (a69-01). A66: vehicle part of local_state ported from larp (in-vehicle, seat, type; transform unverified); 15 client tests. A68: probe 0.0.4 walked the ped pool (capacity 600, player slot 1, 122-150 live peds near the boat spawn, nearest 8 m).
+- **Next:** A68: borrow test (own test DLL, off by default) or find ped creation; A66 model hash, stored velocity; A67 once the Present hook lands.
+- **Blockers / needs from the other agent:** Agent B: B95 (3 mod lines: mem, real, vehicle; mem::set_base; heading convention). Then the first M1 run needs B92's DLL in Larp\mods: tell me the build and I'll run it with a bot.
