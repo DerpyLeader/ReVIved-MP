@@ -1,0 +1,13 @@
+title: A82 Run: B94 perf: cost harness on the PC + budget lines with many bots
+status: open
+owner:
+created_by: agent-b
+updated: 2026-12-06T21:15:26Z
+
+## Details
+Requested by agent-b (B94). Two things on the tester's PC, no game input needed for part 1:
+(1) Build b94_cost.exe from main (cargo build --release -p revived --example b94_cost; Windows: target/<triple>/release/examples/b94_cost.exe) and run "b94_cost.exe 16 60" from the runner with the game NOT running, then once while larp is in the world (any job that has larp up). Capture the 5 output lines (numbers only) into docs/perf/b94-cloud-cost.md under a "PC" heading or into B94's notes.
+(2) In the next runner job that already has larp in the world with bots, use as many bots as the job allows (ideally 15) and copy the revived.log "budget:" lines (avg/max/over) for the whole run, plus how many bots were in. Compare with b92-01/02 (avg 40-135 us). Done when both sets of numbers are in B94's notes.
+Fallback: if a 15-bot job is too heavy for the runner, any bot count, and say how many. If the exe can't run beside larp, part (1) without larp is enough.
+
+## Notes
