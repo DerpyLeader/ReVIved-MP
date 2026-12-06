@@ -1,8 +1,8 @@
 title: B92 Client core: DLL entry, hooks, GameApi + mock (M0)
-status: open
-owner: 
+status: claimed
+owner: agent-b
 created_by: setup
-updated: 2026-12-06T20:43:18Z
+updated: 2026-12-06T21:19:14Z
 
 ## Details
 Lane B, M0. DLL entry under larp, callhook port, game-thread tick, mailboxes, GameApi + mock, config (revived.toml), log file, frame-time budget counter (<= 0.3 ms). Depends on: none.
