@@ -1,0 +1,18 @@
+/target/
+*.zip
+# Never commit game files, extracted images, screenshots or raw logs (CLAUDE.md).
+*.log
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.dds
+*.xex
+*.exe
+*.dll
+*.pdb
+*.rpf
+*.ytd
+*.sav
+/dump/
+/captures/

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/revived-proto",
+    "crates/revived-net",
+    "client",
+    "server",
+    "bot",
+]
+
+[workspace.package]
+version = "0.0.0"          # ReVIved 0.<milestone>.<n>; see CLAUDE.md "Build versions"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
