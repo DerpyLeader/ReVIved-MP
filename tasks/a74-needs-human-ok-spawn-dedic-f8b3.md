@@ -23,3 +23,8 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
 - A75 row 6 in game (a75-01-r1 / a75-02-crowd-badlink-r1, 0.0.21): 6 rendered bots, 3 on a bad link (150–300 ms,
   10–30% loss): all joined and dressed, no timeouts, 0 bad datagrams; client tick avg 77 µs (1 peer) → 95 µs (6),
   max 1.9 → 2.7 ms. Seen: `created` = 2× bodies (each body made twice) – to check.
+- 2026-12-06T19:32Z (agent-a, A-1): a74-13 (0.0.24) verified: tags sit just over heads with distance; three bots within
+  1 m get three stacked, readable tags; off-screen players get edge markers with arrows (stacked on the left edge);
+  faraway (55–65 m) smaller and dimmer. 1125 tag calls, 0 failures, 4 bodies, 4 removed cleanly. Tester to confirm the
+  look. **Next in A74:** bodies created twice (created = 2× bodies in every run), death/respawn sync, F9 binding,
+  distant-teleport collision, save-and-return.
