@@ -71,7 +71,7 @@ stack reserve, to confirm the title-main thread can be told apart by its reserve
 ## Hook sites larp already uses (never hook these)
 | Site (VA at preferred base) | larp hooks it | When |
 |---|---|---|
-| `look_pull` entry `0x140e4e3d0` | `mousehook.rs` entry hook | only `LARP_MOUSE_CAMERA=direct` (launcher: off) |
+| `look_pull` entry `0x140e4e3d0` | `mousehook.rs` entry hook | only `LARP_MOUSE_CAMERA` = `direct`, `1` or `native`, with mouse & keyboard (launcher: unset) |
 | Pause-map update entry `0x142322ea0` | `mapmouse.rs` | **default with mouse & keyboard** (`play.log`: "map mouse hooks installed") |
 | Pause-map bind / unbind / dtor entries `0x142323df0` / `0x142322a20` / `0x142322dc0` | `mapmouse.rs` | same |
 | Pause-map get-camera call `0x142322ec3` → `0x142324020` | `mapmouse.rs` call redirect | same |
