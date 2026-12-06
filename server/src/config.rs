@@ -4,7 +4,7 @@
 //! port = 7777                 # UDP port
 //! bind = "0.0.0.0"            # address to listen on; "127.0.0.1" for loopback tests
 //! password = ""               # empty = no password
-//! max_players = 8
+//! max_players = 16
 //! motd = "Welcome to ReVIved"
 //! exe_sha256 = ""             # if set, only clients whose larp.exe has this SHA-256 may join
 //! clock_start = 720           # game clock at server start, minutes since midnight
@@ -35,7 +35,7 @@ impl Default for Config {
             port: 7777,
             bind: "0.0.0.0".into(),
             password: String::new(),
-            max_players: 8,
+            max_players: 16,
             motd: String::new(),
             exe_sha256: None,
             clock_start: 720,
@@ -120,8 +120,8 @@ impl Config {
                 "password" => c.password = string()?,
                 "max_players" => {
                     c.max_players = num(k, v, line)?;
-                    if !(1..=8).contains(&c.max_players) {
-                        return Err(err("max_players must be 1..8 (a Snapshot holds 7 others)".into()));
+                    if !(1..=16).contains(&c.max_players) {
+                        return Err(err("max_players must be 1..16".into()));
                     }
                 }
                 "motd" => c.motd = string()?,

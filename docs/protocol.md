@@ -104,8 +104,8 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
    (if set). Everyone else gets Join.
 
 ## Server rules
-- Every 50 ms (20 Hz) each player gets one Snapshot with the newest State of every *other* player
-  that has sent one; `age_ms` is how long ago that State arrived. Older-than-newest States are
+- Every 50 ms (20 Hz) each player gets one or more Snapshots with the newest State of every *other* player
+  that has sent one, in batches of up to seven; `age_ms` is how long ago that State arrived. Older-than-newest States are
   ignored.
 - Ping is answered at once with Pong. A player silent for 10 s is dropped with Leave; so is one
   that sends Bye. On shutdown (stdin line `quit`) the server sends Bye reason 1 to everyone.
@@ -118,6 +118,6 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
   joiners when set (no weather changes yet).
 - The client gives up on a server silent for 10 s.
 - Config file `revived-server.toml` (flat `key = value`): `port` (7777), `bind` ("0.0.0.0"),
-  `password` (""), `max_players` (8, at most 8 so a Snapshot fits), `motd`, `exe_sha256` (""),
+  `password` (""), `max_players` (16, valid range 1–16), `motd`, `exe_sha256` (""),
   `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none). Example:
   `server/revived-server.example.toml`.

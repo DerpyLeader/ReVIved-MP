@@ -98,6 +98,7 @@ pub struct Session {
     pub player_id: Option<u8>,
     pub refused: Option<String>,
     names: BTreeMap<u8, String>,
+    pub join_alerts: Vec<String>,
     buffers: BTreeMap<u8, InterpBuffer>,
     offset_us: Option<i64>,
     pub rtt_us: Option<u64>,
@@ -131,6 +132,7 @@ impl Session {
             player_id: None,
             refused: None,
             names: BTreeMap::new(),
+            join_alerts: Vec::new(),
             buffers: BTreeMap::new(),
             offset_us: None,
             rtt_us: None,
@@ -158,6 +160,8 @@ impl Session {
                 self.player_id = Some(player_id);
                 self.names = players.iter().cloned().collect();
                 self.buffers.clear();
+                self.join_alerts.clear();
+                self.join_alerts.push(format!("Connected  |  {}/16 players", self.names.len() + 1));
                 Some(format!("joined as #{player_id}; already in: {players:?}"))
             }
             FromNet::Refused { reason, text } => {
@@ -176,7 +180,10 @@ impl Session {
             }
             FromNet::Event(Event::Join { id, name }) => {
                 let line = format!("#{id} {name:?} joined");
-                self.names.insert(id, name);
+                if Some(id) != self.player_id && self.names.insert(id, name.clone()).is_none() {
+                    if self.join_alerts.len() == 16 { self.join_alerts.remove(0); }
+                    self.join_alerts.push(format!("{name} connected  |  {}/16 players", self.names.len() + 1));
+                }
                 Some(line)
             }
             FromNet::Event(Event::Leave { id }) => {
@@ -199,6 +206,7 @@ impl Session {
             }
             FromNet::Closed => {
                 self.phase = Phase::Closed;
+                self.join_alerts.clear();
                 self.buffers.clear();
                 self.views.clear();
                 Some("server closed the session or went silent".into())
@@ -409,6 +417,19 @@ mod tests {
 
     fn at(x: f64, y: f64) -> PlayerState {
         PlayerState { pos: [x, y, 0.0], ..Default::default() }
+    }
+
+    #[test]
+    fn join_alerts_count_the_local_player_and_ignore_duplicate_joins() {
+        let mut session = Session::new();
+        session.on_net(FromNet::Joined { player_id: 1, players: vec![(2, "already here".into())] });
+        let join = Event::Join { id: 3, name: "bot1".into() };
+        session.on_net(FromNet::Event(join.clone()));
+        session.on_net(FromNet::Event(join));
+        assert_eq!(session.join_alerts, [
+            "Connected  |  2/16 players",
+            "bot1 connected  |  3/16 players",
+        ]);
     }
 
     #[test]

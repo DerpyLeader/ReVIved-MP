@@ -22,6 +22,9 @@ const ROW_RIGHT: usize = 0x40;
 const ROW_FORWARD: usize = 0x50;
 const ROW_UP: usize = 0x60;
 const POSITION: usize = 0x70;
+const PED_MODEL_INFO: usize = 0x20;
+const MODEL_CHARACTER_CLASS: usize = 0x264;
+const HUMAN_CHARACTER_CLASS: u32 = 0xf6a7_0676;
 
 /// Further than this from what we wrote last time = the game put the ped back.
 pub const PUTBACK_M: f64 = 0.25;
@@ -77,8 +80,18 @@ pub fn ped_position(ped: usize) -> [f64; 3] {
     unsafe { mem::packed_position(ped + POSITION) }
 }
 
-/// The nearest occupied slot to `near` that isn't `player`, isn't in `taken`, isn't in a vehicle,
-/// and is within [`BORROW_WITHIN_M`]: (slot, ped).
+/// Build 1.0.2.1: IS_PED_HUMAN checks the character class in a resolved ped's model info.
+pub(super) fn human_ped(ped: usize) -> bool {
+    // SAFETY: a live pool element; reads that fault return zero.
+    let model = unsafe { mem::read::<u64>(ped + PED_MODEL_INFO) } as usize;
+    let mut class = [0; 4];
+    // A real zero class is valid for a human. Keep failed reads distinct from it.
+    ptr_ok(model)
+        && mem::read_into(model + MODEL_CHARACTER_CLASS, &mut class)
+        && matches!(u32::from_le_bytes(class), 0 | HUMAN_CHARACTER_CLASS)
+}
+
+/// The nearest human on foot within [`BORROW_WITHIN_M`] who can be borrowed: (slot, ped).
 pub fn nearest_free(base: usize, pool: &Pool, player: usize, near: [f64; 3], taken: &[usize]) -> Option<(usize, usize)> {
     let mut best: Option<(f64, usize, usize)> = None;
     for slot in 0..pool.capacity() {
@@ -98,7 +111,7 @@ pub fn nearest_free(base: usize, pool: &Pool, player: usize, near: [f64; 3], tak
         if d > BORROW_WITHIN_M || best.is_some_and(|b| b.0 <= d) {
             continue;
         }
-        if super::vehicle::vehicle_ped_is_in(base, ped).is_some() {
+        if !human_ped(ped) || super::vehicle::vehicle_ped_is_in(base, ped).is_some() {
             continue;
         }
         best = Some((d, slot, ped));
@@ -321,7 +334,7 @@ impl Borrowed {
     /// Still the same ped in the same slot (the game may have removed it and reused the slot; then
     /// the position jumps too, but this catches a freed slot first).
     pub fn alive(&self, pool: &Pool) -> bool {
-        pool.occupied(self.slot) && pool.ped(self.slot) == self.ped
+        pool.occupied(self.slot) && pool.ped(self.slot) == self.ped && human_ped(self.ped)
     }
 
     /// [`drive`](Self::drive), and first shifts the game's own copies of the position ([`COPIES`]) by
@@ -430,7 +443,7 @@ impl Borrowed {
         let pct = if self.writes > 1 { 100.0 * self.putbacks as f64 / (self.writes - 1) as f64 } else { 0.0 };
         let avg = if self.putbacks > 0 { self.putback_sum_m / self.putbacks as f64 } else { 0.0 };
         format!(
-            "slot {}: {} writes, {} put back ({pct:.1}%, avg {avg:.2} m, max {:.2} m), {} failed; copies {} written, {} missing",
+            "slot {} (human): {} writes, {} put back ({pct:.1}%, avg {avg:.2} m, max {:.2} m), {} failed; copies {} written, {} missing",
             self.slot, self.writes, self.putbacks, self.putback_max_m, self.failed_writes, self.copy_writes, self.copy_missing
         )
     }
@@ -455,6 +468,19 @@ mod tests {
         let h = 0.7f32;
         let (_, f, _) = rows(h);
         assert!(((-f[0]).atan2(f[1]) - h).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_borrows_human_model_classes() {
+        let mut ped = [0u64; 5];
+        assert!(!human_ped(ped.as_ptr() as usize));
+
+        let mut model = [0u64; 0x270 / 8];
+        ped[PED_MODEL_INFO / 8] = model.as_ptr() as u64;
+        for (class, expected) in [(0, true), (HUMAN_CHARACTER_CLASS, true), (1, false), (2, false)] {
+            model[MODEL_CHARACTER_CLASS / 8] = u64::from(class) << 32;
+            assert_eq!(human_ped(ped.as_ptr() as usize), expected, "{class:#x}");
+        }
     }
 
     #[test]

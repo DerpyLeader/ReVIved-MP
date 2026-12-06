@@ -289,7 +289,7 @@ impl Server {
         }
     }
 
-    /// The 20 Hz relay: drops silent players, sends Clock every 30 s, and one Snapshot to every
+    /// The 20 Hz relay: drops silent players, sends Clock every 30 s, and one or more Snapshots to every
     /// player with the newest state of everyone else.
     pub fn tick(&mut self, now_us: u64) -> Vec<(Packet, SocketAddr)> {
         let silent: Vec<u8> = self
@@ -310,7 +310,7 @@ impl Server {
             self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, t, s))).collect();
         let mut out = Vec::with_capacity(self.players.len());
         for p in self.players.values_mut() {
-            let players = states
+            let players: Vec<_> = states
                 .iter()
                 .filter(|(id, _, _)| *id != p.id)
                 .map(|(id, t, s)| SnapshotEntry {
@@ -319,7 +319,16 @@ impl Server {
                     state: *s,
                 })
                 .collect();
-            out.push((p.conn.build(Message::Snapshot { server_time_us: now_us, players }), p.addr));
+            // Seven entries always fit, even with vehicle state. Preserve a heartbeat
+            // when no peer has published state yet.
+            if players.is_empty() {
+                out.push((p.conn.build(Message::Snapshot { server_time_us: now_us, players }), p.addr));
+            } else {
+                for batch in players.chunks(7) {
+                    let msg = Message::Snapshot { server_time_us: now_us, players: batch.to_vec() };
+                    out.push((p.conn.build(msg), p.addr));
+                }
+            }
         }
         out
     }

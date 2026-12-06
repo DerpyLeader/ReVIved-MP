@@ -7,6 +7,10 @@
 //!
 //! The mock lives in `crate::core::mock` (Agent B's folder).
 
+#[cfg(windows)]
+pub mod dedicated;
+#[cfg(windows)]
+pub mod menu;
 pub mod mem;
 pub mod puppet;
 pub mod real;

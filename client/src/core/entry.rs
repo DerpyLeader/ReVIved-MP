@@ -160,6 +160,18 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(10));
     };
     mem::set_base(base);
+    let dedicated = cfg.puppets && std::env::var("REVIVED_DEDICATED").as_deref() == Ok("1");
+    let mut dedicated_ready = false;
+    if dedicated {
+        if let Some(path) = std::env::var_os("REVIVED_PRESETS") {
+            let result = crate::game::menu::load_presets(std::path::Path::new(&path));
+            log.line(&format!("preset import: {result:?}"));
+        }
+        match crate::game::dedicated::install(base) {
+            Ok(()) => { dedicated_ready = true; log.line("dedicated: validated Xbox home callback installed"); }
+            Err(e) => log.line(&format!("dedicated disabled: {e}")),
+        }
+    }
     let game_thread = std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
     if game_thread {
         match super::frame::install(base) {
@@ -202,7 +214,7 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         log.line(&format!("off: can't start the net thread: {e}"));
         return 0;
     }
-    log.line(&format!("tick at {} Hz on revived-main (no title hooks; {})", cfg.tick_hz, if cfg.puppets { "writes: puppets" } else { "read-only" }));
+    log.line(&format!("tick at {} Hz on revived-main ({})", cfg.tick_hz, if cfg.puppets { "writes: puppets" } else { "read-only" }));
 
     let frame = Arc::new(Mutex::new(crate::overlay::Frame::default()));
     if cfg.overlay {
@@ -213,9 +225,9 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     }
 
     let mut session = Session::new();
-    let mut game = RealGame::with_puppets(cfg.puppets);
-    session.puppets_on = cfg.puppets;
-    if cfg.puppets {
+    let mut game = RealGame::with_puppets(cfg.puppets && !dedicated);
+    session.puppets_on = cfg.puppets && !dedicated;
+    if session.puppets_on {
         log.line("puppets ON (A68 test): nearby peds are borrowed as bodies for other players; this writes game memory");
     }
     let mut budget = Budget::default();
@@ -225,6 +237,7 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     let mut next_status = Instant::now();
     let mut next_summary = Instant::now() + Duration::from_secs(5);
     let mut was_in_world = false;
+    let mut stable_since = Instant::now();
     // REVIVED_RECORD_PATH: the local player's walk in revived-bot's path format, 10 lines a second.
     let mut record = std::env::var("REVIVED_RECORD_PATH").ok().and_then(|p| {
         let f = File::create(&p).ok();
@@ -244,6 +257,11 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         }
         let t0 = Instant::now();
         let out = session.tick(&mut game, epoch.elapsed().as_micros() as u64);
+        if !session.in_world { stable_since = Instant::now(); }
+        if dedicated_ready && session.in_world && stable_since.elapsed() >= Duration::from_secs(3) && !session.join_alerts.is_empty() {
+            crate::game::dedicated::announce(session.join_alerts.drain(..));
+        }
+        if dedicated_ready { crate::game::dedicated::publish(&session.views, session.camera.as_ref(), session.in_world && stable_since.elapsed() >= Duration::from_secs(3)); }
         budget.record(t0.elapsed().as_secs_f64() * 1e6);
         if cfg.overlay {
             if let Ok(mut f) = frame.lock() {
@@ -294,7 +312,11 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
                     ));
                 }
             }
-            if cfg.puppets {
+            if dedicated_ready {
+                log.line(&crate::game::dedicated::report());
+                if let Some(line) = crate::game::dedicated::take_menu_log() { log.line(&format!("menu: {line}")); }
+            }
+            if session.puppets_on {
                 session.puppet_lines = game.puppet_report();
                 for l in &session.puppet_lines {
                     log.line(l);

@@ -317,3 +317,33 @@ fn a_late_hello_starts_a_new_session_and_the_client_follows() {
     assert!(snapshots(&w.clients[a]).len() >= 4);
     assert_eq!(w.server.player_count(), 2);
 }
+
+#[test]
+fn sixteen_clients_receive_every_other_players_vehicle_state() {
+    let mut world = World::new(Config::default());
+    for i in 0..16 {
+        world.add(cfg(&format!("peer{i}"), ""));
+    }
+    let overflow = world.add(cfg("overflow", ""));
+    for _ in 0..60 {
+        world.step(|i, t| {
+            let mut state = walker(i, t);
+            state.set_vehicle(Some(Default::default()));
+            Some(state)
+        });
+    }
+    assert!(world.clients[overflow].events.iter().any(|event| matches!(event,
+        LinkEvent::Refused { reason: RefuseReason::Full, .. })));
+    for client in &world.clients[..16] {
+        let ids: std::collections::BTreeSet<_> = client.events.iter().filter_map(|event| {
+            match event {
+                LinkEvent::Snapshot { server_time_us, players } if *server_time_us == world.now => Some(players),
+                _ => None,
+            }
+        }).flatten().map(|entry| {
+            assert!(entry.state.vehicle.is_some());
+            entry.id
+        }).collect();
+        assert_eq!(ids.len(), 15);
+    }
+}
