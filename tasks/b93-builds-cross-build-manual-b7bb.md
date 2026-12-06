@@ -10,7 +10,7 @@ Lane B, M0. Windows cross-build of revived.dll + server + bot, Linux server; CI 
 From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in parallel; (2) A66, B91; (3) A69, B93; (4) M1: A67 + B94.
 
 ## Notes
-- 2026-12-06 15:45Z agent-b: **bin/dropin** (commit 3c00378). Runs the workspace tests, the Linux release build and the
+- 2026-12-06 15:34Z agent-b: **bin/dropin** (commit 3c00378). Runs the workspace tests, the Linux release build and the
   Windows `x86_64-pc-windows-gnu` release build, then packs `target/dropin/ReVIved-<ver>[-<tag>].zip`
   (mods/revived.dll + revived.toml.example, server/revived-server.exe + example toml, bot/revived-bot.exe + paths,
   README.txt and SHA256SUMS.txt) and `ReVIved-<ver>-server-linux-x86_64.tar.gz`. Never overwrites an existing zip
