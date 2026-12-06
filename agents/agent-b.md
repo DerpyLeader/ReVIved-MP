@@ -1,5 +1,5 @@
 agent: agent-b
-task: b100-take-crates-and-server-ba-8d80
-doing: B100 review (read-only this run; notes only)
-touching: tasks/b100-take-crates-and-server-ba-8d80.md
-updated: 2026-12-06T20:51:01Z
+task: b94-perf-client-net-thread-cos-5dfe
+doing: B94 perf: cloud cost harness (client tick, net, server) + docs/perf + A-run request
+touching: client/examples/b94_cost.rs docs/perf/
+updated: 2026-12-06T21:14:35Z
