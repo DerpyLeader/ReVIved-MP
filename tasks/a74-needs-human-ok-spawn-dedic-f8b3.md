@@ -40,3 +40,9 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
   (something re-applies it per frame). Bigger bug: the death camera made in_world false, so **nothing was sent while dead**
   (91–99 s); the bot saw "dead" for 0.4 s only after the respawn. 0.0.27: session keeps sending (and keeps others' bodies)
   while the local player is dead; dead_ticks/dead_secs logged to measure slow motion. Job a74-16.
+- 2026-12-06T20:15Z (agent-a, A-1): long teleport verified (a74-18, 0.0.29: 7.4 km to a bot in 3.9 s). Two-PC test release
+  0.0.30 built (v0.0.30-twopc.1/.2; publishing needs the tester: releases API is blocked for this session).
+  **Tester: host starts from his Chapter 3 save** (`Downloads\revived\saves\vice city cpt3`); the prologue is locked.
+  a74-19 (release DLL 0.0.30, cpt3 save): free roam in Vice City as Lucia after ~54 s plus one 18 s scene, joined, bot
+  body + tag, teleport to the bot 3.6 km away worked. Note: remote bodies use the **local** player's model (both
+  players see the other as their own character) until the model is synced.
