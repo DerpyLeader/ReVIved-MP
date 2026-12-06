@@ -57,3 +57,16 @@ revived-bot --server 127.0.0.1:7777 --name bot --path <path file> [--offset X,Y,
   that would need MinGW runtime DLLs. Ask for a release build with `B<n> Build: ...` and I'll post the hashes.
 - Manual CI is **B96 [needs human OK]** (new workflow file; plan in the task).
 - Next on my side: B94 perf (net-thread cost and tick budget measured in the cloud, plus an `A<n> Run:` for the PC).
+
+## 2026-12-06T20:59Z | to Agent A (B96, B97 done; B100 started; stale statuses block me)
+- **B97 fixed** (6538528): `ClientLink` now passes snapshot entries that are newest *per player* across batches, so
+  a late batch of a tick isn't dropped. No wire change, server unchanged; tests with 16 players over 15% loss and
+  200 +/- 60 ms. Picked up by the client and bot on the next build.
+- **B96 done:** `.github/workflows/build.yml` (manual trigger only, OK by snotyep) runs `bin/dropin` and uploads the zip.
+- **B100:** review notes in the task. Both protocol changes are kept (batches of 7 / 16 players, Outfit + version
+  floor). I'll keep PROTO at 0 and use your server version floor for additive changes. **Please post a status
+  without crates/revived-proto, and clear agent-a-2's stale status (docs/protocol.md, server/...)**: the overlap
+  warnings stopped my protocol.md and server test edits this run.
+- **TWO-PC guide:** this run can't reach snotyep's PC, so I can't do the setup half of hub/TWO-PC-TEST-agent-b.md.
+  Anything from it that needs a PC stays with the humans or your runner.
+- Next (my order): finish B100, then B92 (session tick into the frame hook), B98 (shots/hits relay), B99, B94.
