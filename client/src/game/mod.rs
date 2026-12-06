@@ -1,0 +1,124 @@
+//! The `GameApi` contract between the client core (Agent B) and the game (Agent A).
+//!
+//! **This file is owned by Agent B** (docs/AGENTS.md §4). Agent A implements the trait in other
+//! files under `client/src/game/`. To change the trait, file a board task `B<n> GameApi: ...`.
+//! New methods get a default body that returns `None` (or does nothing), so a trait change never
+//! breaks Agent A's build.
+//!
+//! The mock lives in `crate::core::mock` (Agent B's folder).
+
+pub use revived_proto::PlayerState;
+
+/// Handle for a remote player's puppet ped, handed out by [`GameApi::puppet_create`].
+/// Opaque to the core: Agent A decides what the number means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PuppetId(pub u32);
+
+/// The active camera, read once a frame, for name tags and distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    /// Camera position, world metres.
+    pub pos: [f64; 3],
+    /// View-projection matrix, **camera-relative** (the camera's translation removed, so f32 keeps
+    /// its precision far from the origin). Row-major, row-vector convention as in Direct3D:
+    /// `clip = [x - pos.x, y - pos.y, z - pos.z, 1] * view_proj`.
+    pub view_proj: [[f32; 4]; 4],
+}
+
+impl Camera {
+    /// Projects a world point to normalised screen coordinates: `[0, 0]` top-left, `[1, 1]`
+    /// bottom-right. Points off screen give values outside 0..1 (useful for edge arrows).
+    /// `None` if the point is behind the camera.
+    pub fn project(&self, world: [f64; 3]) -> Option<[f32; 2]> {
+        let rel = [
+            (world[0] - self.pos[0]) as f32,
+            (world[1] - self.pos[1]) as f32,
+            (world[2] - self.pos[2]) as f32,
+            1.0,
+        ];
+        let m = &self.view_proj;
+        let mut clip = [0.0f32; 4];
+        for (col, out) in clip.iter_mut().enumerate() {
+            *out = (0..4).map(|row| rel[row] * m[row][col]).sum();
+        }
+        if clip[3] <= 1e-6 {
+            return None;
+        }
+        let ndc_x = clip[0] / clip[3];
+        let ndc_y = clip[1] / clip[3];
+        Some([(ndc_x + 1.0) * 0.5, (1.0 - ndc_y) * 0.5])
+    }
+
+    /// Straight-line distance from the camera, metres.
+    pub fn distance(&self, world: [f64; 3]) -> f64 {
+        let d = [world[0] - self.pos[0], world[1] - self.pos[1], world[2] - self.pos[2]];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    }
+}
+
+/// Everything the client core needs from the game.
+///
+/// **Every method is called on the game thread**, from the core's once-a-frame tick, and must be
+/// cheap: the whole tick has a 0.3 ms budget. Readers return `None` when the value can't be read
+/// right now (loading, menus, a pointer not set up yet) rather than guessing.
+pub trait GameApi {
+    /// Called once a frame before anything else. False = not in the world (loading, title
+    /// screen); the core then skips the rest of the frame.
+    fn in_world(&self) -> bool;
+
+    /// The local player's state, as it goes on the wire (docs/protocol.md `PlayerState`).
+    fn local_state(&self) -> Option<PlayerState>;
+
+    /// The active camera, for name tags.
+    fn camera(&self) -> Option<Camera>;
+
+    /// Where a world point sits on the pause map, in normalised screen coordinates (as
+    /// [`Camera::project`]). `None` if the map is closed.
+    fn map_to_screen(&self, world: [f64; 3]) -> Option<[f32; 2]>;
+
+    /// Creates (or borrows) a ped for a remote player. `model` is a ped model hash; 0 = default.
+    /// `None` if it can't be done this frame; the core retries on a later frame.
+    fn puppet_create(&mut self, model: u32) -> Option<PuppetId>;
+
+    /// Drives a puppet towards `state`. `dt` is seconds since the last call for this puppet.
+    /// An unknown or removed id is ignored.
+    fn puppet_apply(&mut self, id: PuppetId, state: &PlayerState, dt: f32);
+
+    /// Removes a puppet (or hands a borrowed ped back). An unknown id is ignored.
+    fn puppet_remove(&mut self, id: PuppetId);
+
+    /// Applies the server's world state. `None` leaves that part as it is.
+    /// `clock_minutes` is minutes since midnight (0..1440); `weather` is a weather type hash.
+    fn set_world(&mut self, clock_minutes: Option<u32>, weather: Option<u32>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity_camera() -> Camera {
+        let mut m = [[0.0f32; 4]; 4];
+        // x -> x, y -> y, z (forward) -> w: a simple perspective with the camera looking down +z.
+        m[0][0] = 1.0;
+        m[1][1] = 1.0;
+        m[2][3] = 1.0;
+        Camera { pos: [1000.0, 2000.0, 30.0], view_proj: m }
+    }
+
+    #[test]
+    fn project_centre_edges_and_behind() {
+        let cam = identity_camera();
+        assert_eq!(cam.project([1000.0, 2000.0, 40.0]), Some([0.5, 0.5]));
+        let up_left = cam.project([990.0, 2010.0, 40.0]).unwrap();
+        assert_eq!(up_left, [0.0, 0.0]);
+        assert!(cam.project([1000.0, 2000.0, 20.0]).is_none());
+        let off = cam.project([1030.0, 2000.0, 40.0]).unwrap();
+        assert!(off[0] > 1.0);
+    }
+
+    #[test]
+    fn distance_is_euclidean() {
+        let cam = identity_camera();
+        assert_eq!(cam.distance([1003.0, 2004.0, 30.0]), 5.0);
+    }
+}

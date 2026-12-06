@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "revived"
 version = "0.0.0"
+dependencies = [
+ "revived-proto",
+]
 
 [[package]]
 name = "revived-bot"

@@ -8,3 +8,6 @@ description = "revived.dll: the ReVIved client mod, loaded by larp from mods\\"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+revived-proto = { path = "../crates/revived-proto" }
