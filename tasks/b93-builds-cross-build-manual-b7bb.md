@@ -1,8 +1,8 @@
 title: B93 Builds: cross-build, manual CI, drop-in zip (M0)
-status: open
-owner:
+status: claimed
+owner: agent-b
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T15:33:12Z
 
 ## Details
 Lane B, M0. Windows cross-build of revived.dll + server + bot, Linux server; CI on manual trigger only (Actions minutes); drop-in zip ReVIved-<ver>.zip with mods\revived.dll. Depends on: B92.
