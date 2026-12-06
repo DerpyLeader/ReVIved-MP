@@ -110,6 +110,7 @@ pub fn install(base: usize) -> Result<(), String> {
         g::MODEL_REQUEST_LOADED,
         g::MODEL_REQUEST_RELEASE,
         g::OUTFIT_LOOKUP,
+        g::PED_COMPONENT_71,
         g::PED_INTO_VEHICLE,
         g::PHYSICS_COMPONENT,
         g::PHYSICS_SET_VELOCITY,
@@ -355,7 +356,14 @@ struct World {
     /// Remote players' vehicles (A70), by the id of the player who brought them.
     cars: BTreeMap<u8, Car>,
     cars_made: u64,
+    /// Occupancy transitions observed (ped_vehicle == the car), and seat calls made (A70).
     seated: u64,
+    unseated: u64,
+    /// Players who left their vehicle (the body was put beside it, the car removed).
+    exits: u64,
+    seat_attempts: u64,
+    /// Last vehicle probe line (A70).
+    car_probe: String,
     /// Bodies created with the remote player's own model (A77).
     remote_models: u64,
     /// Ticks while dead where normal time was kept / where the game's time warp blocked it.
@@ -395,8 +403,8 @@ impl World {
             let shared = self.cars.iter().find(|(_, c)| c.live() && unsafe { engine::position(c.ptr) }.distance(at) < 4.0).map(|(k, _)| *k);
             if let Some(owner) = shared {
                 let ptr = self.cars[&owner].ptr;
-                if unsafe { engine::ped_vehicle(body) } != Some(ptr) && unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) } {
-                    self.seated += 1;
+                if unsafe { engine::ped_vehicle(body) } != Some(ptr) {
+                    unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) };
                 }
                 return;
             }
@@ -405,9 +413,9 @@ impl World {
                 self.detail = "game refused vehicle".into();
                 return;
             };
-            unsafe { engine::add_entity_to_world_and_wake(ptr) };
+            let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now() });
+            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false });
             self.cars_made += 1;
         }
         let Some(car) = self.cars.get_mut(&id) else { return };
@@ -415,10 +423,38 @@ impl World {
             return;
         }
         unsafe {
-            if engine::ped_vehicle(body) != Some(car.ptr) && engine::seat_ped(body, car.ptr, v.seat.min(15) as u32) {
+            // The game finishes a new vehicle over its first frames: wake its physics until it takes,
+            // and seat the body only once that's done (as VIper's own spawner does).
+            if !car.awake {
+                car.awake = engine::add_entity_to_world_and_wake(car.ptr);
+                if !car.awake && car.born.elapsed() < Duration::from_secs(3) {
+                    return;
+                }
+            }
+            if car.born.elapsed() < Duration::from_millis(500) {
+                return;
+            }
+            // Occupancy as the game reports it, every tick (not the seat call's own answer).
+            let inside = engine::ped_vehicle(body) == Some(car.ptr);
+            if inside && !car.seated {
                 self.seated += 1;
+            } else if !inside && car.seated {
+                self.unseated += 1;
+            }
+            car.seated = inside;
+            if !inside {
+                engine::seat_ped(body, car.ptr, v.seat.min(15) as u32);
+                self.seat_attempts += 1;
             }
             let now = engine::position(car.ptr);
+            self.car_probe = format!(
+                "car#{id}: awake={} inside={} car_err={:.1}m body_to_car={:.1}m age={:.0}s",
+                car.awake,
+                inside,
+                now.distance(at),
+                engine::position(body).distance(now),
+                car.born.elapsed().as_secs_f32()
+            );
             // Far off (spawn, teleport): warp; else a soft correction plus the sender's velocity.
             if now.distance(at) > 6.0 {
                 engine::set_entity_position(car.ptr, at, true);
@@ -638,6 +674,7 @@ impl World {
                     p.behind_x = None;
                     continue;
                 } else if let Some(car) = self.cars.remove(&p.id) {
+                    self.exits += 1;
                     // Out of the vehicle: back on foot beside it, then the car goes.
                     unsafe {
                         let at = engine::position(car.ptr);
@@ -840,8 +877,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1060,6 +1097,10 @@ struct Car {
     model: u32,
     params: Option<Box<engine::VehicleParams>>,
     born: Instant,
+    /// Its physics joined the world (add_entity_to_world_and_wake took).
+    awake: bool,
+    /// The body is in it (as the game reports).
+    seated: bool,
 }
 
 impl Car {
