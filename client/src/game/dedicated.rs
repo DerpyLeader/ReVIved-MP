@@ -33,6 +33,8 @@ struct Peer {
     dead: bool,
     /// Low 32 bits of the remote player's model hash (0 = unknown: use the local model).
     model: u32,
+    /// The vehicle the remote player is in, if any (A70).
+    vehicle: Option<revived_proto::VehicleState>,
 }
 
 /// Tag anchor above the ped's root (≈ pelvis): just over the head.
@@ -76,6 +78,7 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     velocity: v.state.vel,
                     dead: v.state.has(revived_proto::flags::DEAD),
                     model: v.state.model,
+                    vehicle: v.state.vehicle,
                     tag: None,
                     behind_x: None,
                     dist: f32::NAN,
@@ -106,6 +109,24 @@ pub fn install(base: usize) -> Result<(), String> {
         g::MODEL_REQUEST,
         g::MODEL_REQUEST_LOADED,
         g::MODEL_REQUEST_RELEASE,
+        g::PED_INTO_VEHICLE,
+        g::PHYSICS_COMPONENT,
+        g::PHYSICS_SET_VELOCITY,
+        g::CVEHICLE_SET_HEADING,
+        g::ENTITY_SET_HEADING,
+        g::VEHICLE_SET_POSITION,
+        g::ENTITY_SCRIPT_OWNER,
+        g::VEHICLE_DELETE,
+        g::VEHICLE_NONRANDOM_OCCUPANT,
+        g::PHYS_WAKE,
+        g::WORLD_ADD,
+        g::VEHICLE_FROM_ID,
+        g::CREATE_VEHICLE_FROM_PARAMS,
+        g::VEH_PARAMS_CTOR,
+        g::WORLD_REGISTER_NEW_ENTITY,
+        g::GAME_FREE,
+        g::VEH_PARAMS_RELEASE,
+        g::VEH_PARAMS_SUB_DTOR,
         g::TIME_SCALE_SET,
         g::ENTITY_HEALTH_AND_MAX,
         g::ENTITY_TO_SCRIPT_HANDLE,
@@ -307,6 +328,10 @@ struct World {
     deaths: u64,
     respawns: u64,
     models: Models,
+    /// Remote players' vehicles (A70), by the id of the player who brought them.
+    cars: BTreeMap<u8, Car>,
+    cars_made: u64,
+    seated: u64,
     /// Bodies created with the remote player's own model (A77).
     remote_models: u64,
     /// Ticks while dead where normal time was kept / where the game's time warp blocked it.
@@ -330,6 +355,63 @@ struct World {
 }
 
 impl World {
+    /// A70: makes sure player `id`'s car exists (their model, else any loaded vehicle model), keeps
+    /// the body in its seat, and moves the car to their transform with a matching velocity.
+    fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize) {
+        let at = Vec3::new(v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32);
+        let heading = quat_heading(v.rot);
+        let stale = self.cars.get(&id).is_some_and(|c| !c.live() || (v.model != 0 && c.model != v.model));
+        if stale {
+            if let Some(car) = self.cars.remove(&id) {
+                car.remove();
+            }
+        }
+        if !self.cars.contains_key(&id) {
+            // Another player's car right there (a passenger): share it.
+            let shared = self.cars.iter().find(|(_, c)| c.live() && unsafe { engine::position(c.ptr) }.distance(at) < 4.0).map(|(k, _)| *k);
+            if let Some(owner) = shared {
+                let ptr = self.cars[&owner].ptr;
+                if unsafe { engine::ped_vehicle(body) } != Some(ptr) && unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) } {
+                    self.seated += 1;
+                }
+                return;
+            }
+            let Some(model_id) = self.models.vehicle(v.model, id) else { return };
+            let Some((ptr, params)) = engine::create_vehicle(model_id, at, heading) else {
+                self.detail = "game refused vehicle".into();
+                return;
+            };
+            unsafe { engine::add_entity_to_world_and_wake(ptr) };
+            self.models.done(id);
+            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now() });
+            self.cars_made += 1;
+        }
+        let Some(car) = self.cars.get_mut(&id) else { return };
+        if !car.live() {
+            return;
+        }
+        unsafe {
+            if engine::ped_vehicle(body) != Some(car.ptr) && engine::seat_ped(body, car.ptr, v.seat.min(15) as u32) {
+                self.seated += 1;
+            }
+            let now = engine::position(car.ptr);
+            // Far off (spawn, teleport): warp; else a soft correction plus the sender's velocity.
+            if now.distance(at) > 6.0 {
+                engine::set_entity_position(car.ptr, at, true);
+                engine::set_entity_heading(car.ptr, heading);
+            } else {
+                let vel = Vec3::new(
+                    v.vel[0] + (at.x - now.x) * 2.0,
+                    v.vel[1] + (at.y - now.y) * 2.0,
+                    v.vel[2] + (at.z - now.z) * 2.0,
+                );
+                engine::set_velocity(car.ptr, vel);
+                engine::set_entity_heading(car.ptr, heading);
+            }
+        }
+        car.params_cleanup();
+    }
+
     fn tick(&mut self, peers: &mut [Peer]) {
         let local = engine::local_ped();
         let local_ok =
@@ -400,6 +482,12 @@ impl World {
             false
         });
         self.retry.retain(|id, _| peers.iter().any(|p| p.id == *id));
+        let gone: Vec<u8> = self.cars.keys().copied().filter(|id| !peers.iter().any(|p| p.id == *id)).collect();
+        for id in gone {
+            if let Some(car) = self.cars.remove(&id) {
+                car.remove();
+            }
+        }
         for p in peers.iter_mut() {
             p.tag = None;
             if !local_ok {
@@ -477,6 +565,24 @@ impl World {
                     p.dist = cam.map_or(f32::NAN, |c| c.distance(head) as f32);
                     p.tag = cam.and_then(|c| c.project(head));
                     continue;
+                }
+                if let Some(v) = p.vehicle {
+                    // A70: in a vehicle: the car follows their transform, the body sits in it.
+                    let body = actor.ptr;
+                    self.drive_car(p.id, &v, body);
+                    let cam = super::real::live_camera().or(p.camera);
+                    let head = [v.pos[0], v.pos[1], v.pos[2] + 1.4];
+                    p.dist = cam.map_or(f32::NAN, |c| c.distance(head) as f32);
+                    p.tag = cam.and_then(|c| c.project(head));
+                    p.behind_x = None;
+                    continue;
+                } else if let Some(car) = self.cars.remove(&p.id) {
+                    // Out of the vehicle: back on foot beside it, then the car goes.
+                    unsafe {
+                        let at = engine::position(car.ptr);
+                        engine::set_ped_position(actor.ptr, Vec3::new(at.x + 1.8, at.y, at.z + 0.3), true);
+                    }
+                    car.remove();
                 }
                 self.furthest = self
                     .furthest
@@ -673,8 +779,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -825,6 +931,8 @@ struct Models {
     peds: Option<std::collections::HashMap<u32, u64>>,
     /// Per remote player: (request word, first asked).
     pending: BTreeMap<u8, (u16, Instant)>,
+    /// low 32 bits -> full hash, for every vehicle model (A70).
+    vehicles: Option<std::collections::HashMap<u32, u64>>,
 }
 
 impl Models {
@@ -840,6 +948,24 @@ impl Models {
                 .collect()
         });
         peds.get(&low).copied()
+    }
+    /// A70: a loaded vehicle model id for `low` (asks for it while it streams); if `low` is unknown,
+    /// any vehicle model already in memory.
+    fn vehicle(&mut self, low: u32, id: u8) -> Option<u32> {
+        let vehs = self.vehicles.get_or_insert_with(|| {
+            engine::vehicle_models().into_iter().map(|m| (m.hash as u32, m.hash)).collect()
+        });
+        if let Some(info) = vehs.get(&low).and_then(|h| engine::lookup_model(*h)) {
+            if engine::model_loaded(info.id) {
+                return Some(info.id);
+            }
+            let asked = self.pending.entry(id).or_insert_with(|| (engine::request_model(info.id), Instant::now()));
+            if asked.1.elapsed() < Duration::from_secs(10) {
+                return None;
+            }
+        }
+        // Unknown or never streamed: any vehicle model that's already loaded.
+        vehs.values().filter_map(|h| engine::lookup_model(*h)).map(|i| i.id).find(|id| engine::model_loaded(*id))
     }
     /// The full hash once its model is in memory; asks for it (once) otherwise.
     fn ready(&mut self, hash: u64, id: u8) -> Option<u64> {
@@ -861,4 +987,47 @@ impl Models {
             }
         }
     }
+}
+
+/// A remote player's vehicle (A70).
+struct Car {
+    ptr: usize,
+    model: u32,
+    params: Option<Box<engine::VehicleParams>>,
+    born: Instant,
+}
+
+impl Car {
+    fn live(&self) -> bool {
+        engine::Pool::Vehicles.slot_of(self.ptr).is_some()
+    }
+    /// The create params must outlive the world's use of them (`vehicle_params::KEEP_MS`).
+    fn params_cleanup(&mut self) {
+        if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
+            if let Some(p) = self.params.take() {
+                p.cleanup();
+            }
+        }
+    }
+    fn remove(mut self) {
+        if self.live() {
+            unsafe { engine::delete_vehicle(self.ptr) };
+        }
+        // Params freed only once the world is done with them.
+        if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
+            if let Some(p) = self.params.take() {
+                p.cleanup();
+            }
+        } else if let Some(p) = self.params.take() {
+            std::mem::forget(p); // leak one small block rather than free it under the game
+        }
+    }
+}
+
+/// Heading (radians, as `math::heading_of`) of a rotation quaternion (x, y, z, w).
+fn quat_heading(q: [f32; 4]) -> f32 {
+    let [x, y, z, w] = q;
+    let fx = 2.0 * (x * y - w * z);
+    let fy = 1.0 - 2.0 * (x * x + z * z);
+    (-fx).atan2(fy)
 }

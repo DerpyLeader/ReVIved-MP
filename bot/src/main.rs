@@ -5,6 +5,10 @@
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
 //!             [--die-at S] [--respawn-after S] [--model HEX32]
+//!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S]
+//! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
+//! joining; HEX32 is the car's model (low 32 bits), 0 = any car the receiver has loaded. `--speed`:
+//! circle speed (default 1.5 m/s).
 //! `--model` reports that player model (low 32 bits of the 64-bit hash, hex) for A77 tests.
 //! ```
 //! `--die-at S` (A74/A75 row 2): S seconds after joining the bot reports DEAD with health 0 and stays
@@ -29,7 +33,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -44,6 +48,7 @@ struct Args {
     die_at: Option<f64>,
     respawn_after: Option<f64>,
     model: u32,
+    vehicle: Option<(u32, f64, f64)>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -106,6 +111,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut path_file, mut circle, mut offset) = (None, [0.0; 3], [0.0; 3]);
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
+    let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
         let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
@@ -137,6 +143,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err("--loss: expected a fraction from 0 to 1".into());
                 }
             }
+            "--speed" => speed = v.parse().map_err(|_| format!("--speed: {v:?} is not a number"))?,
+            "--vehicle" => veh = Some(u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--vehicle: {v:?} is not hex"))?),
+            "--drive-from" => drive_from = v.parse().map_err(|_| format!("--drive-from: {v:?} is not a number"))?,
+            "--drive-to" => drive_to = v.parse().map_err(|_| format!("--drive-to: {v:?} is not a number"))?,
             "--model" => model = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--model: {v:?} is not hex"))?,
             "--die-at" => die_at = Some(v.parse::<f64>().map_err(|_| format!("--die-at: {v:?} is not a number"))?),
             "--respawn-after" => {
@@ -153,10 +163,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             let text = std::fs::read_to_string(&f).map_err(|e| format!("can't read {f}: {e}"))?;
             Path::parse(&text).map_err(|e| format!("{f}: {e}"))?
         }
-        None => Path::circle(circle, 10.0, 1.5),
+        None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)) })
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -360,6 +370,20 @@ fn main() -> ExitCode {
                 let since = (t - j) as f64 / 1e6;
                 let mut state = life_state(&args.path, args.die_at, args.respawn_after, since, &mut life);
                 state.model = args.model;
+                if let Some((m, from, to)) = args.vehicle {
+                    if since >= from && since < to && state.vehicle.is_none() {
+                        let h = state.heading;
+                        let (sh, ch) = ((h / 2.0).sin(), (h / 2.0).cos());
+                        state.set_vehicle(Some(revived_net::proto::VehicleState {
+                            model: m,
+                            seat: 0,
+                            pos: state.pos,
+                            rot: [0.0, 0.0, sh, ch],
+                            vel: state.vel,
+                            ..Default::default()
+                        }));
+                    }
+                }
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }

@@ -236,7 +236,13 @@ pub fn vehicle_state(base: usize, player: usize) -> Option<VehicleState> {
     let (r, f, u, pos) = unsafe {
         (mem::vec3(veh + ROW_RIGHT), mem::vec3(veh + ROW_FORWARD), mem::vec3(veh + ROW_UP), mem::packed_position(veh + POSITION))
     };
+    // Model hash (low 32 bits, A70): archetype at entity +0x20, its 64-bit hash at +0x60 (VIper layout).
+    let model = unsafe {
+        let arch = mem::read::<usize>(veh + 0x20);
+        if mem::ptr_ok(arch) { mem::read::<u64>(arch + 0x60) as u32 } else { 0 }
+    };
     Some(VehicleState {
+        model,
         veh_type: veh_type(veh).unwrap_or(0),
         seat: seat_of(base, veh, player).unwrap_or(0xff),
         pos,
