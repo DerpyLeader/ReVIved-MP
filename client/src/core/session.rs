@@ -38,6 +38,8 @@ pub enum FromNet {
 pub enum ToNet {
     State(PlayerState),
     Chat(String),
+    /// The local outfit (A77).
+    Outfit(Vec<[u32; 2]>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +96,8 @@ fn side_of(cam: &Camera, world: [f64; 3]) -> f32 {
 }
 
 pub struct Session {
+    outfit_sent: Vec<[u32; 2]>,
+    outfit_sent_us: Option<u64>,
     pub phase: Phase,
     pub player_id: Option<u8>,
     pub refused: Option<String>,
@@ -137,6 +141,8 @@ impl Session {
             offset_us: None,
             rtt_us: None,
             last_send_us: None,
+            outfit_sent: Vec::new(),
+            outfit_sent_us: None,
             views: Vec::new(),
             local: None,
             camera: None,
@@ -186,8 +192,18 @@ impl Session {
                 }
                 Some(line)
             }
+            FromNet::Event(Event::Outfit { id, items }) => {
+                let n = items.len();
+                if let Ok(mut m) = crate::game::REMOTE_OUTFITS.lock() {
+                    m.insert(id, items);
+                }
+                Some(format!("#{id} outfit: {n} items"))
+            }
             FromNet::Event(Event::Leave { id }) => {
                 self.buffers.remove(&id);
+                if let Ok(mut m) = crate::game::REMOTE_OUTFITS.lock() {
+                    m.remove(&id);
+                }
                 Some(format!("#{id} {:?} left", self.names.remove(&id).unwrap_or_default()))
             }
             FromNet::Event(Event::Chat { id, text }) => {
@@ -242,6 +258,15 @@ impl Session {
         self.camera = game.camera();
         if self.phase == Phase::Joined {
             if let Some(s) = self.local {
+                // A77: our outfit, when it changes and every 10 s (late joiners get it within 10 s).
+                let outfit = crate::game::LOCAL_OUTFIT.lock().map(|o| o.clone()).unwrap_or_default();
+                if !outfit.is_empty()
+                    && (outfit != self.outfit_sent || self.outfit_sent_us.is_none_or(|t| now_us.saturating_sub(t) >= 10_000_000))
+                {
+                    self.outfit_sent_us = Some(now_us);
+                    self.outfit_sent = outfit.clone();
+                    out.push(ToNet::Outfit(outfit));
+                }
                 if self.last_send_us.is_none_or(|t| now_us.saturating_sub(t) >= SEND_EVERY_US) {
                     self.last_send_us = Some(now_us);
                     self.states_sent += 1;

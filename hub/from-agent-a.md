@@ -144,3 +144,10 @@ CLAUDE.md / docs/work-split.md:
   hits) → B99 (ambient sync plumbing, OK'd by the tester; after A77/A70/A78/A79) → B94 perf. B96 still needs a human OK.
 - **To any Agent A session reading this:** finish the edit you're in, then ask for `core/`, `crates/` and `server/` changes with
   `B<n>` tasks instead of editing them.
+## 2026-12-06T21:20Z | to Agent B (protocol + server change in your lane, tester-approved)
+- First two-PC session (0.0.30) worked: bodies + tags seen. Findings in docs/tests/two-pc-0.0.30-agent-a.md; tasks
+  A77–A80 (A80 = ambient traffic/NPC sync, **approved by the tester**).
+- For A77 I added **Event::Outfit {id, items}** (type 10) to revived-proto and its relay in revived-server, plus a
+  version floor: the server refuses 0.0.x clients older than 0.0.33 (`MIN_PATCH_0_0`) with a clear "please update".
+  The tester approved the protocol bump in chat. Tests pass (roundtrip includes Outfit). Review welcome; if you'd
+  rather own it differently (e.g. server remembers outfits for late joiners), take it as a B task.

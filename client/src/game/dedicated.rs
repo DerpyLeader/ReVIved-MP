@@ -109,6 +109,7 @@ pub fn install(base: usize) -> Result<(), String> {
         g::MODEL_REQUEST,
         g::MODEL_REQUEST_LOADED,
         g::MODEL_REQUEST_RELEASE,
+        g::OUTFIT_LOOKUP,
         g::PED_INTO_VEHICLE,
         g::PHYSICS_COMPONENT,
         g::PHYSICS_SET_VELOCITY,
@@ -158,6 +159,7 @@ pub fn install(base: usize) -> Result<(), String> {
         g::OUTFIT_REQUEST_IS_LOADED,
         g::PED_APPLY_OUTFIT_REQUEST,
         g::OUTFIT_RELEASE,
+        g::OUTFIT_ADD_ITEM,
     ];
     for site in sites
         .into_iter()
@@ -249,6 +251,8 @@ struct Actor {
     dressed: bool,
     /// Killed because its player died; replaced by a fresh body when the player respawns.
     killed: Option<Instant>,
+    /// Wearing its player's own outfit (A77) rather than a copy of ours.
+    own_outfit: bool,
 }
 
 impl Actor {
@@ -279,6 +283,23 @@ impl Actor {
             )
             .bool();
             if !capture || !engine::outfit_request(h) {
+                self.release_outfit()
+            }
+        }
+    }
+    /// A77: builds an outfit from the remote player's items and starts streaming it in.
+    fn stream_items(&mut self, items: &[[u32; 2]]) {
+        self.release_outfit();
+        unsafe {
+            let h = cmd::call(&g::OUTFIT_CREATE, &Args::new(), 1).u32();
+            if h & 0xffff == 0xffff {
+                return;
+            }
+            self.outfit = Some((h, Instant::now()));
+            for [hash, variant] in items {
+                cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1);
+            }
+            if !engine::outfit_request(h) {
                 self.release_outfit()
             }
         }
@@ -328,6 +349,9 @@ struct World {
     deaths: u64,
     respawns: u64,
     models: Models,
+    outfit_read: Option<Instant>,
+    /// Bodies dressed in their player's own outfit (A77).
+    own_outfits: u64,
     /// Remote players' vehicles (A70), by the id of the player who brought them.
     cars: BTreeMap<u8, Car>,
     cars_made: u64,
@@ -422,6 +446,19 @@ impl World {
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);
+            if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                self.outfit_read = Some(Instant::now());
+                if let Some(items) = unsafe { read_outfit(local) } {
+                    if let Ok(mut o) = super::LOCAL_OUTFIT.lock() {
+                        if *o != items {
+                            // Logged when it changes (A77 tests replay it with revived-bot --outfit).
+                            let list: Vec<String> = items.iter().map(|[h, v]| format!("{h:08x}:{v}")).collect();
+                            self.menu.log = Some(format!("local outfit ({} items): {}", items.len(), list.join(",")));
+                        }
+                        *o = items;
+                    }
+                }
+            }
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
             if !dead {
                 self.dead_since = None;
@@ -511,7 +548,16 @@ impl World {
                     continue;
                 }
                 let own_model = remote.is_none();
+                let have_outfit = super::REMOTE_OUTFITS.lock().is_ok_and(|m| m.get(&p.id).is_some_and(|o| !o.is_empty()));
+                if !own_model && !have_outfit && waited < Duration::from_secs(15) {
+                    // A different character with no outfit yet would be invisible: wait for it.
+                    self.models.wait(p.id);
+                    self.detail = format!("waiting for #{}'s outfit", p.id);
+                    continue;
+                }
+                let (own_model, remote) = if !own_model && !have_outfit { (true, None) } else { (own_model, remote) };
                 let hash = remote.unwrap_or(local_hash);
+                let _ = own_model;
                 if let Some(model) =
                     engine::lookup_model(hash).filter(|m| m.kind == g::archetype::TYPE_PED)
                 {
@@ -528,14 +574,20 @@ impl World {
                             last_goal: None,
                             dressed: false,
                             killed: None,
+                            own_outfit: false,
                         };
-                        if own_model {
-                            // Same model as ours: wear our outfit (captured from the local player).
-                            actor.stream(local);
-                        } else {
-                            // Their own character: keep its default look (no outfit of theirs to copy yet).
-                            actor.dressed = true;
+                        if !own_model {
                             self.remote_models += 1;
+                        }
+                        // Their own outfit when it has arrived; else (same model only) ours for now.
+                        let theirs = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&p.id).cloned());
+                        match theirs {
+                            Some(items) if !items.is_empty() => {
+                                actor.stream_items(&items);
+                                actor.own_outfit = true;
+                                self.own_outfits += 1;
+                            }
+                            _ => actor.stream(local),
                         }
                         self.models.done(p.id);
                         self.actors.insert(p.id, actor);
@@ -548,6 +600,15 @@ impl World {
                 }
             }
             if let Some(actor) = self.actors.get_mut(&p.id) {
+                if !actor.own_outfit && actor.outfit.is_none() && actor.live() {
+                    if let Some(items) = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&p.id).cloned()).filter(|i| !i.is_empty()) {
+                        actor.stream_items(&items);
+                        actor.own_outfit = true;
+                        self.own_outfits += 1;
+                    }
+                }
+                // Dressing runs in and out of vehicles.
+                actor.dress();
                 if p.dead && actor.killed.is_none() && actor.live() {
                     // The game's own death: health to 0 (ragdoll and death animation included).
                     unsafe { set_health(actor.ptr, 0.0) };
@@ -779,8 +840,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -976,6 +1037,10 @@ impl Models {
         self.pending.entry(id).or_insert_with(|| (engine::request_model(info.id), Instant::now()));
         None
     }
+    /// Starts (once) the wait clock for player `id` without a model request.
+    fn wait(&mut self, id: u8) {
+        self.pending.entry(id).or_insert((0, Instant::now()));
+    }
     fn waited(&self, id: u8) -> Duration {
         self.pending.get(&id).map_or(Duration::ZERO, |(_, t)| t.elapsed())
     }
@@ -1030,4 +1095,22 @@ fn quat_heading(q: [f32; 4]) -> f32 {
     let fx = 2.0 * (x * y - w * z);
     let fy = 1.0 - 2.0 * (x * x + z * z);
     (-fx).atan2(fy)
+}
+
+/// The items a ped wears now (A77): captured into a temporary outfit, read, released.
+///
+/// # Safety
+/// `ped` must be a live ped; inside the hook.
+unsafe fn read_outfit(ped: usize) -> Option<Vec<[u32; 2]>> {
+    let h = cmd::call(&g::OUTFIT_CREATE, &Args::new(), 1).u32();
+    if h & 0xffff == 0xffff {
+        return None;
+    }
+    let ok = cmd::call(&g::OUTFIT_CAPTURE_PED, Args::new().handle(Handle(engine::script_handle(ped))).u32(h), 1).bool();
+    let items = if ok { engine::outfit_items(h) } else { None };
+    cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
+    items.filter(|i| !i.is_empty()).map(|mut i| {
+        i.truncate(revived_proto::MAX_OUTFIT);
+        i
+    })
 }

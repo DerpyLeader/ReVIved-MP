@@ -25,6 +25,12 @@ pub static LOCAL_LIFE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU
 pub const LIFE_DEAD: u16 = 1 << 8;
 /// The local player's 64-bit model hash (A77), written by `dedicated`, sent as its low 32 bits.
 pub static LOCAL_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The local player's outfit items `[hash, variant]` (A77), refreshed by `dedicated`; the session
+/// sends it when it changes and every 10 s.
+pub static LOCAL_OUTFIT: std::sync::Mutex<Vec<[u32; 2]>> = std::sync::Mutex::new(Vec::new());
+/// Remote players' outfits by player id (A77), filled by the session from `Event::Outfit`.
+pub static REMOTE_OUTFITS: std::sync::Mutex<std::collections::BTreeMap<u8, Vec<[u32; 2]>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub const LIFE_VALID: u16 = 1 << 15;
 
 /// Handle for a remote player's puppet ped, handed out by [`GameApi::puppet_create`].

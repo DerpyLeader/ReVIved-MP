@@ -5,6 +5,9 @@
 
 pub mod config;
 
+/// Oldest 0.0.x client this server accepts (0.0.33: Outfit event).
+pub const MIN_PATCH_0_0: u16 = 33;
+
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
@@ -143,6 +146,8 @@ impl Server {
                     self.log.push(LogLine::Chat { id, text: text.clone() });
                     self.broadcast(Event::Chat { id, text }, Some(id));
                 }
+                // A77: relayed as is, with the sender's id.
+                Event::Outfit { items, .. } => self.broadcast(Event::Outfit { id, items }, Some(id)),
                 _ => self.dropped_events += 1,
             }
         }
@@ -161,6 +166,15 @@ impl Server {
         out: &mut Vec<(Packet, SocketAddr)>,
     ) {
         // Checks that need no password first, so a wrong build hears why straight away.
+        // 0.0.33 added the Outfit event: older clients can't read it, so they're told to update.
+        if version[0] == 0 && version[1] == 0 && version[2] < MIN_PATCH_0_0 && self.version == [0, 0, self.version[2]] && self.version[2] >= MIN_PATCH_0_0 {
+            let text = format!(
+                "this server needs ReVIved 0.0.{MIN_PATCH_0_0} or newer, you have {}.{}.{}: please update",
+                version[0], version[1], version[2]
+            );
+            out.push(self.refuse(from, RefuseReason::WrongVersion, text));
+            return;
+        }
         if version[0] != self.version[0] || version[1] != self.version[1] {
             let text = format!(
                 "server runs ReVIved {}.{}.x, you have {}.{}.{}",

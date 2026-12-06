@@ -5,7 +5,8 @@
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
 //!             [--die-at S] [--respawn-after S] [--model HEX32]
-//!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S]
+//!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--outfit H:V,H:V,...]
+//! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
 //! joining; HEX32 is the car's model (low 32 bits), 0 = any car the receiver has loaded. `--speed`:
 //! circle speed (default 1.5 m/s).
@@ -33,7 +34,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--outfit H:V,...]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -49,6 +50,7 @@ struct Args {
     respawn_after: Option<f64>,
     model: u32,
     vehicle: Option<(u32, f64, f64)>,
+    outfit: Vec<[u32; 2]>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -112,6 +114,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
+    let mut outfit: Vec<[u32; 2]> = Vec::new();
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
         let x: f64 = v.parse().map_err(|_| format!("{f}: {v:?} is not a number"))?;
@@ -143,6 +146,14 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err("--loss: expected a fraction from 0 to 1".into());
                 }
             }
+            "--outfit" => {
+                for item in v.split(',').filter(|x| !x.trim().is_empty()) {
+                    let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
+                    let h = u32::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| format!("--outfit: {h:?} is not hex"))?;
+                    let var = var.parse::<u32>().map_err(|_| format!("--outfit: {var:?} is not a number"))?;
+                    outfit.push([h, var]);
+                }
+            }
             "--speed" => speed = v.parse().map_err(|_| format!("--speed: {v:?} is not a number"))?,
             "--vehicle" => veh = Some(u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--vehicle: {v:?} is not hex"))?),
             "--drive-from" => drive_from = v.parse().map_err(|_| format!("--drive-from: {v:?} is not a number"))?,
@@ -166,7 +177,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)) })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), outfit })
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -278,6 +289,7 @@ fn main() -> ExitCode {
     let mut joined_at: Option<u64> = None;
     let mut next_send = 0u64;
     let mut next_status = 5_000_000u64;
+    let mut next_outfit = 0u64;
     let mut snaps = 0u64;
     // Distinct players heard from, by id -> last time seen (snapshots come in batches of 7).
     let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
@@ -387,6 +399,10 @@ fn main() -> ExitCode {
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }
+            }
+            if !args.outfit.is_empty() && t >= next_outfit {
+                next_outfit = t + 10_000_000;
+                link.send_event(Event::Outfit { id: 0, items: args.outfit.clone() });
             }
             if t >= next_status {
                 next_status = t + 5_000_000;

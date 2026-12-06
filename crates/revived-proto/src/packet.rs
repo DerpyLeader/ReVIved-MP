@@ -187,7 +187,13 @@ pub enum Event {
     Weather { hash: u32, blend: f32 },
     /// Minutes since midnight, 0..1440.
     Clock { minutes: u16 },
+    /// A player's outfit (A77): clothing items `[hash, variant]`, at most [`MAX_OUTFIT`]. The server
+    /// fills `id` with the sender's id and relays it.
+    Outfit { id: u8, items: Vec<[u32; 2]> },
 }
+
+/// Most outfit items an [`Event::Outfit`] carries.
+pub const MAX_OUTFIT: usize = 64;
 
 impl Event {
     pub fn type_id(&self) -> u8 {
@@ -201,6 +207,7 @@ impl Event {
             Event::Hit { .. } => 7,
             Event::Weather { .. } => 8,
             Event::Clock { .. } => 9,
+            Event::Outfit { .. } => 10,
         }
     }
 
@@ -232,6 +239,15 @@ impl Event {
                 w.f32(*blend);
             }
             Event::Clock { minutes } => w.u16(*minutes),
+            Event::Outfit { id, items } => {
+                w.u8(*id);
+                let n = items.len().min(MAX_OUTFIT);
+                w.u8(n as u8);
+                for [hash, variant] in &items[..n] {
+                    w.u32(*hash);
+                    w.u32(*variant);
+                }
+            }
         }
     }
 
@@ -246,6 +262,15 @@ impl Event {
             7 => Event::Hit { target: r.u8()?, damage: r.u16()? },
             8 => Event::Weather { hash: r.u32()?, blend: r.f32()? },
             9 => Event::Clock { minutes: r.u16()? },
+            10 => {
+                let id = r.u8()?;
+                let n = (r.u8()? as usize).min(MAX_OUTFIT);
+                let mut items = Vec::with_capacity(n);
+                for _ in 0..n {
+                    items.push([r.u32()?, r.u32()?]);
+                }
+                Event::Outfit { id, items }
+            }
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -389,6 +414,7 @@ mod tests {
             Event::Join { id: 1, name: "bot".into() },
             Event::Leave { id: 1 },
             Event::Chat { id: 1, text: "hi 👋".into() },
+            Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },

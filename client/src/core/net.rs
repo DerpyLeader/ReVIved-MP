@@ -109,6 +109,7 @@ pub fn run(
                     }
                 }
                 Ok(ToNet::Chat(text)) => link.send_event(Event::Chat { id: 0, text }),
+                Ok(ToNet::Outfit(items)) => link.send_event(Event::Outfit { id: 0, items }),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     send(&sock, &link.bye());
