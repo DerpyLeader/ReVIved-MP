@@ -1,0 +1,264 @@
+# revived-runner.ps1 - ReVIved's hands-off test runner for larp on the tester's PC (Agent A, task A69)
+#
+# Runs test jobs one after another with nobody at the PC. Agents drop job files (*.json) into
+# runner\queue\ through the Claude desktop link. For each job this script:
+#   1. copies the tester's saves (Larp\data, snapshotted once into runner\data-base) into the job's own
+#      folder, so autosaves in a test never touch the tester's own saves;
+#   2. starts Larp\bin\larp.exe the way series-s.cmd does (launch.ps1's switches), plus LARP_CONTROLS=mnk,
+#      LARP_SKIP_INTRO=1 and the job's REVIVED_* / LARP_* env, with REVIVED_STATUS_FILE / REVIVED_SNAP_DIR
+#      pointing into the job's results folder;
+#   3. until the probe's status file says phase=in_world, taps Enter (= the A button in larp's default keys)
+#      every 2 s, only while the larp window is in front (it brings it to the front first, and never sends
+#      a key to any other window);
+#   4. in the world, plays the job's scripted actions (hold a key, move the mouse), takes screenshots;
+#   5. stops larp after the job's world time (or its cap), writes runner\results\<id>\result.json and moves
+#      the job file to runner\done\.
+#
+# Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
+# (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
+#
+# Safety: it only starts Larp\bin\larp.exe, with the game from Larp\game-dir.txt. Logs, screenshots and
+# memory snapshots stay on this PC: agents read them through the desktop link, never commit them.
+param(
+    [string]$Root = $PSScriptRoot,
+    [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
+)
+$ErrorActionPreference = 'Continue'
+$Version = 'revived-runner 0.1.0 (A69)'
+$Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
+$DataBase = Join-Path $Root 'data-base'
+$LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
+$LarpExe = Join-Path $Larp 'bin\larp.exe'
+foreach ($d in @($Queue, $Done, $Results)) { New-Item -ItemType Directory -Force $d | Out-Null }
+
+function Say([string]$m) {
+    $line = '{0:yyyy-MM-ddTHH:mm:ssZ} {1}' -f (Get-Date).ToUniversalTime(), $m
+    Write-Host $line; Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
+}
+function Set-Status([string]$state, [string]$job = '', $extra = @{}) {
+    $o = [ordered]@{ runner = $Version; state = $state; job = $job; utc = (Get-Date).ToUniversalTime().ToString('o') }
+    foreach ($k in $extra.Keys) { $o[$k] = $extra[$k] }
+    ($o | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $StatusFile -Encoding UTF8
+}
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms -ErrorAction SilentlyContinue
+Add-Type -ErrorAction SilentlyContinue -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class RvWin {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    public static uint Key(ushort vk, bool up) {
+        INPUT[] i = new INPUT[1]; i[0].type = 1; i[0].u.ki.wVk = vk; i[0].u.ki.wScan = (ushort)MapVirtualKey(vk, 0);
+        i[0].u.ki.dwFlags = up ? 2u : 0u; return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static uint MouseMove(int dx, int dy) {
+        INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dx = dx; i[0].u.mi.dy = dy; i[0].u.mi.dwFlags = 1;
+        return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+    }
+    public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+}
+"@
+
+function Get-LarpProcs { @(Get-Process -Name larp -ErrorAction SilentlyContinue) }
+
+# The larp window in front, or $false. Alt tap first: Windows lets a process that just "pressed a key" take
+# the foreground.
+function Focus-Larp($proc) {
+    try { $proc.Refresh() } catch { return $false }
+    $h = $proc.MainWindowHandle
+    if ($h -eq [IntPtr]::Zero) { return $false }
+    if ([RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) { return $true }
+    if ([RvWin]::IsIconic($h)) { [void][RvWin]::ShowWindow($h, 9) }
+    [RvWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [RvWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [void][RvWin]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 150
+    return ([RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id)
+}
+
+# A key tap or hold, only into larp. Returns $true if sent.
+function Send-Key($proc, [int]$vk, [double]$holdSeconds = 0.08) {
+    if (-not (Focus-Larp $proc)) { return $false }
+    [void][RvWin]::Key([uint16]$vk, $false)
+    Start-Sleep -Milliseconds ([int]([math]::Max(0.03, $holdSeconds) * 1000))
+    [void][RvWin]::Key([uint16]$vk, $true)
+    return $true
+}
+
+function Save-Shot([string]$path, $proc) {
+    try {
+        $proc.Refresh(); $h = $proc.MainWindowHandle
+        $r = New-Object RvWin+RECT
+        if ($h -eq [IntPtr]::Zero -or -not [RvWin]::GetWindowRect($h, [ref]$r)) { return }
+        $w = $r.R - $r.L; $hh = $r.B - $r.T
+        if ($w -lt 100 -or $hh -lt 100) { return }
+        $bmp = New-Object System.Drawing.Bitmap $w, $hh
+        $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+        $ok = [RvWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+        # A flip-model D3D12 window can come back black from PrintWindow: copy the screen area instead when
+        # larp is in front.
+        if (-not $ok -or [RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) {
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp)
+            $g2.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $hh)); $g2.Dispose()
+        }
+        $div = if ($w -gt 1600) { 2 } else { 1 }
+        $small = New-Object System.Drawing.Bitmap $bmp, ([int]($w / $div)), ([int]($hh / $div))
+        $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+        $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+        $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 75L
+        $small.Save($path, $codec, $ep); $small.Dispose(); $bmp.Dispose()
+    } catch { Say "screenshot failed: $($_.Exception.Message)" }
+}
+
+function Read-Probe([string]$path) {
+    $o = @{}
+    if (Test-Path -LiteralPath $path) {
+        foreach ($l in @(Get-Content -LiteralPath $path -ErrorAction SilentlyContinue)) {
+            $k, $v = $l -split '=', 2; if ($k) { $o[$k.Trim()] = "$v".Trim() }
+        }
+    }
+    return $o
+}
+
+function Hash([string]$p) { try { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } catch { '' } }
+
+function Run-Job($jobFile) {
+    $job = Get-Content -LiteralPath $jobFile.FullName -Raw | ConvertFrom-Json
+    $id = if ($job.id) { [string]$job.id } else { $jobFile.BaseName }
+    if ($id -notmatch '^[A-Za-z0-9._-]+$') { throw "job id '$id': letters, digits, . _ - only" }
+    $out = Join-Path $Results $id
+    if (Test-Path -LiteralPath $out) { $out = "$out-$((Get-Date).ToString('yyyyMMddHHmmss'))" }
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $maxSeconds = if ($job.max_seconds) { [int]$job.max_seconds } else { 900 }
+    $worldSeconds = if ($job.world_seconds) { [int]$job.world_seconds } else { 60 }
+    $shotEvery = if ($job.screenshot_every) { [int]$job.screenshot_every } else { 30 }
+    $console = if ($job.console) { [string]$job.console } else { 'series-s' }
+    $pressEnter = -not ($job.press_enter -eq $false)
+
+    $result = [ordered]@{ id = $id; runner = $Version; started_utc = (Get-Date).ToUniversalTime().ToString('o'); console = $console
+        larp_exe_sha256 = (Hash $LarpExe); mods = @() }
+    foreach ($m in @(Get-ChildItem -LiteralPath (Join-Path $Larp 'mods') -File -ErrorAction SilentlyContinue)) {
+        $result.mods += [ordered]@{ name = $m.Name; sha256 = (Hash $m.FullName) }
+    }
+
+    # The job's own copy of the tester's saves.
+    $data = Join-Path $out 'data'
+    Copy-Item -LiteralPath $DataBase -Destination $data -Recurse -Force
+
+    # larp's switches as launch.ps1 sets them (Series S), nothing from this shell.
+    $gameDir = (Get-Content (Join-Path $Larp 'game-dir.txt') -TotalCount 1).Trim()
+    $title = Join-Path $gameDir 'game_scarlett_master.exe'
+    $envs = [ordered]@{
+        LARP_CACHE_DIR = (Join-Path $Larp 'cache'); LARP_DATA_DIR = $data; LARP_FRAME_RATE = '60'
+        LARP_DLSS_PATH = (Join-Path $Larp 'bin\dlss'); LARP_FSR_PATH = (Join-Path $Larp 'bin\fsr')
+        LARP_DS_TRIGGERS = '1'; LARP_PROMPTS = 'auto'; LARP_TRAINER = '1'
+        LARP_CONTROLS = 'mnk'; LARP_SKIP_INTRO = '1'
+        REVIVED_STATUS_FILE = (Join-Path $out 'probe-status.txt'); REVIVED_SNAP_DIR = $out; REVIVED_PROBE_SECONDS = [string]($maxSeconds + 60)
+    }
+    if ($job.env) { foreach ($p in $job.env.PSObject.Properties) {
+        if ($p.Name -notmatch '^(LARP|REVIVED)_[A-Z0-9_]+$') { throw "env $($p.Name): only LARP_* and REVIVED_*" }
+        $envs[$p.Name] = [string]$p.Value } }
+    $saved = @{}
+    Get-ChildItem env:LARP_*, env:REVIVED_* -ErrorAction SilentlyContinue | ForEach-Object { $saved[$_.Name] = $_.Value; Remove-Item "env:$($_.Name)" }
+    foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
+    $result.env = $envs
+
+    $args_ = @('run', "`"$title`"", '--execute')
+    if ($console -eq 'series-s') { $args_ += @('--console', 'series-s') }
+    $args_ += @('--', '-skipToIIS')
+    Say "job ${id}: starting larp ($console), cap $maxSeconds s, $worldSeconds s in the world"
+    $start = Get-Date
+    $proc = Start-Process -FilePath $LarpExe -ArgumentList $args_ -WorkingDirectory $Larp -PassThru -NoNewWindow `
+        -RedirectStandardOutput (Join-Path $out 'play.log') -RedirectStandardError (Join-Path $out 'play.log.err')
+    foreach ($k in $envs.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    foreach ($k in $saved.Keys) { Set-Item "env:$k" $saved[$k] }
+
+    $worldAt = $null; $reason = ''; $lastEnter = Get-Date '2000-01-01'; $lastShot = Get-Date '2000-01-01'
+    $enters = 0; $enterRefused = 0; $done = @{}; $probe = @{}
+    while ($true) {
+        Start-Sleep -Milliseconds 500
+        $now = Get-Date; $t = ($now - $start).TotalSeconds
+        if (Test-Path -LiteralPath (Join-Path $Root 'STOP')) { $reason = 'stop_file'; break }
+        if ($proc.HasExited) { $reason = "larp_exited_$($proc.ExitCode)"; break }
+        if ($t -ge $maxSeconds) { $reason = if ($worldAt) { 'cap' } else { 'never_world' }; break }
+        $probe = Read-Probe $envs.REVIVED_STATUS_FILE
+        if (-not $worldAt -and $probe.phase -eq 'in_world') {
+            $worldAt = $now; $result.world_after_s = [int]$t; Say "world reached after $([int]$t) s (pos $($probe.pos))"
+        }
+        if (-not $worldAt -and $pressEnter -and ($now - $lastEnter).TotalSeconds -ge 2 -and $t -ge 15) {
+            if (Send-Key $proc 0x0D) { $enters++ } else { $enterRefused++ }
+            $lastEnter = $now
+        }
+        if ($shotEvery -gt 0 -and ($now - $lastShot).TotalSeconds -ge $shotEvery) {
+            Save-Shot (Join-Path $out ('shot-{0:D4}s.jpg' -f [int]$t)) $proc; $lastShot = $now
+        }
+        if ($worldAt) {
+            $w = ($now - $worldAt).TotalSeconds
+            $i = 0
+            foreach ($a in @($job.actions)) {
+                if ($a -and -not $done.ContainsKey($i) -and $w -ge [double]$a.at) {
+                    $done[$i] = $true
+                    if ($a.key) {
+                        $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
+                        $ok = Send-Key $proc $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
+                        Say "action at $([int]$w) s: key $($a.key) hold $($a.hold) s ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
+                    } elseif ($a.mouse_dx -or $a.mouse_dy) {
+                        $ok = Focus-Larp $proc
+                        if ($ok) { $steps = 20; for ($s = 0; $s -lt $steps; $s++) { [void][RvWin]::MouseMove([int]($a.mouse_dx / $steps), [int]($a.mouse_dy / $steps)); Start-Sleep -Milliseconds 25 } }
+                        Say "action at $([int]$w) s: mouse $($a.mouse_dx),$($a.mouse_dy) ($(if ($ok) { 'sent' } else { 'NOT sent' }))"
+                    } elseif ($a.shot) {
+                        Save-Shot (Join-Path $out ('shot-w{0:D4}s-{1}.jpg' -f [int]$w, $a.shot)) $proc
+                    }
+                }
+                $i++
+            }
+            if ($w -ge $worldSeconds) { $reason = 'time_up'; break }
+        }
+        Set-Status 'running' $id @{ seconds = [int]$t; in_world = $(if ($worldAt) { [int]($now - $worldAt).TotalSeconds } else { $null }); probe_phase = $probe.phase; enters = $enters }
+    }
+    Say "stopping ${id} ($reason)"
+    if (-not $proc.HasExited) { Save-Shot (Join-Path $out 'shot-last.jpg') $proc }
+    foreach ($p in Get-LarpProcs) { if ($p.Id -eq $proc.Id) { try { Stop-Process -Id $p.Id -Force } catch {} } }
+    Start-Sleep -Seconds 3
+    $result.reason = $reason; $result.seconds = [int]((Get-Date) - $start).TotalSeconds
+    $result.enters_sent = $enters; $result.enters_refused_not_in_front = $enterRefused
+    $result.probe_last = $probe
+    $probeLogs = @(Get-ChildItem -LiteralPath (Join-Path $Larp 'logs') -Filter 'revived-probe-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $start })
+    foreach ($l in $probeLogs) { Copy-Item -LiteralPath $l.FullName -Destination $out -Force }
+    $result.probe_logs = @($probeLogs | ForEach-Object { $_.Name })
+    $snap = Join-Path $out 'snapshots.bin'
+    if (Test-Path -LiteralPath $snap) { $result.snapshot_bytes = (Get-Item -LiteralPath $snap).Length }
+    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+    ($result | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding UTF8
+    Say "job ${id}: $reason; world after $($result.world_after_s) s; enters $enters (refused $enterRefused)"
+}
+
+Remove-Item -LiteralPath (Join-Path $Root 'PAUSED.txt') -ErrorAction SilentlyContinue
+if (-not (Test-Path -LiteralPath $DataBase)) {
+    Copy-Item -LiteralPath (Join-Path $Larp 'data') -Destination $DataBase -Recurse -Force
+    Say "saves snapshot: $(Join-Path $Larp 'data') copied to $DataBase (jobs start from copies of it)"
+}
+Say "$Version started; larp $LarpExe; queue $Queue"
+while ($true) {
+    if (Test-Path -LiteralPath (Join-Path $Root 'STOP')) { Say 'STOP file: exiting'; Set-Status 'stopped'; break }
+    if (Test-Path -LiteralPath (Join-Path $Root 'PAUSED.txt')) { Set-Status 'paused'; Start-Sleep -Seconds 10; continue }
+    if ((Get-LarpProcs).Count -gt 0) { Set-Status 'waiting_tester_playing'; Start-Sleep -Seconds 15; continue }
+    $next = Get-ChildItem -LiteralPath $Queue -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
+    if (-not $next) { Set-Status 'idle'; Start-Sleep -Seconds 10; continue }
+    Set-Status 'starting' $next.BaseName
+    try { Run-Job $next } catch { Say "job $($next.Name) failed: $($_.Exception.Message)"; $err = $_.Exception.Message
+        $o = Join-Path $Results ($next.BaseName + '-error.txt'); Set-Content -LiteralPath $o -Value $err -Encoding UTF8 }
+    Move-Item -LiteralPath $next.FullName -Destination (Join-Path $Done $next.Name) -Force
+}

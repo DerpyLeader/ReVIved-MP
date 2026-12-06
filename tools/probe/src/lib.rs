@@ -18,6 +18,15 @@
 //!   position, the pause and UI flags, engine time, and the dominant camera director's render state.
 //!
 //! `REVIVED_PROBE_SECONDS` (default 900) is how long it keeps reading after the image is mapped.
+//!
+//! 0.0.2 (A66, for the ReVIved runner, tools/runner):
+//! - `REVIVED_STATUS_FILE`: rewritten every second with `key=value` lines (`phase=loading|in_world`,
+//!   engine time, ped, position, flags), so the runner knows when the world is reached.
+//! - `REVIVED_SNAP_DIR`: while in the world, every 250 ms a record of the player ped's first 0x800 bytes and
+//!   the dominant and gameplay camera directors' first 0x600 bytes goes to `snapshots.bin` there (raw
+//!   memory: it stays on the PC; only the offsets found from it go in git). Format: see `SNAP_*`.
+//! - title-main: start address inside larp.exe and a 1 MiB reserve (probe run 1: reserve alone matched driver
+//!   threads too).
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -40,7 +49,7 @@ use windows_sys::Win32::System::Threading::{
     CreateThread, GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId,
 };
 
-const VERSION: &str = "revived-probe 0.0.1 (A65, read-only, no hooks)";
+const VERSION: &str = "revived-probe 0.0.2 (A65/A66, read-only, no hooks)";
 
 /// RVAs at the preferred base 0x140000000 (docs/game-facts.md; larp's mousehook.rs, vehicle.rs, mapmouse.rs).
 const LOCAL_PLAYER: usize = 0x0ab5_6e38;
@@ -50,6 +59,7 @@ const USER_PAUSE: usize = 0x0abb_e2e0;
 const MENU_PAUSE: usize = 0x0abb_e2e1;
 const SYS_PAUSE: usize = 0x0744_6278;
 const CAM_DOMINANT_DIRECTOR: usize = 0x098c_14e8;
+const CAM_GAMEPLAY_DIRECTOR: usize = 0x099f_ece8;
 const CAM_DIR_RENDER_STATE_OFF: usize = 0x258;
 const PED_POSITION_OFF: usize = 0x70;
 const SECTOR: f64 = 32.0;
@@ -83,6 +93,15 @@ static IMAGE_STACK_RESERVE: AtomicUsize = AtomicUsize::new(0);
 static THREADS_SEEN: AtomicU32 = AtomicU32::new(0);
 static TITLE_MAIN_SEEN: AtomicBool = AtomicBool::new(false);
 static QUERY_THREAD: AtomicUsize = AtomicUsize::new(0);
+static HOST_BASE: AtomicUsize = AtomicUsize::new(0);
+static HOST_END: AtomicUsize = AtomicUsize::new(0);
+
+/// Snapshot record: magic, then little-endian fields, then the three byte blocks.
+const SNAP_MAGIC: u32 = 0x5250_4e53; // "SNPR"
+const SNAP_PED_BYTES: usize = 0x800;
+const SNAP_DIR_BYTES: usize = 0x600;
+// record = u32 magic | u32 seq | f64 ms since map | u64 ped | u64 dominant | u64 gameplay | f64 x,y,z
+//          | ped[0x800] | dominant[0x600] | gameplay[0x600]
 
 fn ms() -> f64 {
     START.get().map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0)
@@ -235,33 +254,37 @@ fn reserve_matches(reserve: usize, header: usize) -> bool {
     reserve.abs_diff(want) <= 64 * 1024
 }
 
+/// Is `address` inside larp.exe (the host program)? larp's Rust threads start there.
+fn in_host(address: usize) -> bool {
+    let (b, e) = (HOST_BASE.load(Ordering::Relaxed), HOST_END.load(Ordering::Relaxed));
+    b != 0 && address >= b && address < e
+}
+
 fn on_thread_attach() {
     let n = THREADS_SEEN.fetch_add(1, Ordering::Relaxed) + 1;
     let base = IMAGE_BASE.load(Ordering::Acquire);
     let reserve = current_stack_reserve();
     let image_reserve = IMAGE_STACK_RESERVE.load(Ordering::Relaxed);
+    let start = current_start_address();
+    // probe run 1: a 1 MiB reserve alone also matches driver threads; title-main is larp's own (Rust) thread.
+    let title_main = base != 0 && image_reserve != 0 && in_host(start) && reserve_matches(reserve, image_reserve);
     if n <= 300 {
-        let start = current_start_address();
         log(format!(
             "thread #{n} tid {} start {} stack reserve {} KiB{}{}",
             unsafe { GetCurrentThreadId() },
             if start == 0 { "?".to_owned() } else { module_of(start) },
             reserve / 1024,
             if base == 0 { "  (title not mapped yet)" } else { "" },
-            if base != 0 && image_reserve != 0 && reserve_matches(reserve, image_reserve) {
-                "  <- stack reserve matches the title's header: title-main candidate"
+            if title_main {
+                "  <- larp.exe thread with the title header's reserve: TITLE-MAIN"
             } else {
                 ""
             }
         ));
     }
     // The first thread after the image is mapped whose reserve matches: the sites as the title starts.
-    if base != 0
-        && image_reserve != 0
-        && reserve_matches(reserve, image_reserve)
-        && !TITLE_MAIN_SEEN.swap(true, Ordering::AcqRel)
-    {
-        log("title-main candidate starting: hook sites as the title's first code is about to run:".into());
+    if title_main && !TITLE_MAIN_SEEN.swap(true, Ordering::AcqRel) {
+        log("title-main starting: hook sites as the title's first code is about to run:".into());
         check_sites(base);
     }
 }
@@ -458,7 +481,13 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
     }
     flush(&mut file);
 
-    // 3. Reads once a second.
+    // 3. Reads once a second (and snapshots every 250 ms in the world).
+    let status_path = std::env::var("REVIVED_STATUS_FILE").ok();
+    let mut snaps = std::env::var("REVIVED_SNAP_DIR").ok().and_then(|d| {
+        let _ = std::fs::create_dir_all(&d);
+        std::fs::File::create(std::path::Path::new(&d).join("snapshots.bin")).ok()
+    });
+    let mut snap_seq = 0u32;
     let mapped_at = Instant::now();
     let mut last = String::new();
     let mut last_written = Instant::now() - Duration::from_secs(60);
@@ -502,12 +531,66 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
             last = key;
             last_written = Instant::now();
         }
+        if let Some(path) = &status_path {
+            let text = format!(
+                "probe={VERSION}\nphase={}\nseconds_since_map={:.1}\nengine_ms={}\nped={ped:#x}\npos={}\nfrontend={}\nuser_pause={}\nmenu_pause={}\nsys_pause={}\ndominant_director={director:#x}\nrender_state={}\n",
+                if in_world { "in_world" } else { "loading" },
+                mapped_at.elapsed().as_secs_f64(),
+                time.map_or("?".to_owned(), |t| t.to_string()),
+                pos.map_or("-".to_owned(), |p| format!("{:.2},{:.2},{:.2}", p[0], p[1], p[2])),
+                flags[0], flags[1], flags[2], flags[3],
+                render_state.map_or("-".to_owned(), |v| v.to_string()),
+            );
+            let tmp = format!("{path}.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
         flush(&mut file);
-        std::thread::sleep(Duration::from_secs(1));
+        // Four snapshots a second while in the world, else one read a second.
+        if in_world && snaps.is_some() {
+            for _ in 0..4 {
+                if let Some(f) = snaps.as_mut() {
+                    snap_seq += 1;
+                    write_snapshot(f, base, snap_seq, mapped_at.elapsed().as_secs_f64() * 1000.0);
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        } else {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
     log(format!("done after {seconds} s (REVIVED_PROBE_SECONDS); threads seen {}", THREADS_SEEN.load(Ordering::Relaxed)));
     flush(&mut file);
     0
+}
+
+fn write_snapshot(f: &mut std::fs::File, base: usize, seq: u32, ms: f64) {
+    let ped = read_u64(base + LOCAL_PLAYER).unwrap_or(0) as usize;
+    let dominant = read_u64(base + CAM_DOMINANT_DIRECTOR).unwrap_or(0) as usize;
+    let gameplay = read_u64(base + CAM_GAMEPLAY_DIRECTOR).unwrap_or(0) as usize;
+    let pos = if ped != 0 { world_position(ped).unwrap_or([0.0; 3]) } else { [0.0; 3] };
+    let mut rec = Vec::with_capacity(64 + SNAP_PED_BYTES + 2 * SNAP_DIR_BYTES);
+    rec.extend_from_slice(&SNAP_MAGIC.to_le_bytes());
+    rec.extend_from_slice(&seq.to_le_bytes());
+    rec.extend_from_slice(&ms.to_le_bytes());
+    for v in [ped, dominant, gameplay] {
+        rec.extend_from_slice(&(v as u64).to_le_bytes());
+    }
+    for v in pos {
+        rec.extend_from_slice(&v.to_le_bytes());
+    }
+    for (at, len) in [(ped, SNAP_PED_BYTES), (dominant, SNAP_DIR_BYTES), (gameplay, SNAP_DIR_BYTES)] {
+        let mut b = vec![0u8; len];
+        if at != 0 {
+            // Unreadable tail pages stay zero: read in 0x100 pieces.
+            for (i, chunk) in b.chunks_mut(0x100).enumerate() {
+                let _ = read(at + i * 0x100, chunk);
+            }
+        }
+        rec.extend_from_slice(&b);
+    }
+    let _ = f.write_all(&rec);
 }
 
 fn loaded(name: &str) -> &'static str {
@@ -529,6 +612,12 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _: *mut c_vo
             let nt = unsafe { GetModuleHandleW(ntdll.as_ptr()) };
             if let Some(f) = unsafe { GetProcAddress(nt, c"NtQueryInformationThread".as_ptr().cast()) } {
                 QUERY_THREAD.store(f as usize, Ordering::Relaxed);
+            }
+            // larp.exe's range, for the title-main rule.
+            let host = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+            if let Some((size, _)) = pe_sizes(host) {
+                HOST_BASE.store(host, Ordering::Relaxed);
+                HOST_END.store(host + size, Ordering::Relaxed);
             }
             log(format!("{VERSION} loaded: pid {}, from {}", unsafe { GetCurrentProcessId() }, module_path(module)));
             log(format!(
