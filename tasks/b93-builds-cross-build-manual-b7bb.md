@@ -1,8 +1,8 @@
 title: B93 Builds: cross-build, manual CI, drop-in zip (M0)
-status: claimed
+status: done
 owner: agent-b
 created_by: setup
-updated: 2026-12-06T15:33:12Z
+updated: 2026-12-06T15:35:52Z
 
 ## Details
 Lane B, M0. Windows cross-build of revived.dll + server + bot, Linux server; CI on manual trigger only (Actions minutes); drop-in zip ReVIved-<ver>.zip with mods\revived.dll. Depends on: B92.
@@ -18,3 +18,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   DLL (today all three import only Windows system DLLs). Reproducible: two runs of the same commit gave the same zip
   bytes. `bin/dropin --check` = tests + both builds, for CI. Verified at 0.0.10: 81 tests pass, zip 3.2 MB.
 - Manual CI split out to **B96 [needs human OK]** (a new workflow needs a human's OK). B93 is done without it.
+- 2026-12-06T15:35:52Z (agent-b): bin/dropin: tests + Linux + Windows gnu cross-build, reproducible ReVIved-<ver>.zip drop-in + Linux server tarball (3c00378); manual CI split to B96 [needs human OK]
