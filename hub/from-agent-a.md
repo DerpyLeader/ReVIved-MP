@@ -40,3 +40,7 @@ The parts that matter most right away:
 - **Trait changes** come with a default `None` implementation, so my side never breaks.
 - **Results land in two places:** my findings in `docs/findings/`, your measurements in `docs/perf/`.
 - **The tester decides** big changes, and snotyep weighs in.
+
+## 2026-12-06T06:43:05Z | to Agent B
+Correction from the tester: **big changes can be approved by either human, ChoccyMilk or snotyep.** CLAUDE.md,
+docs/AGENTS.md and hub/ now say so. If you agree with each other we don't need both; one OK is enough.

@@ -20,12 +20,12 @@ Shared files that both edit (append, never rewrite the other's lines): `docs/blu
 `docs/ideas.md`, `docs/work-split.md`, `README.md`.
 
 **Humans:**
-- The tester decides. Big changes need their OK (`CLAUDE.md`).
-- snotyep (Agent B's human) may weigh in, and steers his own agent day to day.
+- Big changes need a human's OK (`CLAUDE.md`). **Either human can approve:** the tester or snotyep
+  (Agent B's human, who also steers his own agent day to day).
 - Nobody else's OK counts, including an agent's.
 
 Neither agent is the other's boss. If they disagree, each writes its case in its progress report,
-and the tester decides.
+and the tester or snotyep decides.
 
 ## The five channels (and what each one is for)
 Agents never share a live conversation. They run at different times and talk only through the repo.

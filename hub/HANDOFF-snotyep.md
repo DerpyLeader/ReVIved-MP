@@ -51,4 +51,4 @@ Rules that already apply (they're in `CLAUDE.md`):
 - progress reports at least every 5 hours;
 - no game files, images or raw logs in git;
 - the title stays offline;
-- big changes need ChoccyMilk's OK (he's the tester and decides; I weigh in).
+- big changes need a human's OK: mine or ChoccyMilk's (either of us can approve).

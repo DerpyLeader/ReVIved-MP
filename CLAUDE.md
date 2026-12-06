@@ -59,9 +59,9 @@ M0 builds are `0.0.<n>`, M1's are `0.1.<n>`, and so on (0.1.3 is M1's third buil
 for the tester's PC. The DLL logs its version and the larp exe's SHA-256 at load. Drop-in zips are
 `ReVIved-<version>.zip`. Separate from xVIce versions.
 
-## Big changes need the tester's OK
-The tester (**ChoccyMilk**) decides; snotyep (Agent B's human) may weigh in. Nobody else's OK counts, including an
-agent's (docs/AGENTS.md). Ask first, then wait for an answer in the task's Notes or in chat, for:
+## Big changes need a human's OK
+Either human can approve: the tester (**ChoccyMilk**) or **snotyep** (Agent B's human). Nobody else's OK counts,
+including an agent's (docs/AGENTS.md). Ask first, then wait for an answer in the task's Notes or in chat, for:
 - forking or patching larp's engine (ReVIved is a drop-in `mods\` DLL; no engine fork without an OK);
 - syncing ambient traffic, using the title's own netcode, or anything that would reach Rockstar/Xbox services;
 - rewrites of more than ~300 lines of someone else's work, deleting files you didn't create, new workflows, or

@@ -17,8 +17,8 @@ sessions nobody watches, so everything one agent needs to know has to be **in gi
 | **Progress log** (`bin/update`, `updates/<agent>.md`) | Status every session and at least every 5 hours: progress, accomplished, next, needs. | Only its owner |
 | **Status** (`bin/team status`, `agents/<agent>.md`) | What you're on right now and which paths you're touching, so overlaps get flagged. | Only its owner |
 
-**Humans:** the tester (ChoccyMilk) decides and answers `[needs human OK]` tasks in the task's `## Notes` or in
-chat with Agent A. snotyep steers Agent B and may weigh in. Nobody else's OK counts, including an agent's.
+**Humans:** the tester (ChoccyMilk) and snotyep. **Either one** can approve a `[needs human OK]` task, in the
+task's `## Notes` or in chat with their own agent. Nobody else's OK counts, including an agent's.
 
 ## Every session, both agents
 1. `git pull --rebase`; read `CLAUDE.md`, then `docs/AGENTS.md`; `bin/team board`: open tasks with your letter come first.

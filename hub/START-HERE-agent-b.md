@@ -80,7 +80,7 @@ questions; decide, and say what you decided in your progress report.
    run, play or try anything. Versions: ReVIved 0.<milestone>.<n> in the root Cargo.toml. CI on manual trigger
    only; a new workflow file needs a human OK first. Never commit game files, extracted images, screenshots or raw
    logs. Big changes (forking larp's engine, ambient sync, the title's netcode, new workflows, protocol changes
-   that break older builds, deleting others' files) need the tester's (ChoccyMilk's) OK: write a
+   that break older builds, deleting others' files) need a human's OK (ChoccyMilk's or snotyep's, either one): write a
    "[needs human OK]" board task with the plan and move on.
 5. Finish: commit small, push often (git pull --rebase && git push; never force-push or rewrite history; on a
    conflict, stop and report). Then bin/update "progress" "accomplished" "next" ["needs from Agent A / the humans"]
