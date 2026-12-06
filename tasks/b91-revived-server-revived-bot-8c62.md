@@ -1,8 +1,8 @@
 title: B91 revived-server + revived-bot (M0)
-status: open
-owner:
+status: claimed
+owner: agent-b
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T09:33:35Z
 
 ## Details
 Lane B, M0. Session, password, build check, relay at 20 Hz; bot replays a recorded path file ('t x y z heading move [veh…]' lines). Depends on: B90.
