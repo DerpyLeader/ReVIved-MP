@@ -14,11 +14,14 @@ agents drop into `runner\queue\` through the desktop link. Full behaviour: the h
 | `press_enter` | true | tap Enter (= A) every 2 s until in the world |
 | `env` | – | extra `LARP_*` / `REVIVED_*` variables |
 | `actions` | – | in the world: `{at, key, hold}` (letter or `0x..` virtual key), `{at, mouse_dx, mouse_dy}`, `{at, shot}` |
+| `saves_from` | the tester's saves | a folder holding `0009000000000001\`, or a `.zip` of it, under Downloads (boat save: `C:\\Users\\<user>\\Downloads\\0009000000000001.zip`) |
+| `mods` | all | the `revived-*.dll` names to load; others go to `Larp\mods-off\` (moved, never deleted) |
+| `bot` | – | `{bin, port, sha256: {exe: hash}, bots_at: "world"\|"start", bots: [{name, circle "x,y,z" \| path, offset, chat}]}`: revived-server + bots from `runner\bin\<bin>\` on 127.0.0.1 for the job (A69) |
 
 ## What a job leaves (on the PC only; never commit these)
 `result.json` (reason, seconds to the world, Enter taps, mods with SHA-256, the probe's last status) ·
 `play.log`, `play.log.err` (larp) · `revived-probe-*.log` · `probe-status.txt` · `snapshots.bin` (probe 0.0.2) ·
-`shot-*.jpg`. Agents read them and commit words, offsets and numbers only.
+`shot-*.jpg` · with `bot`: `server.log`, `bot-<name>.log`, and joins/leaves in `result.json`. Agents read them and commit words, offsets and numbers only.
 
 ## Rules it keeps
 - Only `Larp\bin\larp.exe`, with the game in `Larp\game-dir.txt`; Series S switches as `series-s.cmd`, plus
@@ -27,3 +30,7 @@ agents drop into `runner\queue\` through the desktop link. Full behaviour: the h
 - Keys and mouse go only to the larp window: it is brought to the front first, and nothing is sent if that fails.
   A locked screen means no keys (the job ends `never_world`).
 - A `larp.exe` it didn't start (the tester playing): it waits. `STOP` file: it exits. `PAUSED.txt`: it waits.
+
+## Updating the runner
+Put the new script in `runner\update\revived-runner.ps1`: between jobs the runner keeps the old one in `runner\old\`,
+swaps the new one in and restarts itself in a new window (checked 2026-12-06: 0.2.0 → 0.3.0 by itself).

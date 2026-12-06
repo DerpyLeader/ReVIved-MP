@@ -20,6 +20,10 @@
 # never deleted), self-update (a new script in runner\update\ replaces this one between jobs; the old one is
 # kept in runner\old\) and a STOP file left from before is cleared at start.
 #
+# 0.3.0: job "bot" (A69): starts revived-server and revived-bot from runner\bin\<bin>\ (checked against the job's
+# SHA-256 when given) on loopback for the job: the server before larp, the bots when the world is reached (or at
+# once with "bots_at": "start"); stdout to results\<id>\server.log / bot-<name>.log; all stopped at the end.
+#
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
 #
@@ -30,7 +34,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.2.0 (A69)'
+$Version = 'revived-runner 0.3.0 (A69)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -141,6 +145,22 @@ function Read-Probe([string]$path) {
 
 function Hash([string]$p) { try { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } catch { '' } }
 
+# A69 bot step: an exe from runner\bin\<bin>\ only, its SHA-256 checked when the job gives one.
+function Bot-Exe($bot, [string]$name) {
+    $bin = [string]$bot.bin
+    if ($bin -notmatch '^[A-Za-z0-9._-]+$') { throw "bot.bin '$bin': letters, digits, . _ - only" }
+    $exe = Join-Path (Join-Path (Join-Path $Root 'bin') $bin) $name
+    if (-not (Test-Path -LiteralPath $exe)) { throw "bot: no $exe" }
+    $want = $null; if ($bot.sha256) { $want = [string]$bot.sha256.$name }
+    $have = Hash $exe
+    if ($want -and $have -ne $want.ToUpper()) { throw "bot: $name SHA-256 $have, job wants $want" }
+    return @{ path = $exe; sha256 = $have }
+}
+function Start-Logged([string]$exe, [string[]]$argv, [string]$log) {
+    return Start-Process -FilePath $exe -ArgumentList $argv -PassThru -NoNewWindow -WorkingDirectory (Split-Path -Parent $exe) `
+        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+}
+
 function Run-Job($jobFile) {
     $job = Get-Content -LiteralPath $jobFile.FullName -Raw | ConvertFrom-Json
     $id = if ($job.id) { [string]$job.id } else { $jobFile.BaseName }
@@ -221,6 +241,32 @@ function Run-Job($jobFile) {
     foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
     $result.env = $envs
 
+    # A69 bot step: the server first (loopback only).
+    $server = $null; $script:bots = @(); $botSpecs = @(); $botsAt = 'world'; $port = 7777
+    if ($job.bot) {
+        $port = if ($job.bot.port) { [int]$job.bot.port } else { 7777 }
+        $srv = Bot-Exe $job.bot 'revived-server.exe'; $botExe = Bot-Exe $job.bot 'revived-bot.exe'
+        $result.bot = [ordered]@{ bin = [string]$job.bot.bin; server_sha256 = $srv.sha256; bot_sha256 = $botExe.sha256; port = $port; bots = @() }
+        $server = Start-Logged $srv.path @('--bind', '127.0.0.1', '--port', [string]$port) (Join-Path $out 'server.log')
+        Say "job ${id}: revived-server on 127.0.0.1:$port (pid $($server.Id))"
+        $botSpecs = @($job.bot.bots)
+        $botsAt = if ($job.bot.bots_at) { [string]$job.bot.bots_at } else { 'world' }
+    }
+    $startBots = {
+        foreach ($b in $botSpecs) {
+            $n = if ($b.name) { [string]$b.name } else { 'bot' }
+            if ($n -notmatch '^[A-Za-z0-9._-]+$') { Say "bot name '$n' refused"; continue }
+            $argv = @('--server', "127.0.0.1:$port", '--name', $n)
+            if ($b.circle) { $argv += @('--circle', [string]$b.circle) }
+            if ($b.offset) { $argv += @('--offset', [string]$b.offset) }
+            if ($b.path) { $argv += @('--path', (Join-Path (Join-Path (Join-Path $Root 'bin') ([string]$job.bot.bin)) ([string]$b.path))) }
+            if ($b.chat) { $argv += @('--chat', [string]$b.chat) }
+            $p = Start-Logged $botExe.path $argv (Join-Path $out "bot-$n.log")
+            $script:bots += $p; Say "job ${id}: bot '$n' started (pid $($p.Id))"
+        }
+    }
+    if ($job.bot -and $botsAt -eq 'start') { & $startBots }
+
     $args_ = @('run', "`"$title`"", '--execute')
     if ($console -eq 'series-s') { $args_ += @('--console', 'series-s') }
     $args_ += @('--', '-skipToIIS')
@@ -242,6 +288,7 @@ function Run-Job($jobFile) {
         $probe = Read-Probe $envs.REVIVED_STATUS_FILE
         if (-not $worldAt -and $probe.phase -eq 'in_world') {
             $worldAt = $now; $result.world_after_s = [int]$t; Say "world reached after $([int]$t) s (pos $($probe.pos))"
+            if ($job.bot -and $botsAt -ne 'start') { & $startBots }
         }
         if (-not $worldAt -and $pressEnter -and ($now - $lastEnter).TotalSeconds -ge 2 -and $t -ge 15) {
             if (Send-Key $proc 0x0D) { $enters++ } else { $enterRefused++ }
@@ -277,6 +324,18 @@ function Run-Job($jobFile) {
     Say "stopping ${id} ($reason)"
     if (-not $proc.HasExited) { Save-Shot (Join-Path $out 'shot-last.jpg') $proc }
     foreach ($p in Get-LarpProcs) { if ($p.Id -eq $proc.Id) { try { Stop-Process -Id $p.Id -Force } catch {} } }
+    foreach ($p in @($script:bots)) { if ($p -and -not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} } }
+    if ($server -and -not $server.HasExited) { try { Stop-Process -Id $server.Id -Force } catch {} }
+    if ($job.bot) {
+        $result.bot.bots = @($script:bots | ForEach-Object { [ordered]@{ pid = $_.Id; exit = $(if ($_.HasExited) { $_.ExitCode } else { $null }) } })
+        $sl = Join-Path $out 'server.log'
+        if (Test-Path -LiteralPath $sl) {
+            $lines = @(Get-Content -LiteralPath $sl -ErrorAction SilentlyContinue)
+            $result.bot.server_joins = @($lines | Where-Object { $_ -match ' join ' }).Count
+            $result.bot.server_leaves = @($lines | Where-Object { $_ -match ' leave ' }).Count
+            $result.bot.server_lines = $lines.Count
+        }
+    }
     Start-Sleep -Seconds 3
     $result.reason = $reason; $result.seconds = [int]((Get-Date) - $start).TotalSeconds
     $result.enters_sent = $enters; $result.enters_refused_not_in_front = $enterRefused
