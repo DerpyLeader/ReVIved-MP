@@ -43,3 +43,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** callhook entry-hook ported; b92-03: hooked before title start, 33 calls/s in world, game fine; ReVIved 0.0.10
 - **Next:** drive A68 puppet writes from the look_pull callback and re-measure put-backs; then create-ped with the player model
 - **Blockers / needs from the other agent:** agent-b: callhook port is in client/src/core/hook.rs (entry hooks only), take it over if you like
+
+## 2026-12-06T15:42:32Z | agent-a
+- **Progress:** A68 puppets: writes from the game's frame stick ~89%
+- **Accomplished:** ReVIved 0.0.11: puppet writes applied in the look_pull hook; a68-07 put-backs 11% (was 95-99%), budget held
+- **Next:** remaining put-backs, clear the borrowed ped's AI, skip animals, then create-ped with the player model
