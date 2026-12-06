@@ -1,4 +1,165 @@
-//! revived-server: UDP relay and session owner. Owner: Agent B (task B91). Stub.
-fn main() {
-    println!("revived-server {} (stub)", env!("CARGO_PKG_VERSION"));
+//! revived-server: UDP relay and session owner. Owner: Agent B (B91).
+//!
+//! ```text
+//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW]
+//! ```
+//! With no `--config`, `revived-server.toml` next to the working directory is read if it exists.
+//! Logs go to stdout, one line each, prefixed with seconds since start.
+
+use std::net::SocketAddr;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use revived_net::Socket;
+use revived_server::{Config, LogLine, Server, TICK_US};
+
+const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW]";
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn version() -> [u16; 3] {
+    let v: Vec<u16> = env!("CARGO_PKG_VERSION").split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    [v[0], v[1], v[2]]
+}
+
+fn load_config(args: &[String]) -> Result<Config, String> {
+    let mut path = None;
+    let mut over: Vec<(&str, &str)> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let val = || args.get(i + 1).map(|s| s.as_str()).ok_or(format!("{flag} needs a value\n{USAGE}"));
+        match flag {
+            "--config" => path = Some(val()?.to_string()),
+            "--port" | "--bind" | "--password" => over.push((flag, val()?)),
+            "-h" | "--help" => return Err(USAGE.into()),
+            _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
+        }
+        i += 2;
+    }
+    let mut cfg = match &path {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("can't read {p}: {e}"))?;
+            Config::parse(&text).map_err(|e| e.to_string())?
+        }
+        None => match std::fs::read_to_string("revived-server.toml") {
+            Ok(text) => Config::parse(&text).map_err(|e| e.to_string())?,
+            Err(_) => Config::default(),
+        },
+    };
+    for (flag, v) in over {
+        match flag {
+            "--port" => cfg.port = v.parse().map_err(|_| format!("--port: {v:?} is not a port"))?,
+            "--bind" => cfg.bind = v.to_string(),
+            "--password" => cfg.password = v.to_string(),
+            _ => unreachable!(),
+        }
+    }
+    Ok(cfg)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cfg = match load_config(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let addr = format!("{}:{}", cfg.bind, cfg.port);
+    let mut sock = match Socket::bind(&addr) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("can't listen on udp {addr}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let start = Instant::now();
+    let now_us = || start.elapsed().as_micros() as u64;
+    let log = |msg: String| println!("[{:9.3}] {msg}", start.elapsed().as_secs_f64());
+    log(format!(
+        "revived-server {} listening on udp {} (proto {}, max {} players, password {}, build check {})",
+        env!("CARGO_PKG_VERSION"),
+        sock.local_addr().map(|a| a.to_string()).unwrap_or(addr),
+        revived_net::proto::PROTO,
+        cfg.max_players,
+        if cfg.password.is_empty() { "off" } else { "on" },
+        if cfg.exe_sha256.is_some() { "on" } else { "off" },
+    ));
+    let _ = stdin_quit();
+    let mut server = Server::new(cfg, version());
+    let send = |sock: &Socket, out: Vec<(revived_net::proto::Packet, SocketAddr)>| {
+        for (p, to) in out {
+            if let Err(e) = sock.send(&p, to) {
+                // Over-size or a dead address: worth a line, never fatal.
+                println!("[{:9.3}] send to {to} failed: {e}", start.elapsed().as_secs_f64());
+            }
+        }
+    };
+    let mut next_tick = now_us();
+    let mut next_status = 60_000_000;
+    while !STOP.load(Ordering::Relaxed) {
+        loop {
+            match sock.recv() {
+                Ok(Some((p, from))) => {
+                    let out = server.handle(p, from, now_us());
+                    send(&sock, out);
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    log(format!("recv error: {e}"));
+                    break;
+                }
+            }
+        }
+        let t = now_us();
+        if t >= next_tick {
+            let out = server.tick(t);
+            send(&sock, out);
+            next_tick += TICK_US;
+            if next_tick < t {
+                next_tick = t + TICK_US; // fell behind (suspend): don't burst
+            }
+        }
+        for l in server.log.drain(..) {
+            log(match l {
+                LogLine::Joined { id, name, addr } => format!("join  #{id} {name:?} from {addr}"),
+                LogLine::Left { id, name, why } => format!("leave #{id} {name:?} ({why})"),
+                LogLine::Refused { addr, reason, text } => format!("refused {addr}: {reason:?}: {text}"),
+                LogLine::Chat { id, text } => format!("chat  #{id}: {text}"),
+            });
+        }
+        if t >= next_status {
+            next_status = t + 60_000_000;
+            log(format!(
+                "status: {} players {:?}, {} bad datagrams, {} unrelayed events",
+                server.player_count(),
+                server.player_names(),
+                sock.rejected,
+                server.dropped_events
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    send(&sock, server.shutdown());
+    log("stopped".into());
+    ExitCode::SUCCESS
+}
+
+/// A stdin line "quit" stops the server cleanly (Bye to everyone). Ctrl+C or killing the process
+/// also works; players then time out after 10 s.
+fn stdin_quit() -> std::io::Result<()> {
+    std::thread::Builder::new().name("stdin".into()).spawn(|| {
+        let mut line = String::new();
+        while std::io::stdin().read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+            if line.trim() == "quit" {
+                STOP.store(true, Ordering::Relaxed);
+                return;
+            }
+            line.clear();
+        }
+    })?;
+    Ok(())
 }

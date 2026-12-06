@@ -85,6 +85,11 @@ impl Connection {
         self.fill_in_flight();
     }
 
+    /// True once any packet from the peer has been taken in.
+    pub fn heard_from_peer(&self) -> bool {
+        self.remote_seq.is_some()
+    }
+
     /// Reliable events not yet acked, in flight or queued.
     pub fn unacked_events(&self) -> usize {
         self.in_flight.len() + self.queued.len()

@@ -1,0 +1,343 @@
+//! revived-server: UDP relay and session owner (docs/protocol.md "Server rules"). Owner: Agent B (B91).
+//!
+//! [`Server`] does no I/O and reads no clock: `handle` takes one packet, `tick` runs the 20 Hz
+//! relay, and both return the packets to send. `main.rs` wires it to a socket.
+
+pub mod config;
+
+use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hasher};
+use std::net::SocketAddr;
+
+use revived_net::proto::{password_hash, Event, Message, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_NAME};
+use revived_net::{raw, Connection};
+
+pub use config::Config;
+
+/// Relay rate (docs/protocol.md: Welcome tick rate 20).
+pub const TICK_RATE: u8 = 20;
+pub const TICK_US: u64 = 1_000_000 / TICK_RATE as u64;
+/// A player silent this long is dropped with Leave.
+pub const PLAYER_TIMEOUT_US: u64 = 10_000_000;
+/// Clock is sent this often.
+pub const CLOCK_EVERY_US: u64 = 30_000_000;
+/// Most addresses holding a Challenge at once; the oldest is forgotten past this.
+const MAX_PENDING: usize = 64;
+
+/// Bye reasons sent by the server.
+pub mod bye {
+    pub const SHUTDOWN: u8 = 1;
+}
+
+struct Player {
+    id: u8,
+    name: String,
+    addr: SocketAddr,
+    conn: Connection,
+    /// The salt this player answered, so a resent Hello (lost Welcome) is accepted without a
+    /// new Challenge.
+    salt: [u8; 16],
+    last_heard_us: u64,
+    /// Newest state and the server time it arrived.
+    state: Option<(u64, PlayerState)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LogLine {
+    Joined { id: u8, name: String, addr: SocketAddr },
+    Left { id: u8, name: String, why: &'static str },
+    Refused { addr: SocketAddr, reason: RefuseReason, text: String },
+    Chat { id: u8, text: String },
+}
+
+pub struct Server {
+    cfg: Config,
+    version: [u16; 3],
+    players: BTreeMap<u8, Player>,
+    by_addr: HashMap<SocketAddr, u8>,
+    pending: Vec<(SocketAddr, [u8; 16])>,
+    last_clock_us: u64,
+    /// Things worth a log line, drained by the caller.
+    pub log: Vec<LogLine>,
+    /// Events dropped because v0 can't say who sent them (Shot, Hit, Enter/ExitVehicle).
+    pub dropped_events: u64,
+}
+
+fn random_u64() -> u64 {
+    // RandomState is seeded from the OS RNG; good enough for salts and session ids.
+    let mut h = RandomState::new().build_hasher();
+    h.write_u64(0);
+    h.finish()
+}
+
+impl Server {
+    /// `version` is this server's ReVIved version; clients must match its first two numbers.
+    pub fn new(cfg: Config, version: [u16; 3]) -> Self {
+        Self {
+            cfg,
+            version,
+            players: BTreeMap::new(),
+            by_addr: HashMap::new(),
+            pending: Vec::new(),
+            last_clock_us: 0,
+            log: Vec::new(),
+            dropped_events: 0,
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub fn player_count(&self) -> usize {
+        self.players.len()
+    }
+
+    pub fn player_names(&self) -> Vec<(u8, String)> {
+        self.players.values().map(|p| (p.id, p.name.clone())).collect()
+    }
+
+    /// Game-clock minutes since midnight at server time `now_us`.
+    pub fn clock_minutes(&self, now_us: u64) -> u16 {
+        let mins = self.cfg.clock_start as f64 + now_us as f64 / 1e6 / self.cfg.seconds_per_minute.max(0.001);
+        (mins as u64 % 1440) as u16
+    }
+
+    fn refuse(&mut self, from: SocketAddr, reason: RefuseReason, text: String) -> (Packet, SocketAddr) {
+        self.log.push(LogLine::Refused { addr: from, reason, text: text.clone() });
+        (raw(Message::Refuse { reason, text }), from)
+    }
+
+    /// Takes in one packet from `from` at server time `now_us`.
+    pub fn handle(&mut self, p: Packet, from: SocketAddr, now_us: u64) -> Vec<(Packet, SocketAddr)> {
+        let mut out = Vec::new();
+        if let Message::Hello { name, password_hash: hash, version, exe_sha256 } = &p.msg {
+            self.hello(from, name, hash, *version, exe_sha256, now_us, &mut out);
+            return out;
+        }
+        let Some(&id) = self.by_addr.get(&from) else {
+            return out; // not joined: only Hello is answered
+        };
+        let Some(pl) = self.players.get_mut(&id) else { return out };
+        if p.header.session != pl.conn.session {
+            return out;
+        }
+        let Some(r) = pl.conn.receive(p) else { return out };
+        pl.last_heard_us = now_us;
+        match r.msg {
+            Message::State { state, .. } if r.newest => pl.state = Some((now_us, state)),
+            Message::Ping { t0 } => {
+                let pong = pl.conn.build(Message::Pong { t0, t1: now_us });
+                out.push((pong, from));
+            }
+            Message::Bye { .. } => {
+                self.remove(id, "bye");
+                return out;
+            }
+            _ => {}
+        }
+        for ev in r.events {
+            match ev {
+                Event::Chat { text, .. } => {
+                    self.log.push(LogLine::Chat { id, text: text.clone() });
+                    self.broadcast(Event::Chat { id, text }, Some(id));
+                }
+                _ => self.dropped_events += 1,
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hello(
+        &mut self,
+        from: SocketAddr,
+        name: &str,
+        hash: &[u8; 32],
+        version: [u16; 3],
+        exe: &[u8; 32],
+        now_us: u64,
+        out: &mut Vec<(Packet, SocketAddr)>,
+    ) {
+        // Checks that need no password first, so a wrong build hears why straight away.
+        if version[0] != self.version[0] || version[1] != self.version[1] {
+            let text = format!(
+                "server runs ReVIved {}.{}.x, you have {}.{}.{}",
+                self.version[0], self.version[1], version[0], version[1], version[2]
+            );
+            out.push(self.refuse(from, RefuseReason::WrongVersion, text));
+            return;
+        }
+        if let Some(want) = self.cfg.exe_sha256 {
+            if *exe != want {
+                let text = "your larp.exe differs from the server's (SHA-256)".to_string();
+                out.push(self.refuse(from, RefuseReason::WrongBuild, text));
+                return;
+            }
+        }
+        let mut joined_salt = [0u8; 16];
+        if !self.cfg.password.is_empty() {
+            let pending = self.pending.iter().find(|(a, _)| *a == from).map(|(_, s)| *s);
+            let salt = pending.or_else(|| self.by_addr.get(&from).map(|id| self.players[id].salt));
+            let no_hash = *hash == [0; 32];
+            match salt {
+                Some(salt) if password_hash(&self.cfg.password, &salt) == *hash => {
+                    self.pending.retain(|(a, _)| *a != from);
+                    joined_salt = salt;
+                }
+                // No hash yet and a Challenge is out (it was lost): send the same one again.
+                Some(salt) if no_hash && pending.is_some() => {
+                    out.push((raw(Message::Challenge { salt }), from));
+                    return;
+                }
+                Some(_) if !no_hash => {
+                    self.pending.retain(|(a, _)| *a != from);
+                    out.push(self.refuse(from, RefuseReason::Password, "wrong password".into()));
+                    return;
+                }
+                // A new address, or a restarted client at a joined one: new Challenge.
+                _ => {
+                    let mut salt = [0u8; 16];
+                    salt[..8].copy_from_slice(&random_u64().to_le_bytes());
+                    salt[8..].copy_from_slice(&random_u64().to_le_bytes());
+                    if self.pending.len() >= MAX_PENDING {
+                        self.pending.remove(0);
+                    }
+                    self.pending.push((from, salt));
+                    out.push((raw(Message::Challenge { salt }), from));
+                    return;
+                }
+            }
+        }
+
+        let name = clean_name(name);
+        // Hello from an address already in. If we've heard nothing from it since Welcome, the
+        // Welcome was lost: send it again on the same connection. Otherwise the client restarted
+        // (or a late copy of its Hello arrived): start a new session, so both ends begin fresh.
+        if let Some(&id) = self.by_addr.get(&from) {
+            if self.players[&id].name == name || name.is_empty() {
+                if self.players[&id].conn.heard_from_peer() {
+                    let session = self.new_session();
+                    let pl = self.players.get_mut(&id).unwrap();
+                    pl.conn = Connection::new(session);
+                }
+                let pl = self.players.get_mut(&id).unwrap();
+                pl.salt = joined_salt;
+                pl.last_heard_us = now_us;
+                out.push(self.welcome(id, now_us));
+                return;
+            }
+            self.remove(id, "rejoined under a new name");
+        }
+        if self.players.len() >= self.cfg.max_players as usize {
+            let text = format!("server is full ({} players)", self.cfg.max_players);
+            out.push(self.refuse(from, RefuseReason::Full, text));
+            return;
+        }
+        let Some(id) = (1..=u8::MAX).find(|i| !self.players.contains_key(i)) else { return };
+        let name = if name.is_empty() { format!("player{id}") } else { name };
+        if self.players.values().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+            out.push(self.refuse(from, RefuseReason::NameTaken, format!("the name {name:?} is taken")));
+            return;
+        }
+        let session = self.new_session();
+        let mut conn = Connection::new(session);
+        // What a new player should know, reliably: motd, clock, weather.
+        if !self.cfg.motd.is_empty() {
+            conn.send_event(Event::Chat { id: 0, text: self.cfg.motd.clone() });
+        }
+        conn.send_event(Event::Clock { minutes: self.clock_minutes(now_us) });
+        if self.cfg.weather != 0 {
+            conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
+        }
+        self.broadcast(Event::Join { id, name: name.clone() }, None);
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None });
+        self.by_addr.insert(from, id);
+        self.log.push(LogLine::Joined { id, name, addr: from });
+        out.push(self.welcome(id, now_us));
+    }
+
+    fn new_session(&self) -> u32 {
+        loop {
+            let s = random_u64() as u32;
+            if s != 0 && self.players.values().all(|p| p.conn.session != s) {
+                return s;
+            }
+        }
+    }
+
+    fn welcome(&mut self, id: u8, now_us: u64) -> (Packet, SocketAddr) {
+        let players = self.players.values().filter(|p| p.id != id).map(|p| (p.id, p.name.clone())).collect();
+        let pl = self.players.get_mut(&id).unwrap();
+        let p = pl.conn.build(Message::Welcome { player_id: id, tick_rate: TICK_RATE, server_time_us: now_us, players });
+        (p, pl.addr)
+    }
+
+    /// Queues a reliable event for every player but `except`.
+    fn broadcast(&mut self, ev: Event, except: Option<u8>) {
+        for p in self.players.values_mut().filter(|p| Some(p.id) != except) {
+            p.conn.send_event(ev.clone());
+        }
+    }
+
+    fn remove(&mut self, id: u8, why: &'static str) {
+        if let Some(p) = self.players.remove(&id) {
+            self.by_addr.remove(&p.addr);
+            self.log.push(LogLine::Left { id, name: p.name, why });
+            self.broadcast(Event::Leave { id }, None);
+        }
+    }
+
+    /// The 20 Hz relay: drops silent players, sends Clock every 30 s, and one Snapshot to every
+    /// player with the newest state of everyone else.
+    pub fn tick(&mut self, now_us: u64) -> Vec<(Packet, SocketAddr)> {
+        let silent: Vec<u8> = self
+            .players
+            .values()
+            .filter(|p| now_us.saturating_sub(p.last_heard_us) > PLAYER_TIMEOUT_US)
+            .map(|p| p.id)
+            .collect();
+        for id in silent {
+            self.remove(id, "timed out");
+        }
+        if now_us.saturating_sub(self.last_clock_us) >= CLOCK_EVERY_US {
+            self.last_clock_us = now_us;
+            let minutes = self.clock_minutes(now_us);
+            self.broadcast(Event::Clock { minutes }, None);
+        }
+        let states: Vec<(u8, u64, PlayerState)> =
+            self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, t, s))).collect();
+        let mut out = Vec::with_capacity(self.players.len());
+        for p in self.players.values_mut() {
+            let players = states
+                .iter()
+                .filter(|(id, _, _)| *id != p.id)
+                .map(|(id, t, s)| SnapshotEntry {
+                    id: *id,
+                    age_ms: (now_us.saturating_sub(*t) / 1000).min(u16::MAX as u64) as u16,
+                    state: *s,
+                })
+                .collect();
+            out.push((p.conn.build(Message::Snapshot { server_time_us: now_us, players }), p.addr));
+        }
+        out
+    }
+
+    /// Bye to everyone, for a clean shutdown.
+    pub fn shutdown(&mut self) -> Vec<(Packet, SocketAddr)> {
+        let out = self.players.values_mut().map(|p| (p.conn.build(Message::Bye { reason: bye::SHUTDOWN }), p.addr)).collect();
+        self.players.clear();
+        self.by_addr.clear();
+        out
+    }
+}
+
+/// Trims, drops control characters and cuts to `MAX_NAME` bytes on a char boundary.
+fn clean_name(name: &str) -> String {
+    let mut s: String = name.trim().chars().filter(|c| !c.is_control()).collect();
+    while s.len() > MAX_NAME {
+        s.pop();
+    }
+    s
+}

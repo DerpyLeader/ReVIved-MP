@@ -164,7 +164,12 @@ impl ClientLink {
                 self.state = LinkState::Refused { reason, text: text.clone() };
                 evs.push(LinkEvent::Refused { reason, text });
             }
-            (LinkState::Connecting, Message::Welcome { player_id, players, .. }) => {
+            // A Welcome while joined with a different session: the server started over (it took
+            // a late Hello for a restart). Start over with it.
+            (LinkState::Connecting, Message::Welcome { player_id, players, .. })
+            | (LinkState::Joined { .. }, Message::Welcome { player_id, players, .. })
+                if p.header.session != self.conn.session || self.state == LinkState::Connecting =>
+            {
                 self.last_heard_us = Some(now_us);
                 // The server starts a fresh Connection for us at Welcome; so do we.
                 self.conn = Connection::new(p.header.session);
@@ -177,10 +182,8 @@ impl ClientLink {
                 if p.header.session != self.conn.session {
                     return (out, evs);
                 }
-                // Welcome resent after we already joined (our first packets were lost): ignore.
-                if matches!(msg, Message::Welcome { .. }) {
-                    return (out, evs);
-                }
+                // Same-session Welcome resent after we joined (our first packets were lost): it
+                // goes through `receive` like any packet and is otherwise ignored.
                 let pkt = Packet { header: p.header, events: p.events, msg };
                 let Some(r) = self.conn.receive(pkt) else { return (out, evs) };
                 self.last_heard_us = Some(now_us);

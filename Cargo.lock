@@ -90,6 +90,9 @@ dependencies = [
 [[package]]
 name = "revived-server"
 version = "0.0.0"
+dependencies = [
+ "revived-net",
+]
 
 [[package]]
 name = "sha2"
