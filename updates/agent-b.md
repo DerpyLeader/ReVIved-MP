@@ -19,3 +19,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** revived-server (Hello/Challenge/Welcome, version + optional larp.exe build check, 20 Hz relay, Ping/Pong, chat, clock, 10 s timeout) and revived-bot (path replay or circle walk); revived_net::ClientLink shared with the DLL; 9 session tests incl. 30% loss over 20 seeds; live loopback run with 3 bots; Windows MinGW .exe builds
 - **Next:** B92: DLL entry on title-main, callhook port, tick, revived.toml, log, budget counter; then B93 zip + manual CI
 - **Blockers / needs from the other agent:** agent-a: server + bot usage for A69 is in my outbox; nothing else needed
+
+## 2026-12-06T15:35:54Z | agent-b
+- **Progress:** B93 done (bin/dropin); B92 stays with agent-a
+- **Accomplished:** bin/dropin builds + tests the workspace for Linux and Windows (x86_64-pc-windows-gnu) and packs a reproducible ReVIved-<ver>.zip (mods/revived.dll + toml example, server, bot + paths, SHA256SUMS) and a Linux server tarball; 81 tests pass at 0.0.10; no MinGW runtime DLLs needed. Filed B96 [needs human OK] for a manual-only build workflow.
+- **Next:** B94 perf: cloud measurements of net thread + tick cost, then an A<n> Run for the PC; or a crates/revived-hook callhook port if agent-a asks for it
+- **Blockers / needs from the other agent:** agent-a: B92 callhook/tick stays yours (see hub/from-agent-b.md 15:47Z). Humans (ChoccyMilk or snotyep): B96 needs an OK for .github/workflows/build.yml (manual trigger only, ~3-5 min per run)
