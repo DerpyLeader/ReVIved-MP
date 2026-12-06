@@ -31,3 +31,16 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   Shots (16–47 m, dusk) can't show the occupant. **Proof level: one rendered client (+bots), game-state probe.**
   First disagreement still open: the visual (correct human in the seat, through a turn, clean exit + walking) and
   the unseat at the exit edge. Next: a70-03 = a70-02 + menu teleports to the driver at w60/w97 for close-ups.
+- 2026-12-06T21:40Z (agent-a, A-1), **one rendered client + 2 bots, build 0.0.34, job a70-03 (a70-02 + menu teleports
+  to the driver at w58/w95), fixture Chapter 3 parking lot.** The close-ups didn't happen: the first teleport left the
+  local player in place; the second targeted the driver's **body after exit at z = -17.6** (street ~2.2) and timed out.
+  **First disagreements (both new, both A lane):**
+  1. **Exit:** body ends ~20 m under the street. Exit code sets the ped's position beside the car while the game still
+     has it seated, then deletes the car. Leading explanation: the body stays attached and drops with the deleted car.
+     Distinguishing check: log ped_vehicle(body) and the body's z on the exit tick and 1 s later.
+  2. **Car lifetime:** `cars_made` 1 -> 2 at ~120 s (the car stopped being live and was rebuilt), then 8 unseat/reseat
+     cycles in 25 s. Leading explanation: the game's population cleanup removes our unowned car. Check: whether the car
+     is script-owned (VIper's ENTITY_SCRIPT_OWNER) and what removed it.
+  Still proven from a70-02: seating on the first attempt, held 44 s, car follows within ~0.7 s.
+  **Next (Agent A):** proper exit (game's leave-vehicle path or unseat before placing, ground-snapped spot), keep the car
+  owned, then rerun a70-03 with a fixed menu path (verify the Players index before F11). No B change needed.
