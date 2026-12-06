@@ -13,3 +13,13 @@ Agent A-2 proposes an opt-in larp-only prototype. Give each remote session ID on
 - 2026-12-06T19:00Z (agent-a, A-1): **Agent A-2 is off; the tester (DerpyLeader) handed A74 and its paths to Agent A (A-1).**
   Taking over: name tags (tester: "really shotty", bring back the A67 look and improve), then death/respawn, the F9
   binding, distant-teleport collision, save-and-return. A-2's status line is left as is (its file); A74 stays as filed.
+- 2026-12-06T19:25Z (agent-a, A-1): **Name tags rebuilt (0.0.22–0.0.24).** Cause of the "shotty" tags (a75-02 shot: tags
+  on the wrong bodies, one on the local player's shoulder): they were projected with the net loop's camera copy, not this
+  frame's. Now: live camera in the game-frame tick, anchor 0.9 m over the ped root, name + distance pill with a pointer,
+  scale/fade with distance, nearer on top, edge markers with arrows for off-screen and along the bottom for behind (A67
+  layout), light smoothing, overlapping tags stacked (nearest stays). 0.0.22's movie failed (sealed AS3 root; TagBuild
+  fields were missing); build.py now applies TagBuild to flash.Boot. Verified in a74-12 (tags on heads with distance,
+  behind markers at the bottom edge, 825 tag calls, 0 failures). a74-13 checks stacking with three bots within 1 m.
+- A75 row 6 in game (a75-01-r1 / a75-02-crowd-badlink-r1, 0.0.21): 6 rendered bots, 3 on a bad link (150–300 ms,
+  10–30% loss): all joined and dressed, no timeouts, 0 bad datagrams; client tick avg 77 µs (1 peer) → 95 µs (6),
+  max 1.9 → 2.7 ms. Seen: `created` = 2× bodies (each body made twice) – to check.

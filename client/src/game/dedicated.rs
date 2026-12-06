@@ -32,7 +32,7 @@ struct Peer {
 }
 
 /// Tag anchor above the ped's root (≈ pelvis): just over the head.
-const TAG_ABOVE_ROOT: f64 = 1.0;
+const TAG_ABOVE_ROOT: f64 = 0.9;
 
 static INTERACTIVE: AtomicBool = AtomicBool::new(false);
 static DESIRED: Mutex<Vec<Peer>> = Mutex::new(Vec::new());
@@ -487,11 +487,12 @@ impl World {
             self.menu_text.clone_from(&self.menu.text);
         }
         let extent = self.extent.unwrap_or([1920.0, 1080.0]);
-        let marks: Vec<(u8, Mark)> = peers
+        let mut marks: Vec<(u8, Mark)> = peers
             .iter()
             .filter(|p| !self.menu.hide_tags && self.actors.get(&p.id).is_some_and(|a| a.dressed))
             .filter_map(|p| Some((p.id, mark(p)?)))
             .collect();
+        declutter(&mut marks, peers);
         self.labels.retain(|id| {
             marks.iter().any(|(m, _)| m == id)
                 || m.invoke("root.playerTag", &tag_args(*id, "", "", &Mark::HIDE, extent, 0.0)) != Some(true)
@@ -622,4 +623,43 @@ fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2
         // Nearer = larger depth = drawn on top.
         Arg::Num(if depth.is_finite() { depth as f64 } else { 0.0 }),
     ]
+}
+
+/// Rough on-screen size of a tag pill, normalised (16:9, 1.0 = picture width/height), for overlap.
+fn pill_size(name: &str, dist: &str, scale: f32) -> [f32; 2] {
+    let chars = name.chars().count().max(dist.chars().count()) as f32;
+    [(chars * 0.0082 + 0.016) * scale, 0.052 * scale]
+}
+
+/// Stacks overlapping tags: the nearest player keeps its place, others move up just enough to
+/// clear the ones already placed. Edge markers are spread the same way along their edge.
+fn declutter(marks: &mut [(u8, Mark)], peers: &[Peer]) {
+    let info = |id: u8| peers.iter().find(|p| p.id == id).map(|p| (p.dist, p.name.as_str()));
+    let mut order: Vec<usize> = (0..marks.len()).collect();
+    order.sort_by(|a, b| {
+        let da = info(marks[*a].0).map_or(f32::MAX, |i| if i.0.is_finite() { i.0 } else { f32::MAX });
+        let db = info(marks[*b].0).map_or(f32::MAX, |i| if i.0.is_finite() { i.0 } else { f32::MAX });
+        da.total_cmp(&db)
+    });
+    let mut placed: Vec<(i32, [f32; 2], [f32; 2])> = Vec::new();
+    for i in order {
+        let (id, mk) = marks[i];
+        let (dist, name) = info(id).unwrap_or((f32::NAN, ""));
+        let size = pill_size(name, &dist_text(dist), mk.scale);
+        let mut at = mk.at;
+        // Up for tags (they hang above heads), sideways-up for edge markers.
+        for _ in 0..8 {
+            let hit = placed.iter().find(|(mode, p, s)| {
+                *mode == mk.mode
+                    && (at[0] - p[0]).abs() < (size[0] + s[0]) / 2.0
+                    && (at[1] - p[1]).abs() < (size[1] + s[1]) / 2.0
+            });
+            match hit {
+                Some((_, p, s)) => at[1] = p[1] - (size[1] + s[1]) / 2.0 - 0.004,
+                None => break,
+            }
+        }
+        marks[i].1.at = at;
+        placed.push((mk.mode, at, size));
+    }
 }
