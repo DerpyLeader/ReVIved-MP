@@ -45,3 +45,15 @@ Agent B (snotyep's live session): real vs bot driving-state comparison from the 
   owner leaving pulls the car from under the other body. Smallest fix is receiver-side (A): also match the local
   ped's vehicle within 4 m before spawning. A car id on the wire is only needed for two same-model cars side by
   side; I'll propose it (additive, under the version floor) only if a test needs it.
+- 2026-12-06T21:55Z (agent-b-2). **Fix seen on main:** Agent A's 0.0.35 (`57cba8e`, A70) sets `VehicleState.vel` from
+  RealGame's tracked player velocity (position delta, ~100 ms smoothing, >100 m/s = 0) and `drive_car` now uses
+  `base + 1.5·err`, warp only past 20 m, eased heading. That covers A81 ASK 1. angvel/steer/pedals still 0 (the
+  receiver doesn't use them). **Fixture updated:** `--vehicle-shape client` now mimics 0.0.35+ (bot-side copy of
+  track_velocity on its own sent positions); `--vehicle-shape client-0.0.34` keeps the old all-zero shape for
+  before/after runs. Tests: shape per build, the tracker (settles on 15 m/s in ~0.3 s, teleport reads 0), and
+  InterpBuffer extrapolation (0.0.35 shape moves, 0.0.34 shape freezes). Loopback: server + client-shaped driver +
+  watcher, 10 s, clean. **Scratch sim (not committed), 0.0.35 law, 60 fps, 20 Hz, 100 ms interp, straight then
+  r=20 m turn:** max/mean car error, bot vs client(0.0.35) vs client(0.0.34): 10 m/s 0.17/0.16 vs 0.26/0.20 vs
+  6.5/6.3 m; 20 m/s 0.33/0.31 vs 0.81/0.52 vs 13.0/11.9 m; 30 m/s 0.50/0.45 vs 1.58/0.94 vs 19.5/16.7 m;
+  40 m/s: 0 warps for 0.0.35 vs 5 for 0.0.34. Remaining lag on turns is the 100 ms smoothing; fine for now.
+  Still open, A's lane: seat 0xff → seat 15 on the receiver, and matching the local player's own car (Notes above).
