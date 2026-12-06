@@ -50,6 +50,28 @@ bytes for every one listed there.
   get-camera call site 0x142322ec3 → 0x142324020; interior mode 0x1422da980. Used for blips.
 - **Archives.** The title loads `script.rpf`, among others (scripts, for the natives research track).
 
+### From larp's source (A65, 2026-12-06; larp-hle `vehicle.rs`, `mousehook.rs`, `mapmouse.rs`, GPL-3.0, ported from Darner/TrustNo1)
+- **Build identity.** larp names 1.0.2.1 by the BLAKE3 of the original exe:
+  `b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93` ("Xbox Series master").
+- **How larp maps the title.** As `larp-image-<first 16 hex of that hash>.dll`, relocated: on the tester's PC
+  at `0x7ffa56f80000`. Use base + RVA. See findings/a65-larp-deep-dive.md.
+- **Camera directors (`camInterface`).**
+  - Gameplay director RVA 0x099fece8 (`camGameplayDirector`, joaat 0x3e9ed27f).
+  - Cinematic director 0x098c1470 (0xd9b9a56e); a second cinematic director 0x098c1478 (0xfe7349f3).
+  - **Dominant rendered director** 0x098c14e8 (`camInterface::ms_DominantRenderedDirector`).
+  - Per director: `m_RenderState` u8 at +0x258 (0 rendering, 1 in, 2 out, 3 not rendering); paused at
+    +0x25e. A starting point for A66's view-projection.
+- **Vehicle model type.** In `[veh+0x20]`: aircraft when `u32 [+0x1dc] & 0x62` is set (plane, heli, blimp).
+- **HUD.** Standard state virtual function RVA 0x04df8430 (larp uses it with the HUD manager for the radial
+  wheel check).
+- **Pause map (larp hooks part of this; findings/a65 "Hook sites larp already uses").**
+  - Manager 0x074fc260; input handler vtable 0x061bae50.
+  - Screen-normalized→world 0x1422da8c0, prologue `56 48 83 ec 30 48 89 ce`.
+  - Add target delta 0x1422daac0; zoom step at pivot 0x1422daf20; interior mode 0x1422da980.
+  - Set cursor normalized 0x1423246d0; init cursor 0x142324060; set cursor active 0x1423240c0;
+    mark panned 0x142324120; manager reset idle 0x1422ddfc0.
+  - The map counts as open while its handler updated within 250 ms.
+
 ## Unknown (to find, with the board task that finds it)
 | What | Why | Task |
 |---|---|---|

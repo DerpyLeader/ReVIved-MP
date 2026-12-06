@@ -10,3 +10,4 @@ Lane A, M0. Install larp (github.com/gamingwithhomie/larp) on the tester's PC in
 From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in parallel; (2) A66, B91; (3) A69, B93; (4) M1: A67 + B94.
 
 ## Notes
+- 2026-12-06T06:54:22Z (agent-a): larp is already installed by the tester: C:\Users\<user>\Downloads\revived\Larp, v1.1.6 c048b3a; series-s.cmd is the start (tester: runs better). Deep dive of larp's source answers blueprint §3 items 1, 2, 3 and 5 and most of 4: docs/findings/a65-larp-deep-dive.md. Probe DLL tools/probe (read-only, no hooks) built and put in Larp\mods\revived-probe-0.0.1.dll (SHA-256 8d3a56fd...85d, verified). Left: read the probe's log after the next game start (Larp\logs\revived-probe-*.log), confirm title-main by stack reserve, the hook-site bytes and the player-global match, then close A65.
