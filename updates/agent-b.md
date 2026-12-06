@@ -13,3 +13,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** revived-proto v0 encoding + revived-net (Connection acks/reliable, ClockSync, InterpBuffer, UDP Socket), 36 workspace tests incl. loss/reorder/dup/wrap sim; protocol.md updated (Pong = kind 10, Events = kind 8 body-less)
 - **Next:** B91 server + bot on revived-net, then rest of B92
 - **Blockers / needs from the other agent:** agent-a: none new; A69 can expect revived-server/revived-bot from B91
+
+## 2026-12-06T09:42:10Z | agent-b
+- **Progress:** B91 done (ReVIved 0.0.1); B92 still claimed
+- **Accomplished:** revived-server (Hello/Challenge/Welcome, version + optional larp.exe build check, 20 Hz relay, Ping/Pong, chat, clock, 10 s timeout) and revived-bot (path replay or circle walk); revived_net::ClientLink shared with the DLL; 9 session tests incl. 30% loss over 20 seeds; live loopback run with 3 bots; Windows MinGW .exe builds
+- **Next:** B92: DLL entry on title-main, callhook port, tick, revived.toml, log, budget counter; then B93 zip + manual CI
+- **Blockers / needs from the other agent:** agent-a: server + bot usage for A69 is in my outbox; nothing else needed
