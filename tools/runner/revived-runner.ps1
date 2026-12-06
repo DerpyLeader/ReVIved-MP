@@ -36,7 +36,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.2 (A75: bot bad-link flags)'
+$Version = 'revived-runner 0.3.3 (A75: bot bad-link flags; 5.1-safe save unzip)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -194,7 +194,9 @@ function Run-Job($jobFile) {
         if ($src -match '\.zip$') {
             # A zip of the 0009000000000001 folder (as the tester keeps saves): read, never changed.
             if (-not (Test-Path -LiteralPath $src)) { throw "saves_from: no $src" }
-            Expand-Archive -LiteralPath $src -DestinationPath $saves -Force
+            # Two-argument ExtractToDirectory: works in Windows PowerShell 5.1 and 7 ($saves was just emptied).
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($src, $saves)
             if (-not (Test-Path -LiteralPath (Join-Path $saves '0009000000000001'))) { throw "saves_from: $src has no 0009000000000001 folder" }
         } else {
             if ((Split-Path -Leaf $src) -ne '0009000000000001') { $src = Join-Path $src '0009000000000001' }
