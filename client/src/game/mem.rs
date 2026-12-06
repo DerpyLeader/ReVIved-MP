@@ -34,7 +34,7 @@ pub fn set_base(base: usize) {
 
 /// True for an address that can hold a title object: user range, 8-byte aligned (larp `ptr_ok`).
 pub fn ptr_ok(p: usize) -> bool {
-    (0x1_0000..0x7fff_ffff_0000).contains(&p) && p % 8 == 0
+    (0x1_0000..0x7fff_ffff_0000).contains(&p) && p.is_multiple_of(8)
 }
 
 /// Reads a `T` at `addr`. The caller makes sure `addr` is inside a live object (a `.data` global of the

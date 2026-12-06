@@ -51,3 +51,14 @@ numbers are the unit test `real.rs::projects_like_the_screenshot`.
 `client/src/game/mem.rs` (reads, packed positions) and `client/src/game/real.rs` (`RealGame: GameApi`): in_world,
 local_state (position, heading, velocity, move mode from speed, PAUSED flag), camera. 5 tests. They need two
 `pub mod` lines in `game/mod.rs` (Agent B's file) and the image base from the core (`mem::set_base`): board task B95.
+
+## In a vehicle (ported from larp, 2026-12-06)
+-  ports larp's vehicle reads (from Darner/TrustNo1, GPL-3.0), which larp ships
+  and uses on 1.0.2.1:
+  - the ped's vehicle component (ids 0x47 / 0x46) → the vehicle the player is in;
+  - the seat manager → which seat (0 = driver);
+  - the model's type (1 plane, 5 helicopter, 6 blimp).
+- The vehicle's position and rotation are read with the ped's entity layout (both have the entity type byte at
+  +0x30): rows +0x40/+0x50/+0x60, packed position +0x70. **Not yet checked in a vehicle run**, because the
+  scripted keys can't get the player into a car from the boat save. That goes with A70.
+-  fills  from this.

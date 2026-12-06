@@ -4,9 +4,9 @@
 //! a66-03) or comes from larp's source; see docs/game-facts.md "Player and camera (A66)" and
 //! docs/findings/a66-player-camera.md. Readers return `None` rather than guess.
 //!
-//! Done: in_world, local_state (position, heading, velocity, flags), camera (view-projection from the
-//! dominant director's frame). Not yet: model, health, armour, weapon, move mode beyond speed, vehicle (A70),
-//! map_to_screen (A67), puppets (A68), set_world.
+//! Done: in_world, local_state (position, heading, velocity, flags, the vehicle part: seat, type, transform;
+//! see vehicle.rs), camera (view-projection from the dominant director's frame). Not yet: model, health, armour,
+//! weapon, move mode beyond speed, vehicle model/velocities (A70), map_to_screen (A67), puppets (A68), set_world.
 
 use std::cell::Cell;
 use std::time::Instant;
@@ -165,6 +165,7 @@ impl GameApi for RealGame {
             ..Default::default()
         };
         s.set(revived_proto::flags::PAUSED, !Self::flags_clear());
+        s.set_vehicle(super::vehicle::vehicle_state(mem::base(), ped));
         Some(s)
     }
 
