@@ -114,17 +114,13 @@ impl ClientLink {
                 self.state = LinkState::Closed;
                 return (out, Some(LinkEvent::Closed));
             }
-            LinkState::Connecting => {
-                if self.last_hello_us.is_none_or(|t| now_us.saturating_sub(t) >= HELLO_RESEND_US) {
-                    self.last_hello_us = Some(now_us);
-                    out.push(self.hello());
-                }
+            LinkState::Connecting if self.last_hello_us.is_none_or(|t| now_us.saturating_sub(t) >= HELLO_RESEND_US) => {
+                self.last_hello_us = Some(now_us);
+                out.push(self.hello());
             }
-            LinkState::Joined { .. } => {
-                if self.last_ping_us.is_none_or(|t| now_us.saturating_sub(t) >= PING_EVERY_US) {
-                    self.last_ping_us = Some(now_us);
-                    out.push(self.conn.build(Message::Ping { t0: now_us }));
-                }
+            LinkState::Joined { .. } if self.last_ping_us.is_none_or(|t| now_us.saturating_sub(t) >= PING_EVERY_US) => {
+                self.last_ping_us = Some(now_us);
+                out.push(self.conn.build(Message::Ping { t0: now_us }));
             }
             _ => {}
         }

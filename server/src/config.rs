@@ -141,7 +141,7 @@ impl Config {
                 }
                 "seconds_per_minute" => {
                     c.seconds_per_minute = num(k, v, line)?;
-                    if !(c.seconds_per_minute > 0.0) {
+                    if c.seconds_per_minute.is_nan() || c.seconds_per_minute <= 0.0 {
                         return Err(err("seconds_per_minute must be above 0".into()));
                     }
                 }

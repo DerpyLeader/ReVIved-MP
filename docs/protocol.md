@@ -82,8 +82,41 @@ snapshots around that time (position and velocity linearly, heading the short wa
 rotation by normalised lerp; discrete fields from the older one). Past the newest snapshot they
 extrapolate along their velocity for up to 250 ms, then freeze.
 
+## Joining (B91, `revived_net::ClientLink` + `revived-server`)
+Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
+1. The client sends Hello every 500 ms until answered, with a zero password hash until it has a salt.
+2. The server checks, in order: version (major and minor must equal the server's; patch may differ;
+   else Refuse 2), build (if the server has `exe_sha256` set, the Hello's must match; else Refuse 1),
+   password (below), room (Refuse 4), name (case-insensitive, Refuse 5; an empty name becomes
+   `player<id>`).
+3. Password: with none set, any hash is accepted and there is no Challenge. With one set, the first
+   Hello gets a Challenge with a fresh salt (a zero-hash Hello gets the same salt again, in case the
+   Challenge was lost); a Hello with `SHA-256(password ‖ salt)` is let in; any other non-zero hash
+   gets Refuse 3.
+4. Welcome starts the session: its header carries the session id, and both ends start a fresh
+   `Connection` (seq 0, no acks). Player ids are 1..255, lowest free; id 0 is the server (motd chat).
+5. A Hello from an address already in: if the server has heard nothing from it since Welcome, the
+   Welcome was lost and is sent again on the same session. Otherwise (the client restarted, or a
+   late copy arrived) the server starts a **new session id** for the same player id; a joined client
+   that gets a Welcome with a different session id starts over with it.
+6. Right after Welcome the server queues, reliably: motd (Chat from id 0, if set), Clock, Weather
+   (if set). Everyone else gets Join.
+
 ## Server rules
-- The server relays the newest State of each player in every Snapshot. A player silent for 10 s is
-  dropped with Leave.
-- The server owns the clock and weather. It sends Clock every 30 s and Weather on change.
-- Config file `revived-server.toml`: port, password, max players (8), message of the day.
+- Every 50 ms (20 Hz) each player gets one Snapshot with the newest State of every *other* player
+  that has sent one; `age_ms` is how long ago that State arrived. Older-than-newest States are
+  ignored.
+- Ping is answered at once with Pong. A player silent for 10 s is dropped with Leave; so is one
+  that sends Bye. On shutdown (stdin line `quit`) the server sends Bye reason 1 to everyone.
+- Chat is relayed to everyone but the sender, with `id` set by the server to the sender's id.
+- **Not relayed in v0:** EnterVehicle, ExitVehicle, Shot, Hit sent by a client (the events carry
+  no sender id; vehicle state is in PlayerState anyway). They're counted and dropped. Relaying them
+  needs a sender id: a wire change for M2/M3.
+- The server owns the clock: Clock goes to everyone every 30 s; the game clock starts at
+  `clock_start` and advances one minute per `seconds_per_minute` real seconds. Weather goes to
+  joiners when set (no weather changes yet).
+- The client gives up on a server silent for 10 s.
+- Config file `revived-server.toml` (flat `key = value`): `port` (7777), `bind` ("0.0.0.0"),
+  `password` (""), `max_players` (8, at most 8 so a Snapshot fits), `motd`, `exe_sha256` (""),
+  `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none). Example:
+  `server/revived-server.example.toml`.

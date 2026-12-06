@@ -147,10 +147,7 @@ impl Path {
             va.vel = vel;
             let dot: f32 = (0..4).map(|k| va.rot[k] * vb.rot[k]).sum();
             let sign = if dot < 0.0 { -1.0 } else { 1.0 };
-            let mut q = [0.0f32; 4];
-            for k in 0..4 {
-                q[k] = va.rot[k] + (sign * vb.rot[k] - va.rot[k]) * u as f32;
-            }
+            let mut q: [f32; 4] = std::array::from_fn(|k| va.rot[k] + (sign * vb.rot[k] - va.rot[k]) * u as f32);
             let n = q.iter().map(|x| x * x).sum::<f32>().sqrt();
             if n > 0.0 {
                 q.iter_mut().for_each(|x| *x /= n);
@@ -167,9 +164,7 @@ impl Path {
     /// Moves every keyframe by `d` metres.
     pub fn offset(&mut self, d: [f64; 3]) {
         for (_, s) in &mut self.keys {
-            for k in 0..3 {
-                s.pos[k] += d[k];
-            }
+            s.pos.iter_mut().zip(d).for_each(|(p, d)| *p += d);
             if let Some(v) = &mut s.vehicle {
                 v.pos = s.pos;
             }
