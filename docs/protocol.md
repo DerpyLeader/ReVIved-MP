@@ -126,7 +126,9 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
   `clock_start` and advances one minute per `seconds_per_minute` real seconds. Weather goes to
   joiners when set (no weather changes yet).
 - Outfit (A77) is relayed to everyone else with the sender's id. Up to 515 bytes: it rides on packets with room
-  for it, so with big in-vehicle snapshots it can wait for a Pong or a short batch.
+  for it, so with big in-vehicle snapshots it can wait for a Pong or a short batch. The server keeps each player's
+  newest Outfit and queues them all on a new or restarted session right after Welcome (B102), so a late joiner
+  doesn't wait for the 10 s resend; a player's outfit goes when they leave.
 - **Shots and hits (B98, shooter-authoritative v1, `server/src/combat.rs`):** Shot goes to every other player within
   400 m of its origin (or with no state yet); dropped if non-finite, a zero direction, more than 50 m from the
   shooter's last position, or over 20/s (burst 30). Hit goes to its target only; dropped for a self-hit, an unknown

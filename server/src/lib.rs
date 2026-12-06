@@ -48,6 +48,8 @@ struct Player {
     state: Option<(u64, PlayerState)>,
     shots: combat::Bucket,
     hits: combat::Bucket,
+    /// B102: their last outfit (A77), handed to players who join later.
+    outfit: Option<Vec<[u32; 2]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,7 +156,13 @@ impl Server {
                     self.broadcast(Event::Chat { id, text }, Some(id));
                 }
                 // A77: relayed as is, with the sender's id.
-                Event::Outfit { items, .. } => self.broadcast(Event::Outfit { id, items }, Some(id)),
+                // B102: and kept for players who join later.
+                Event::Outfit { items, .. } => {
+                    if let Some(pl) = self.players.get_mut(&id) {
+                        pl.outfit = Some(items.clone());
+                    }
+                    self.broadcast(Event::Outfit { id, items }, Some(id));
+                }
                 Event::Shot { origin, dir, weapon, .. } => self.shot(id, origin, dir, weapon, now_us),
                 Event::Hit { target, damage, .. } => self.hit(id, target, damage, now_us),
                 _ => self.dropped_events += 1,
@@ -242,8 +250,10 @@ impl Server {
             if self.players[&id].name == name || name.is_empty() {
                 if self.players[&id].conn.heard_from_peer() {
                     let session = self.new_session();
+                    let mut conn = Connection::new(session);
+                    self.queue_outfits(&mut conn, id);
                     let pl = self.players.get_mut(&id).unwrap();
-                    pl.conn = Connection::new(session);
+                    pl.conn = conn;
                 }
                 let pl = self.players.get_mut(&id).unwrap();
                 pl.salt = joined_salt;
@@ -274,11 +284,22 @@ impl Server {
         if self.cfg.weather != 0 {
             conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
         }
+        self.queue_outfits(&mut conn, id);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST) });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None });
         self.by_addr.insert(from, id);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));
+    }
+
+    /// B102: the outfits everyone else has sent so far, queued (reliable) on a new or restarted
+    /// session of player `id`, so they don't wait for the next 10 s resend.
+    fn queue_outfits(&self, conn: &mut Connection, id: u8) {
+        for p in self.players.values().filter(|p| p.id != id) {
+            if let Some(items) = &p.outfit {
+                conn.send_event(Event::Outfit { id: p.id, items: items.clone() });
+            }
+        }
     }
 
     fn new_session(&self) -> u32 {

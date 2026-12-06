@@ -514,3 +514,66 @@ fn big_outfits_reach_everyone_with_full_vehicle_batches() {
     assert!(all_in(&w), "not every outfit arrived in 2 s");
     eprintln!("all 15 x 14 outfits in after {} ms", steps * 50);
 }
+
+fn outfits(c: &Client) -> Vec<(u8, Vec<[u32; 2]>)> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::Outfit { id, items }) => Some((*id, items.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// B102: a player who joins after an outfit was sent gets it (the newest one) at once, not on the
+/// sender's next 10 s resend; players with no outfit yet send nothing.
+#[test]
+fn late_joiner_gets_the_newest_outfits_at_once() {
+    let mut w = World::new(Config::default());
+    let a = w.add(cfg("alice", ""));
+    let b = w.add(cfg("bob", ""));
+    w.run(5);
+    w.clients[a].link.send_event(Event::Outfit { id: 0, items: vec![[1, 1]] });
+    w.run(2);
+    w.clients[a].link.send_event(Event::Outfit { id: 0, items: vec![[2, 3], [4, 5]] });
+    w.run(2);
+    assert_eq!(outfits(&w.clients[b]), vec![(1, vec![[1, 1]]), (1, vec![[2, 3], [4, 5]])]);
+    let c = w.add(cfg("carol", ""));
+    w.run(2); // Hello, Welcome + events: within 100 ms
+    assert_eq!(w.clients[c].link.player_id(), Some(3));
+    assert_eq!(outfits(&w.clients[c]), vec![(1, vec![[2, 3], [4, 5]])], "only alice's newest; bob never sent one");
+    // Nothing comes back to the sender itself.
+    assert!(outfits(&w.clients[a]).is_empty());
+}
+
+/// B102: a client that restarts (new session from the same address) gets the outfits again;
+/// a player who left takes theirs with them.
+#[test]
+fn restarted_client_gets_outfits_again_and_leavers_take_theirs() {
+    let mut w = World::new(Config::default());
+    let a = w.add(cfg("alice", ""));
+    let b = w.add(cfg("bob", ""));
+    let c = w.add(cfg("carol", ""));
+    w.run(5);
+    w.clients[a].link.send_event(Event::Outfit { id: 0, items: vec![[9, 0]] });
+    w.clients[c].link.send_event(Event::Outfit { id: 0, items: vec![[8, 0]] });
+    w.run(3);
+    w.clients[b].link = ClientLink::new(cfg("bob", ""));
+    w.clients[b].events.clear();
+    w.run(3);
+    assert_eq!(w.clients[b].link.player_id(), Some(2));
+    let mut got = outfits(&w.clients[b]);
+    got.sort();
+    assert_eq!(got, vec![(1, vec![[9, 0]]), (3, vec![[8, 0]])]);
+    // carol leaves; a newcomer hears only alice's.
+    let bye = w.clients[c].link.bye();
+    let from = w.clients[c].addr;
+    w.put(None, from, bye);
+    w.deliver();
+    w.run(2);
+    let d = w.add(cfg("dave", ""));
+    w.run(3);
+    // dave takes carol's old id 3, and none of her clothes.
+    assert_eq!(w.clients[d].link.player_id(), Some(3));
+    assert_eq!(outfits(&w.clients[d]), vec![(1, vec![[9, 0]])]);
+}
