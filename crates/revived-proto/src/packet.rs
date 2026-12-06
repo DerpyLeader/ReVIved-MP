@@ -181,8 +181,12 @@ pub enum Event {
     Chat { id: u8, text: String },
     EnterVehicle { seat: u8 },
     ExitVehicle,
-    Shot { origin: [f64; 3], dir: [f32; 3], weapon: u32 },
-    Hit { target: u8, damage: u16 },
+    /// A shot fired (B98/A78). `id` is the shooter: clients send 0, the server fills in the sender's id
+    /// and relays it to players in range. `dir` is a unit vector, `weapon` the weapon hash.
+    Shot { id: u8, origin: [f64; 3], dir: [f32; 3], weapon: u32 },
+    /// The shooter's client saw its shot hurt `target` (B98/A79, shooter-authoritative for v1). `id` is
+    /// the shooter, filled by the server; the server delivers it to `target` only.
+    Hit { id: u8, target: u8, damage: u16 },
     /// `blend` 0..1 towards the new weather.
     Weather { hash: u32, blend: f32 },
     /// Minutes since midnight, 0..1440.
@@ -225,12 +229,14 @@ impl Event {
             }
             Event::EnterVehicle { seat } => w.u8(*seat),
             Event::ExitVehicle => {}
-            Event::Shot { origin, dir, weapon } => {
+            Event::Shot { id, origin, dir, weapon } => {
+                w.u8(*id);
                 w.f64s(origin);
                 w.f32s(dir);
                 w.u32(*weapon);
             }
-            Event::Hit { target, damage } => {
+            Event::Hit { id, target, damage } => {
+                w.u8(*id);
                 w.u8(*target);
                 w.u16(*damage);
             }
@@ -258,8 +264,8 @@ impl Event {
             3 => Event::Chat { id: r.u8()?, text: r.str(MAX_CHAT)? },
             4 => Event::EnterVehicle { seat: r.u8()? },
             5 => Event::ExitVehicle,
-            6 => Event::Shot { origin: r.f64s()?, dir: r.f32s()?, weapon: r.u32()? },
-            7 => Event::Hit { target: r.u8()?, damage: r.u16()? },
+            6 => Event::Shot { id: r.u8()?, origin: r.f64s()?, dir: r.f32s()?, weapon: r.u32()? },
+            7 => Event::Hit { id: r.u8()?, target: r.u8()?, damage: r.u16()? },
             8 => Event::Weather { hash: r.u32()?, blend: r.f32()? },
             9 => Event::Clock { minutes: r.u16()? },
             10 => {
@@ -417,8 +423,8 @@ mod tests {
             Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
-            Event::Shot { origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },
-            Event::Hit { target: 2, damage: 25 },
+            Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },
+            Event::Hit { id: 4, target: 2, damage: 25 },
             Event::Weather { hash: 0xABCD, blend: 0.5 },
             Event::Clock { minutes: 720 },
         ]

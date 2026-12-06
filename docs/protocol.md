@@ -2,8 +2,14 @@
 
 Implemented in `crates/revived-proto` (encoding) and `crates/revived-net` (acks, reliable events,
 clock sync, interpolation). Any wire change bumps `PROTO` (`revived_proto::PROTO`) in the same commit
-as this file. Client and server refuse a different `PROTO`. v0 is not frozen until the first build
-reaches the tester's PC.
+as this file. Client and server refuse a different `PROTO`.
+
+**Versioning since builds reach the PC (B100):** `PROTO` stays 0. A change that older builds can't read
+(a new event type, a new field) goes in together with a server **version floor** (`MIN_PATCH_0_0` in
+revived-server): once the server is at least that version it refuses older clients with WrongVersion and
+a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
+floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
+Shot and Hit).
 
 ## Packet
 UDP, at most 1200 bytes, little-endian, hand-written encoding (no serde formats on the wire).
@@ -52,10 +58,13 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 3 | Chat | id u8, text str ≤ 200 |
 | 4 | EnterVehicle | seat u8 |
 | 5 | ExitVehicle | none |
-| 6 | Shot | origin f64×3, dir f32×3, weapon hash u32 |
-| 7 | Hit | target id u8, damage u16 |
+| 6 | Shot | shooter id u8, origin f64×3, dir f32×3 (unit), weapon hash u32 |
+| 7 | Hit | shooter id u8, target id u8, damage u16 |
 | 8 | Weather | type hash u32, blend f32 (0..1) |
 | 9 | Clock | minutes since midnight u16 |
+| 10 | Outfit | id u8, count u8 (≤ 64), then count × (item hash u32, variant u32) |
+
+Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
 ## PlayerState (53 bytes on foot, 129 in a vehicle)
 ```
@@ -116,7 +125,17 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
 - The server owns the clock: Clock goes to everyone every 30 s; the game clock starts at
   `clock_start` and advances one minute per `seconds_per_minute` real seconds. Weather goes to
   joiners when set (no weather changes yet).
+- Outfit (A77) is relayed to everyone else with the sender's id. Up to 515 bytes: it rides on packets with room
+  for it, so with big in-vehicle snapshots it can wait for a Pong or a short batch.
+- **Shots and hits (B98, shooter-authoritative v1, `server/src/combat.rs`):** Shot goes to every other player within
+  400 m of its origin (or with no state yet); dropped if non-finite, a zero direction, more than 50 m from the
+  shooter's last position, or over 20/s (burst 30). Hit goes to its target only; dropped for a self-hit, an unknown
+  target, shooter and target more than 1000 m apart, or over 20/s (burst 30); damage above 250 is cut to 250.
+  Both carry the shooter's id. The target's client applies the damage to its own player (A79).
 - The client gives up on a server silent for 10 s.
+- **Client, snapshots (B97):** batches of one tick can arrive out of order. The client keeps each entry that is
+  newer (`server_time_us`) than the last one it passed on for that player, from any packet; per player, times only
+  go forward.
 - Config file `revived-server.toml` (flat `key = value`): `port` (7777), `bind` ("0.0.0.0"),
   `password` (""), `max_players` (16, valid range 1–16), `motd`, `exe_sha256` (""),
   `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none). Example:

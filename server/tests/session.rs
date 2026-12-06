@@ -347,3 +347,114 @@ fn sixteen_clients_receive_every_other_players_vehicle_state() {
         assert_eq!(ids.len(), 15);
     }
 }
+
+// ---- B98: shots and hits ----
+
+fn id_of(c: &Client) -> u8 {
+    c.link.player_id().expect("joined")
+}
+
+fn shots(c: &Client) -> Vec<(u8, u32)> {
+    c.events.iter().filter_map(|e| match e { LinkEvent::Event(Event::Shot { id, weapon, .. }) => Some((*id, *weapon)), _ => None }).collect()
+}
+
+fn hits(c: &Client) -> Vec<(u8, u8, u16)> {
+    c.events
+        .iter()
+        .filter_map(|e| match e { LinkEvent::Event(Event::Hit { id, target, damage }) => Some((*id, *target, *damage)), _ => None })
+        .collect()
+}
+
+/// `n` walkers 100 m apart along x (walker()), all joined with states in.
+fn combat_world(n: usize) -> World {
+    let mut w = World::new(Config::default());
+    for i in 0..n {
+        w.add(cfg(&format!("p{i}"), ""));
+    }
+    w.run(10);
+    w
+}
+
+#[test]
+fn shots_go_to_players_in_range_with_the_shooters_id() {
+    let mut w = combat_world(6); // p5 is 500 m from p0: out of the 400 m shot range
+    let me = id_of(&w.clients[0]);
+    let origin = walker(0, w.now).pos;
+    w.clients[0].link.send_event(Event::Shot { id: 0, origin, dir: [1.0, 0.0, 0.0], weapon: 0xABC });
+    w.run(3);
+    assert!(shots(&w.clients[0]).is_empty(), "not echoed to the shooter");
+    for i in 1..5 {
+        assert_eq!(shots(&w.clients[i]), vec![(me, 0xABC)], "p{i}");
+    }
+    assert!(shots(&w.clients[5]).is_empty(), "p5 is out of range");
+    assert_eq!(w.server.combat.shots_relayed, 1);
+}
+
+#[test]
+fn bad_shots_are_dropped() {
+    let mut w = combat_world(2);
+    let far = [5_000.0, 0.0, 10.0]; // nowhere near the shooter
+    w.clients[0].link.send_event(Event::Shot { id: 0, origin: far, dir: [1.0, 0.0, 0.0], weapon: 1 });
+    w.clients[0].link.send_event(Event::Shot { id: 0, origin: walker(0, w.now).pos, dir: [0.0, 0.0, 0.0], weapon: 2 });
+    w.run(3);
+    assert!(shots(&w.clients[1]).is_empty());
+    assert_eq!(w.server.combat.shots_dropped, 2);
+}
+
+#[test]
+fn shots_are_rate_limited() {
+    let mut w = combat_world(2);
+    for _ in 0..100 {
+        w.clients[0].link.send_event(Event::Shot { id: 0, origin: walker(0, w.now).pos, dir: [0.0, 1.0, 0.0], weapon: 3 });
+    }
+    w.run(1);
+    let got = shots(&w.clients[1]).len();
+    // The reliable queue drains over a few packets; within that the burst (30) plus the rate apply.
+    w.run(20);
+    let total = shots(&w.clients[1]).len();
+    assert!((30..=60).contains(&total), "relayed {total} (first step {got})");
+    assert_eq!(w.server.combat.shots_relayed + w.server.combat.shots_dropped, 100);
+}
+
+#[test]
+fn hits_reach_only_their_target_capped() {
+    let mut w = combat_world(4);
+    let (p0, p1, p2) = (id_of(&w.clients[0]), id_of(&w.clients[1]), id_of(&w.clients[2]));
+    w.clients[0].link.send_event(Event::Hit { id: 0, target: p1, damage: 40 });
+    w.clients[0].link.send_event(Event::Hit { id: 0, target: p2, damage: 9_999 });
+    w.clients[0].link.send_event(Event::Hit { id: 0, target: p0, damage: 10 }); // self
+    w.clients[0].link.send_event(Event::Hit { id: 0, target: 200, damage: 10 }); // nobody
+    w.run(3);
+    assert_eq!(hits(&w.clients[1]), vec![(p0, p1, 40)]);
+    assert_eq!(hits(&w.clients[2]), vec![(p0, p2, revived_server::combat::DAMAGE_CAP)]);
+    assert!(hits(&w.clients[0]).is_empty() && hits(&w.clients[3]).is_empty());
+    let c = w.server.combat;
+    assert_eq!((c.hits_delivered, c.hits_dropped, c.damage_capped), (2, 2, 1));
+}
+
+#[test]
+fn hits_out_of_range_are_dropped() {
+    let mut w = combat_world(12); // p11 is 1100 m from p0
+    let far = id_of(&w.clients[11]);
+    w.clients[0].link.send_event(Event::Hit { id: 0, target: far, damage: 10 });
+    w.run(3);
+    assert!(hits(&w.clients[11]).is_empty());
+    assert_eq!(w.server.combat.hits_dropped, 1);
+}
+
+#[test]
+fn hits_and_shots_survive_packet_loss_exactly_once() {
+    let mut w = combat_world(2);
+    w.loss = 0.3;
+    let p1 = id_of(&w.clients[1]);
+    for i in 0..20u16 {
+        w.clients[0].link.send_event(Event::Hit { id: 0, target: p1, damage: i + 1 });
+        w.clients[0].link.send_event(Event::Shot { id: 0, origin: walker(0, w.now).pos, dir: [0.0, 1.0, 0.0], weapon: i as u32 });
+        w.run(1);
+    }
+    w.run(100);
+    let got: Vec<u16> = hits(&w.clients[1]).into_iter().map(|h| h.2).collect();
+    assert_eq!(got, (1..=20).collect::<Vec<_>>(), "every hit once, in order");
+    let s: Vec<u32> = shots(&w.clients[1]).into_iter().map(|s| s.1).collect();
+    assert_eq!(s, (0..20).collect::<Vec<_>>());
+}

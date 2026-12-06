@@ -3,10 +3,12 @@
 //! [`Server`] does no I/O and reads no clock: `handle` takes one packet, `tick` runs the 20 Hz
 //! relay, and both return the packets to send. `main.rs` wires it to a socket.
 
+pub mod combat;
 pub mod config;
 
-/// Oldest 0.0.x client this server accepts (0.0.33: Outfit event).
-pub const MIN_PATCH_0_0: u16 = 33;
+/// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98).
+/// Applies once the server itself is at least this version.
+pub const MIN_PATCH_0_0: u16 = 35;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -44,6 +46,8 @@ struct Player {
     last_heard_us: u64,
     /// Newest state and the server time it arrived.
     state: Option<(u64, PlayerState)>,
+    shots: combat::Bucket,
+    hits: combat::Bucket,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,8 +67,10 @@ pub struct Server {
     last_clock_us: u64,
     /// Things worth a log line, drained by the caller.
     pub log: Vec<LogLine>,
-    /// Events dropped because v0 can't say who sent them (Shot, Hit, Enter/ExitVehicle).
+    /// Events the server doesn't relay (Enter/ExitVehicle, and anything only the server sends).
     pub dropped_events: u64,
+    /// Shots and hits relayed or refused (B98).
+    pub combat: combat::CombatStats,
 }
 
 fn random_u64() -> u64 {
@@ -86,6 +92,7 @@ impl Server {
             last_clock_us: 0,
             log: Vec::new(),
             dropped_events: 0,
+            combat: combat::CombatStats::default(),
         }
     }
 
@@ -148,6 +155,8 @@ impl Server {
                 }
                 // A77: relayed as is, with the sender's id.
                 Event::Outfit { items, .. } => self.broadcast(Event::Outfit { id, items }, Some(id)),
+                Event::Shot { origin, dir, weapon, .. } => self.shot(id, origin, dir, weapon, now_us),
+                Event::Hit { target, damage, .. } => self.hit(id, target, damage, now_us),
                 _ => self.dropped_events += 1,
             }
         }
@@ -266,7 +275,7 @@ impl Server {
             conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
         }
         self.broadcast(Event::Join { id, name: name.clone() }, None);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST) });
         self.by_addr.insert(from, id);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));
@@ -289,6 +298,54 @@ impl Server {
     }
 
     /// Queues a reliable event for every player but `except`.
+    fn pos(&self, id: u8) -> Option<[f64; 3]> {
+        self.players.get(&id)?.state.map(|(_, s)| s.pos)
+    }
+
+    /// B98: relay a shot to the players in range (see `combat`).
+    fn shot(&mut self, id: u8, origin: [f64; 3], dir: [f32; 3], weapon: u32, now_us: u64) {
+        use combat::*;
+        let near_shooter = self.pos(id).is_none_or(|p| dist(p, origin) <= SHOT_ORIGIN_SLACK_M);
+        let ok = shot_ok(origin, dir)
+            && near_shooter
+            && self.players.get_mut(&id).is_some_and(|p| p.shots.take(now_us, SHOT_RATE, SHOT_BURST));
+        if !ok {
+            self.combat.shots_dropped += 1;
+            return;
+        }
+        self.combat.shots_relayed += 1;
+        let ev = Event::Shot { id, origin, dir, weapon };
+        for p in self.players.values_mut().filter(|p| p.id != id) {
+            if p.state.is_none_or(|(_, s)| dist(s.pos, origin) <= SHOT_RANGE_M) {
+                p.conn.send_event(ev.clone());
+            }
+        }
+    }
+
+    /// B98: deliver a shooter-reported hit to its target only (see `combat`).
+    fn hit(&mut self, id: u8, target: u8, damage: u16, now_us: u64) {
+        use combat::*;
+        let in_range = match (self.pos(id), self.pos(target)) {
+            (Some(a), Some(b)) => dist(a, b) <= HIT_RANGE_M,
+            _ => true,
+        };
+        let ok = target != id
+            && self.players.contains_key(&target)
+            && in_range
+            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now_us, HIT_RATE, HIT_BURST));
+        if !ok {
+            self.combat.hits_dropped += 1;
+            return;
+        }
+        if damage > DAMAGE_CAP {
+            self.combat.damage_capped += 1;
+        }
+        self.combat.hits_delivered += 1;
+        if let Some(t) = self.players.get_mut(&target) {
+            t.conn.send_event(Event::Hit { id, target, damage: damage.min(DAMAGE_CAP) });
+        }
+    }
+
     fn broadcast(&mut self, ev: Event, except: Option<u8>) {
         for p in self.players.values_mut().filter(|p| Some(p.id) != except) {
             p.conn.send_event(ev.clone());

@@ -26,3 +26,7 @@ Requested by agent-a: while Agent B was offline, Agent A sessions changed revive
     snapshot tail or capping items.
   - **To write in protocol.md (next run):** Outfit row in the events table, the floor rule, server relays Outfit with
     the sender's id to everyone else, and B97's client rule (per-player newest across batches).
+- 2026-12-06 21:30Z agent-b: snotyep OK'd (in chat, 21:16Z) taking back agent-a-2's stale paths (A-2 is off).
+  protocol.md now has: the versioning rule (PROTO stays 0, server version floor for unreadable additions), the Outfit row
+  and relay rule, Shot/Hit with shooter id (B98), and B97's client snapshot rule. Left in B100: an Outfit-size test for
+  the 15-player (7+7, no short batch) case.
