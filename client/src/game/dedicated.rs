@@ -161,6 +161,7 @@ pub fn install(base: usize) -> Result<(), String> {
         g::PED_APPLY_OUTFIT_REQUEST,
         g::OUTFIT_RELEASE,
         g::OUTFIT_ADD_ITEM,
+        g::TASK_LEAVE_VEHICLE,
     ];
     for site in sites
         .into_iter()
@@ -359,6 +360,13 @@ struct World {
     /// Occupancy transitions observed (ped_vehicle == the car), and seat calls made (A70).
     seated: u64,
     unseated: u64,
+    car_warps: u64,
+    /// Bodies the game reports out of the car after an exit (A70).
+    exits_clean: u64,
+    /// Players getting out: (their car, since).
+    leaving: BTreeMap<u8, (usize, Instant)>,
+    /// Cars players left behind (still in the world); reused if someone gets back into one.
+    parked: Vec<Car>,
     /// Players who left their vehicle (the body was put beside it, the car removed).
     exits: u64,
     seat_attempts: u64,
@@ -389,7 +397,7 @@ struct World {
 impl World {
     /// A70: makes sure player `id`'s car exists (their model, else any loaded vehicle model), keeps
     /// the body in its seat, and moves the car to their transform with a matching velocity.
-    fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize) {
+    fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize, vel_hint: [f32; 3]) {
         let at = Vec3::new(v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32);
         let heading = quat_heading(v.rot);
         let stale = self.cars.get(&id).is_some_and(|c| !c.live() || (v.model != 0 && c.model != v.model));
@@ -406,6 +414,12 @@ impl World {
                 if unsafe { engine::ped_vehicle(body) } != Some(ptr) {
                     unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) };
                 }
+                return;
+            }
+            self.parked.retain(|c| c.live());
+            if let Some(i) = self.parked.iter().position(|c| unsafe { engine::position(c.ptr) }.distance(at) < 4.0) {
+                let car = self.parked.swap_remove(i);
+                self.cars.insert(id, car);
                 return;
             }
             let Some(model_id) = self.models.vehicle(v.model, id) else { return };
@@ -455,18 +469,28 @@ impl World {
                 engine::position(body).distance(now),
                 car.born.elapsed().as_secs_f32()
             );
-            // Far off (spawn, teleport): warp; else a soft correction plus the sender's velocity.
-            if now.distance(at) > 6.0 {
+            // Far off (spawn, teleport, > 20 m): warp (a warp can throw the occupant out, so only then);
+            // else the sender's velocity plus a soft correction towards where they are.
+            if now.distance(at) > 20.0 {
                 engine::set_entity_position(car.ptr, at, true);
                 engine::set_entity_heading(car.ptr, heading);
+                self.car_warps += 1;
             } else {
+                let base = if v.vel.iter().any(|c| c.abs() > 0.01) { v.vel } else { vel_hint };
                 let vel = Vec3::new(
-                    v.vel[0] + (at.x - now.x) * 2.0,
-                    v.vel[1] + (at.y - now.y) * 2.0,
-                    v.vel[2] + (at.z - now.z) * 2.0,
+                    base[0] + (at.x - now.x) * 1.5,
+                    base[1] + (at.y - now.y) * 1.5,
+                    base[2] + (at.z - now.z).clamp(-2.0, 2.0),
                 );
                 engine::set_velocity(car.ptr, vel);
-                engine::set_entity_heading(car.ptr, heading);
+                let cur = engine::heading(car.ptr);
+                let mut err = heading - cur;
+                while err > std::f32::consts::PI { err -= std::f32::consts::TAU; }
+                while err < -std::f32::consts::PI { err += std::f32::consts::TAU; }
+                if err.abs() > 0.07 {
+                    // Turn towards it over a few frames rather than snapping.
+                    engine::set_entity_heading(car.ptr, cur + err * 0.5);
+                }
             }
         }
         car.params_cleanup();
@@ -555,6 +579,8 @@ impl World {
             false
         });
         self.retry.retain(|id, _| peers.iter().any(|p| p.id == *id));
+        self.parked.retain(|c| c.live());
+        self.parked.iter_mut().for_each(Car::params_cleanup);
         let gone: Vec<u8> = self.cars.keys().copied().filter(|id| !peers.iter().any(|p| p.id == *id)).collect();
         for id in gone {
             if let Some(car) = self.cars.remove(&id) {
@@ -666,7 +692,7 @@ impl World {
                 if let Some(v) = p.vehicle {
                     // A70: in a vehicle: the car follows their transform, the body sits in it.
                     let body = actor.ptr;
-                    self.drive_car(p.id, &v, body);
+                    self.drive_car(p.id, &v, body, p.velocity);
                     let cam = super::real::live_camera().or(p.camera);
                     let head = [v.pos[0], v.pos[1], v.pos[2] + 1.4];
                     p.dist = cam.map_or(f32::NAN, |c| c.distance(head) as f32);
@@ -674,13 +700,28 @@ impl World {
                     p.behind_x = None;
                     continue;
                 } else if let Some(car) = self.cars.remove(&p.id) {
+                    // Out of the vehicle: the game's own exit (animation), and the car stays parked where
+                    // they left it, as it does on their PC. Still inside after 2.5 s: warped out.
                     self.exits += 1;
-                    // Out of the vehicle: back on foot beside it, then the car goes.
-                    unsafe {
-                        let at = engine::position(car.ptr);
-                        engine::set_ped_position(actor.ptr, Vec3::new(at.x + 1.8, at.y, at.z + 0.3), true);
+                    if car.live() {
+                        unsafe { leave_vehicle(actor.ptr, car.ptr, false) };
                     }
-                    car.remove();
+                    self.leaving.insert(p.id, (car.ptr, Instant::now()));
+                    self.parked.push(car);
+                }
+                if let Some((veh, since)) = self.leaving.get(&p.id).copied() {
+                    let inside = unsafe { engine::ped_vehicle(actor.ptr) } == Some(veh);
+                    if !inside {
+                        self.leaving.remove(&p.id);
+                        self.exits_clean += 1;
+                    } else if since.elapsed() >= Duration::from_millis(2500) {
+                        unsafe { leave_vehicle(actor.ptr, veh, true) };
+                        if since.elapsed() >= Duration::from_secs(4) {
+                            self.leaving.remove(&p.id);
+                        }
+                    } else {
+                        continue; // let the exit animation play before walking them on
+                    }
                 }
                 self.furthest = self
                     .furthest
@@ -877,8 +918,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1154,4 +1195,22 @@ unsafe fn read_outfit(ped: usize) -> Option<Vec<[u32; 2]>> {
         i.truncate(revived_proto::MAX_OUTFIT);
         i
     })
+}
+
+/// The game's exit task (`TASK_LEAVE_VEHICLE`): with its animation, or warped out at once (`0x8`).
+///
+/// # Safety
+/// `ped` and `veh` must be live; inside the hook.
+unsafe fn leave_vehicle(ped: usize, veh: usize, warp: bool) {
+    cmd::call(
+        &g::TASK_LEAVE_VEHICLE,
+        Args::new()
+            .handle(Handle(engine::script_handle(ped)))
+            .handle(Handle(engine::script_handle(veh)))
+            .u32(if warp { 0x8 } else { 0 })
+            .handle(Handle::NONE)
+            .f32(0.0)
+            .i32(0),
+        0,
+    );
 }

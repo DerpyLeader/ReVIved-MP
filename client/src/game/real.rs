@@ -203,7 +203,11 @@ impl GameApi for RealGame {
             s.health = (life & 0xff) as u8;
             s.set(revived_proto::flags::DEAD, life & super::LIFE_DEAD != 0);
         }
-        s.set_vehicle(super::vehicle::vehicle_state(mem::base(), ped));
+        // A70: the car moves with the player, so the player's velocity is the car's (smooth following).
+        s.set_vehicle(super::vehicle::vehicle_state(mem::base(), ped).map(|mut v| {
+            v.vel = vel;
+            v
+        }));
         Some(s)
     }
 

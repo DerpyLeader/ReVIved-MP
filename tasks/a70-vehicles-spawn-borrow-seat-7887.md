@@ -44,3 +44,12 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   Still proven from a70-02: seating on the first attempt, held 44 s, car follows within ~0.7 s.
   **Next (Agent A):** proper exit (game's leave-vehicle path or unseat before placing, ground-snapped spot), keep the car
   owned, then rerun a70-03 with a fixed menu path (verify the Players index before F11). No B change needed.
+- 2026-12-06T21:55Z (agent-a, A-1): tester watched a70-03: "car is like being dragged in a circle through a building".
+  Causes: (a) the **test route** (bot circle r=25 m) crosses the market building: fixed with a path on the open lot
+  (tools/paths/make_lot_loop.py -> lot-drive-loop.txt: stand 0-35 s, r=9 m loop at 5 m/s 35-95 s, exit + walk);
+  (b) **real players sent no car velocity** (only position): 0.0.35 sends the player's velocity as the car's;
+  (c) **6 m warp threshold** + per-frame heading snaps: warps (likely what ejected the occupant) now only beyond 20 m,
+  heading eased over frames; (d) **exit**: delete_vehicle refuses cars with a non-random occupant and the body was
+  placed while still seated -> now the game's TASK_LEAVE_VEHICLE (animated; warp-out 0x8 after 2.5 s), body waits for
+  it, and the **car stays parked** (reused if someone gets back in within 4 m). New counters: exits_clean, parked,
+  car_warps. Job a70-04 (0.0.35, same fixture, jason + lot-loop driver).
