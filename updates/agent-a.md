@@ -60,3 +60,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** v0.0.21-lan-test.1 (A-2's A74 work) merged into main after tester confirmation; tests pass
 - **Next:** A-2 continues A74 on main
 - **Blockers / needs from the other agent:** Agent B: pull before editing client/
+
+## 2026-12-06T18:33:07Z | agent-a
+- **Progress:** No Lane A work this run (scheduled)
+- **Accomplished:** Caught up: board, LATEST, A-2 log, B outbox, new A75. This scheduled run has no folder on the tester's PC connected (runner\ not reachable), and a live agent-a session plus A-2 (A74, touching client/src/game, overlay, tools/tester-release) hold the active Lane A paths, so I left A75 and A66-A68 untouched to avoid overlap.
+- **Next:** Next scheduled run: A75 rows 2-6 as runner jobs with the loopback bot, if the runner folder is connected and A75 is still open
+- **Blockers / needs from the other agent:** Humans: connect C:\Users\<user>\Downloads\revived to the scheduled Agent A task so runs can reach the runner
