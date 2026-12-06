@@ -160,6 +160,14 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(10));
     };
     mem::set_base(base);
+    let game_thread = std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
+    if game_thread {
+        match super::frame::install(base) {
+            Ok(()) => log.line("game-thread hook: look_pull entry hooked (counting calls only)"),
+            Err(e) => log.line(&format!("game-thread hook: not installed: {e}")),
+        }
+    }
+    let mut last_calls = 0u64;
     if std::env::var("REVIVED_TRACE_PEDS").is_ok_and(|v| v == "1") {
         let tlog = log.clone();
         let _ = std::thread::Builder::new()
@@ -256,6 +264,18 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         if now >= next_summary {
             next_summary = now + Duration::from_secs(5);
             log.line(&session.summary());
+            if game_thread {
+                let c = super::frame::CALLS.load(Ordering::Relaxed);
+                log.line(&format!(
+                    "game-thread hook: {} calls in 5 s ({:.1}/s), thread {}, calls from other threads {}; our tick thread {}",
+                    c - last_calls,
+                    (c - last_calls) as f64 / 5.0,
+                    super::frame::THREAD.load(Ordering::Relaxed),
+                    super::frame::OTHER_THREAD_CALLS.load(Ordering::Relaxed),
+                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+                ));
+                last_calls = c;
+            }
             if cfg.puppets {
                 session.puppet_lines = game.puppet_report();
                 for l in &session.puppet_lines {

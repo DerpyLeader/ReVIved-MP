@@ -12,6 +12,10 @@ pub mod budget;
 pub mod config;
 #[cfg(windows)]
 mod entry;
+#[cfg(windows)]
+pub mod frame;
+#[cfg(windows)]
+pub mod hook;
 pub mod mock;
 pub mod net;
 pub mod session;
