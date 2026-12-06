@@ -1,8 +1,8 @@
 title: A66 Local player state + camera (M0)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T08:09:13Z
 
 ## Details
 Lane A, M0. Heading, velocity, move mode, in-vehicle, model hash; camera view-projection; a once-per-frame game-thread function. Logged by the probe, checked against a walk/drive runner job. Depends on: A65.
