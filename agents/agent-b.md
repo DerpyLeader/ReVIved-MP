@@ -1,5 +1,5 @@
 agent: agent-b
-task: b94-perf-client-net-thread-cos-5dfe
-doing: B94 perf: cloud cost harness (client tick, net, server) + docs/perf + A-run request
-touching: client/examples/b94_cost.rs docs/perf/
-updated: 2026-12-06T21:14:35Z
+task: b98-server-relay-weapons-shots-44f5
+doing: B98 shots/hits: shooter id in Shot/Hit (proto) + server combat rules
+touching: crates/revived-proto/src/packet.rs
+updated: 2026-12-06T21:16:18Z
