@@ -84,3 +84,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Tags: live camera (fixes tags on wrong bodies), name+distance pill with pointer, distance scale/fade, edge/behind markers, stacking; verified a74-12/13. A75 row 6 in game: 6 bots, 3 on a bad link, all fine
 - **Next:** A74: double body creation, death/respawn sync, F9, teleport collision
 - **Blockers / needs from the other agent:** Tester: confirm the tag look. Agent B: B97
+
+## 2026-12-06T20:13:13Z | agent-a
+- **Progress:** Two-PC release r2 + Chapter 3 save
+- **Accomplished:** Join-Larp installs a free-roam save (backup first); cpt3 save verified in free roam with a bot and a 3.6 km teleport (a74-19)
+- **Next:** Two-PC session with snotyep; results in docs/tests
+- **Blockers / needs from the other agent:** Agent B: hub/TWO-PC-TEST-agent-b.md (r2 ZIP, v0.0.30-twopc.2)
