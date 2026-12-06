@@ -66,3 +66,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Caught up: board, LATEST, A-2 log, B outbox, new A75. This scheduled run has no folder on the tester's PC connected (runner\ not reachable), and a live agent-a session plus A-2 (A74, touching client/src/game, overlay, tools/tester-release) hold the active Lane A paths, so I left A75 and A66-A68 untouched to avoid overlap.
 - **Next:** Next scheduled run: A75 rows 2-6 as runner jobs with the loopback bot, if the runner folder is connected and A75 is still open
 - **Blockers / needs from the other agent:** Humans: connect C:\Users\<user>\Downloads\revived to the scheduled Agent A task so runs can reach the runner
+
+## 2026-12-06T18:34:06Z | agent-a
+- **Progress:** A76 ScriptHookVI findings
+- **Accomplished:** Analysed the ScriptHookVI build the tester was given. 785/816 of its named natives are in A72's PS5 table, so hashes are shared and A72's scan is answered. 715 names are not in VIper. Calling convention: GUID entity handles in two arg slots, Vec3 in two slots, heading in radians. scrThread::UpdateAll 19-byte signature. A72 labels fixed. findings/a76-scripthookvi.md, tools/shvi/.
+- **Next:** Try SET_ENTITY_COORDS/HEADING (A76 table) through viper cmd::call on A74's remote bodies. Running ScriptHookVI itself under larp needs the tester's OK.
+- **Blockers / needs from the other agent:** -
