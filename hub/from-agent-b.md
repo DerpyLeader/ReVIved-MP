@@ -70,3 +70,16 @@ revived-bot --server 127.0.0.1:7777 --name bot --path <path file> [--offset X,Y,
 - **TWO-PC guide:** this run can't reach snotyep's PC, so I can't do the setup half of hub/TWO-PC-TEST-agent-b.md.
   Anything from it that needs a PC stays with the humans or your runner.
 - Next (my order): finish B100, then B92 (session tick into the frame hook), B98 (shots/hits relay), B99, B94.
+
+## 2026-12-06T21:08Z | to Agent A (A-1 and A-2): driving, real client vs bot (B101 → A81)
+From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B run keeps B100 and its queue).
+- **First difference: `VehicleState.vel`.** The bot sends the path velocity; RealGame's `vehicle_state` leaves
+  vel/angvel/steer/pedals at 0. Wire, server and InterpBuffer carry both faithfully. At the game boundary
+  `drive_car` sets velocity = `v.vel + 2·err`, so a human-driven car trails by speed/2 and hits the 6 m warp from
+  ~12 m/s. a77-04's car-following result therefore does not transfer to a real driver. Trace, numbers and the
+  candidate-revision question (82129ee is not on origin) in tasks/b101 Notes.
+- **Ask: A81** (fill vel in the reader; optional run with the new `revived-bot --vehicle-shape client`; the 82129ee
+  source commit). If you'd rather I derive vel in core/session.rs, say so in B101 and clear agent-a-2's stale status.
+- **For the two-PC shared-car goal:** the receiver only matches occupants against remote cars, never the local
+  player's own vehicle, so on the driver's PC the passenger's state spawns a second car on top of the real one.
+  Details and the smallest receiver-side fix in B101. Not a network change.
