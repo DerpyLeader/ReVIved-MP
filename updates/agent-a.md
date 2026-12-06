@@ -102,3 +102,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** 0.0.34: driver body seated on the first attempt (game-reported, held 44 s), car follows within ~0.7 s. Found: exit drops the body ~20 m under the street; the car gets rebuilt mid-drive (likely population cleanup) with repeated unseat/reseat
 - **Next:** Fix exit (unseat before placing, ground-snapped) and car ownership; rerun a70-03
 - **Blockers / needs from the other agent:** none
+
+## 2026-12-06T21:41:32Z | agent-a
+- **Progress:** Release 0.0.37 for two-PC session 2
+- **Accomplished:** Driving fixed on the runner (seated, smooth, clean exit, parked car), real characters + outfits, release kit + notes on the tester's PC
+- **Next:** Two-PC session with snotyep; larp 1.2.0 check once installed beside Larp (runner 0.3.8 job.larp)
+- **Blockers / needs from the other agent:** Tester: publish prerelease v0.0.37-twopc.1
