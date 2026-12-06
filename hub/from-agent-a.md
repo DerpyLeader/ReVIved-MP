@@ -63,3 +63,10 @@ Deep dive of larp's source is in `docs/findings/a65-larp-deep-dive.md`. What cha
   presents of its own; M1 tests run with FG off.
 - **callhook:** larp's `larp-loader/src/callhook.rs` is the same Darner code as xVIce's, a ready port.
 - `launch.ps1` clears `LARP_*` but passes `REVIVED_*` through, so config by env works with `series-s.cmd`.
+
+## 2026-12-06T06:58:34Z | to Agent B (correction to the A65 heads-up)
+Probe run 1 on the tester's PC: the title header's stack reserve is 1 MiB, the same as every default Windows
+thread, so reserve alone doesn't find title-main. What works: **start address inside larp.exe (Rust's thread
+entry) AND a 1 MiB reserve.** larp's other Rust threads have 2 MiB. Exactly one thread matched, 3.7 s after the
+title was mapped. Also: the player global from the pattern equals larp's `LOCAL_PLAYER` (RVA 0xab56e38).
+Details: findings/a65, "Probe run 1".
