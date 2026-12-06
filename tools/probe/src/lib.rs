@@ -32,6 +32,11 @@
 //! cutscene): `loading` (no ped/position), `paused` (front end or any pause flag), `cutscene` (the dominant camera
 //! director isn't the gameplay director), `in_world` (none of those, and engine time moving). Snapshots only in
 //! `in_world`.
+//!
+//! 0.0.4 (A68): every 5 s in the world, the ped pool (larp vehicle.rs: `[0x0abb6918]`, else `[0x0abbe7d8]`;
+//! storage +0x00, element size u32 +0x08, flags +0x28, occupied mask u32 +0x30) is walked read-only: its header's
+//! first 0x40 bytes, the number of occupied slots, and the 12 peds nearest the player (slot, address, distance,
+//! position, entity type byte, model info pointer and its u32s at +0x00..+0x20).
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -54,7 +59,7 @@ use windows_sys::Win32::System::Threading::{
     CreateThread, GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId,
 };
 
-const VERSION: &str = "revived-probe 0.0.3 (A65/A66, read-only, no hooks)";
+const VERSION: &str = "revived-probe 0.0.4 (A65/A66/A68, read-only, no hooks)";
 
 /// RVAs at the preferred base 0x140000000 (docs/game-facts.md; larp's mousehook.rs, vehicle.rs, mapmouse.rs).
 const LOCAL_PLAYER: usize = 0x0ab5_6e38;
@@ -65,6 +70,8 @@ const MENU_PAUSE: usize = 0x0abb_e2e1;
 const SYS_PAUSE: usize = 0x0744_6278;
 const CAM_DOMINANT_DIRECTOR: usize = 0x098c_14e8;
 const CAM_GAMEPLAY_DIRECTOR: usize = 0x099f_ece8;
+const PED_POOL: usize = 0x0abb_6918;
+const ENTITY_POOL_PED: usize = 0x0abb_e7d8;
 const CAM_DIR_RENDER_STATE_OFF: usize = 0x258;
 const PED_POSITION_OFF: usize = 0x70;
 const SECTOR: f64 = 32.0;
@@ -501,6 +508,7 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
     let mut phase = "loading";
     let mut last_phase = "loading";
     let mut last_time: Option<u32> = None;
+    let mut last_pool = Instant::now() - Duration::from_secs(60);
     while mapped_at.elapsed() < Duration::from_secs(seconds) {
         if !sites_again && mapped_at.elapsed() > Duration::from_secs(60) {
             sites_again = true;
@@ -558,6 +566,10 @@ unsafe extern "system" fn probe_thread(_: *mut c_void) -> u32 {
             log(format!("engine time {} | {state}", time.map_or("?".to_owned(), |t| t.to_string())));
             last = key;
             last_written = Instant::now();
+        }
+        if in_world && last_pool.elapsed() >= Duration::from_secs(5) {
+            dump_ped_pool(base, pos, ped);
+            last_pool = Instant::now();
         }
         if let Some(path) = &status_path {
             let text = format!(
@@ -619,6 +631,64 @@ fn write_snapshot(f: &mut std::fs::File, base: usize, seq: u32, ms: f64) {
         rec.extend_from_slice(&b);
     }
     let _ = f.write_all(&rec);
+}
+
+/// A68: walks the ped pool read-only and logs what it finds.
+fn dump_ped_pool(base: usize, player_pos: Option<[f64; 3]>, player: usize) {
+    let mut pool = read_u64(base + PED_POOL).unwrap_or(0) as usize;
+    let mut which = "0x0abb6918";
+    if pool < 0x10000 {
+        pool = read_u64(base + ENTITY_POOL_PED).unwrap_or(0) as usize;
+        which = "0x0abbe7d8";
+    }
+    let mut head = [0u8; 0x40];
+    if pool < 0x10000 || !read(pool, &mut head) {
+        log(format!("ped pool: none ({which} = {pool:#x})"));
+        return;
+    }
+    let u32_at = |o: usize| u32::from_le_bytes([head[o], head[o + 1], head[o + 2], head[o + 3]]);
+    let u64_at = |o: usize| u64::from_le_bytes(head[o..o + 8].try_into().unwrap()) as usize;
+    let storage = u64_at(0);
+    let elem = u32_at(8) as usize;
+    let flags_ptr = u64_at(0x28);
+    let occ = u32_at(0x30);
+    log(format!("ped pool {which} at {pool:#x}: header [{}]", hex(&head)));
+    if storage < 0x10000 || flags_ptr < 0x10000 || elem == 0 || elem > 0x4_0000 || occ == 0 {
+        log(format!("ped pool: unusable (storage {storage:#x}, elem {elem:#x}, flags {flags_ptr:#x}, occ {occ:#x})"));
+        return;
+    }
+    // Capacity is not known yet: read flags until they stop being readable, at most 4096 slots.
+    let mut found: Vec<(f64, usize, usize, [f64; 3], u8, usize)> = Vec::new();
+    let mut occupied = 0usize;
+    let mut slots = 0usize;
+    for idx in 0..4096usize {
+        let Some(flag) = read_u32(flags_ptr + idx * 4) else { break };
+        slots += 1;
+        if flag & occ != occ {
+            continue;
+        }
+        occupied += 1;
+        let ped = storage + idx * elem;
+        let ty = read_u8(ped + 0x30).unwrap_or(0xff);
+        let Some(pos) = world_position(ped) else { continue };
+        let d = player_pos.map_or(0.0, |p| ((pos[0] - p[0]).powi(2) + (pos[1] - p[1]).powi(2) + (pos[2] - p[2]).powi(2)).sqrt());
+        let mi = read_u64(ped + 0x20).unwrap_or(0) as usize;
+        found.push((d, idx, ped, pos, ty, mi));
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    log(format!(
+        "ped pool: {slots} slots readable, {occupied} occupied (elem {elem:#x}); player {player:#x} in pool: {}",
+        found.iter().any(|f| f.2 == player)
+    ));
+    for (d, idx, ped, pos, ty, mi) in found.iter().take(12) {
+        let mut mib = [0u8; 0x20];
+        let mis = if *mi >= 0x10000 && read(*mi, &mut mib) { hex(&mib) } else { "-".into() };
+        log(format!(
+            "  slot {idx} ped {ped:#x}{} d {d:.1} m pos ({:.1}, {:.1}, {:.1}) type {ty} model_info {mi:#x} [{mis}]",
+            if *ped == player { " (PLAYER)" } else { "" },
+            pos[0], pos[1], pos[2]
+        ));
+    }
 }
 
 fn loaded(name: &str) -> &'static str {
