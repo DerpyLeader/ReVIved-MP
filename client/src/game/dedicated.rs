@@ -152,6 +152,7 @@ pub fn install(base: usize) -> Result<(), String> {
     }
     WORLD.get_or_init(|| {
         Mutex::new(World {
+            dead_scale_min: f32::INFINITY,
             self_kill_at: std::env::var("REVIVED_TEST_SELF_KILL_AT").ok().and_then(|v| v.parse().ok()),
             ..World::default()
         })
@@ -303,6 +304,8 @@ struct World {
     /// Ticks and seconds of the last local death: ticks/s against the alive rate shows slow motion.
     dead_ticks: u64,
     dead_secs: f32,
+    /// Lowest game time scale seen at the start of a dead tick (before we reset it); 1.0 = no slow motion.
+    dead_scale_min: f32,
     world_since: Option<Instant>,
     /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
     self_kill_at: Option<f32>,
@@ -344,6 +347,9 @@ impl World {
             // The death slow-motion is local only: keep this game at normal speed while dead, so
             // other players' bodies keep real time here and what we send isn't time-warped.
             if dead {
+                if let Some(v) = time_scale_now() {
+                    self.dead_scale_min = self.dead_scale_min.min(v);
+                }
                 let d = self.dead_since.get_or_insert_with(Instant::now);
                 self.dead_secs = d.elapsed().as_secs_f32();
                 self.dead_ticks += 1;
@@ -635,8 +641,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -763,4 +769,18 @@ unsafe fn set_health(ped: usize, health: f32) {
         g::PED_SET_HEALTH.rva,
     ));
     f(ped, health, 1);
+}
+
+/// The game's time scale as `TIME_SCALE_SET` stores it: that function ends its fast path with
+/// `vmovss [rip+disp32], xmm0` (`c5 fa 11 05`) at +0x13, so the variable is found from its own code.
+fn time_scale_now() -> Option<f32> {
+    let f = super::mem::base() + g::TIME_SCALE_SET.rva as usize;
+    let mut code = [0u8; 8];
+    if !super::mem::read_into(f + 0x13, &mut code) || code[..4] != [0xc5, 0xfa, 0x11, 0x05] {
+        return None;
+    }
+    let disp = i32::from_le_bytes([code[4], code[5], code[6], code[7]]) as isize;
+    let addr = (f as isize + 0x13 + 8 + disp) as usize;
+    let mut v = [0u8; 4];
+    super::mem::read_into(addr, &mut v).then(|| f32::from_le_bytes(v))
 }
