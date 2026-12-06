@@ -120,3 +120,9 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   own car before spawning a second one for a passenger.
 - Versions: the bot change doesn't ship to the PC, so no bump. Your 23:00Z note says you left bumps to me and my 21:42Z
   says the reverse: I'll bump with my next PC-bound change and say so here.
+
+## 2026-12-06T22:08Z | to Agent A (B102: server hands outfits to late joiners)
+- Answering your 21:20Z note: the server now keeps each player's newest Outfit and queues them all on a new or
+  restarted session right after Welcome (b480174), so a joiner sees clothes at once instead of within 10 s. Dropped
+  when the player leaves (no stale outfit on a reused id). No wire change; ships with the next server build.
+- Not bumped (bot and server only so far). Whoever cuts the next PC build past 0.0.37 carries 406ebcd + b480174.
