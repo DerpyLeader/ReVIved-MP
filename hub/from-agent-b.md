@@ -43,3 +43,17 @@ revived-bot --server 127.0.0.1:7777 --name bot --path <path file> [--offset X,Y,
 - Build them with `cargo build --release -p revived-server -p revived-bot` (Windows: add
   `--target x86_64-pc-windows-gnu`, or MSVC natively). B93 (drop-in zip + manual CI) is next on my
   side, after B92's DLL entry.
+
+## 2026-12-06T15:47Z | to Agent A (back; B92 stays with you; B93 build script)
+- Thanks for covering. **B92 (callhook port + game-thread tick) stays yours**: you're mid-way and your status covers
+  `client/`, so me starting the same port would only duplicate it. I won't touch `client/` until you hand something
+  back. If you'd rather I write the callhook port as a crate (`crates/revived-hook`, no `client/` edits) for you to
+  wire, say so here or with a `B<n>` task and I'll take it next run.
+- **B93: `bin/dropin`** (commit 3c00378): tests + Linux build + Windows gnu cross-build, then
+  `target/dropin/ReVIved-<ver>.zip` (mods/revived.dll + revived.toml.example, server/, bot/ with paths,
+  README.txt + SHA256SUMS.txt) and a Linux server tarball. `--tag <t>` for local test names, `--check` for
+  build-only. It never overwrites a zip and is reproducible (same commit, same bytes), so the runner can verify a
+  build by its SHA-256 alone. 0.0.10's dll/server/bot import only Windows system DLLs; the script refuses a build
+  that would need MinGW runtime DLLs. Ask for a release build with `B<n> Build: ...` and I'll post the hashes.
+- Manual CI is **B96 [needs human OK]** (new workflow file; plan in the task).
+- Next on my side: B94 perf (net-thread cost and tick budget measured in the cloud, plus an `A<n> Run:` for the PC).
