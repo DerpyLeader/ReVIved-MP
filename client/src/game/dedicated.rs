@@ -20,11 +20,19 @@ struct Peer {
     name: String,
     at: Vec3,
     heading: f32,
+    /// Raw projection of the tag anchor (may lie outside 0..1); None when behind the camera.
     tag: Option<[f32; 2]>,
+    /// Behind the camera: where along the bottom edge (0 left .. 1 right).
+    behind_x: Option<f32>,
+    /// Camera-to-head distance, metres.
+    dist: f32,
     camera: Option<super::Camera>,
     gait: f32,
     velocity: [f32; 3],
 }
+
+/// Tag anchor above the ped's root (≈ pelvis): just over the head.
+const TAG_ABOVE_ROOT: f64 = 1.0;
 
 static INTERACTIVE: AtomicBool = AtomicBool::new(false);
 static DESIRED: Mutex<Vec<Peer>> = Mutex::new(Vec::new());
@@ -62,9 +70,9 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     camera: camera.copied(),
                     gait: (v.state.move_mode as u8).clamp(1, 3) as f32,
                     velocity: v.state.vel,
-                    tag: camera
-                        .and_then(|camera| camera.project([x, y, z + 0.88]))
-                        .filter(|xy| xy.iter().all(|n| (0.0..=1.0).contains(n))),
+                    tag: None,
+                    behind_x: None,
+                    dist: f32::NAN,
                 });
             }
         }
@@ -347,10 +355,18 @@ impl World {
                     .max(unsafe { engine::position(actor.ptr) }.distance(actor.origin));
                 actor.dress();
                 let pos = unsafe { engine::position(actor.ptr) };
-                p.tag = p
-                    .camera
-                    .and_then(|cam| cam.project([pos.x as f64, pos.y as f64, pos.z as f64 + 0.88]))
-                    .filter(|xy| xy.iter().all(|n| (0.0..=1.0).contains(n)));
+                // The camera of this very frame (not the net loop's copy), so tags stay glued to
+                // heads while the camera turns.
+                let cam = super::real::live_camera().or(p.camera);
+                let head = [pos.x as f64, pos.y as f64, pos.z as f64 + TAG_ABOVE_ROOT];
+                p.dist = cam.map_or(f32::NAN, |c| c.distance(head) as f32);
+                p.tag = cam.and_then(|c| c.project(head));
+                p.behind_x = match (cam, p.tag) {
+                    (Some(c), None) => c
+                        .project([2.0 * c.pos[0] - head[0], 2.0 * c.pos[1] - head[1], head[2]])
+                        .map(|m| (1.0 - m[0]).clamp(0.0, 1.0)),
+                    _ => None,
+                };
                 let mut goal = p.at;
                 if p.velocity.iter().all(|v| v.is_finite()) {
                     goal.x += (p.velocity[0] * 0.45).clamp(-2.0, 2.0);
@@ -470,45 +486,23 @@ impl World {
         {
             self.menu_text.clone_from(&self.menu.text);
         }
+        let extent = self.extent.unwrap_or([1920.0, 1080.0]);
+        let marks: Vec<(u8, Mark)> = peers
+            .iter()
+            .filter(|p| !self.menu.hide_tags && self.actors.get(&p.id).is_some_and(|a| a.dressed))
+            .filter_map(|p| Some((p.id, mark(p)?)))
+            .collect();
         self.labels.retain(|id| {
-            if !self.menu.hide_tags
-                && self.actors.get(id).is_some_and(|a| a.dressed)
-                && peers.iter().any(|p| p.id == *id && p.tag.is_some())
-            {
-                return true;
-            }
-            m.invoke(
-                "root.playerTag",
-                &[
-                    Arg::Int(*id as i32),
-                    Arg::Str(""),
-                    Arg::Num(0.),
-                    Arg::Num(0.),
-                    Arg::Bool(false),
-                ],
-            ) != Some(true)
+            marks.iter().any(|(m, _)| m == id)
+                || m.invoke("root.playerTag", &tag_args(*id, "", "", &Mark::HIDE, extent, 0.0)) != Some(true)
         });
-        for p in peers.iter() {
-            if self.menu.hide_tags || !self.actors.get(&p.id).is_some_and(|a| a.dressed) {
-                continue;
-            }
-            if let Some([x, y]) = p.tag {
-                if m.invoke(
-                    "root.playerTag",
-                    &[
-                        Arg::Int(p.id as i32),
-                        Arg::Str(&p.name),
-                        Arg::Num((x * self.extent.unwrap()[0]) as f64),
-                        Arg::Num((y * self.extent.unwrap()[1]) as f64),
-                        Arg::Bool(true),
-                    ],
-                ) == Some(true)
-                {
-                    self.labels.insert(p.id);
-                    self.tags += 1;
-                } else {
-                    self.detail = "tag movie call failed".into();
-                }
+        for (id, mk) in &marks {
+            let p = peers.iter().find(|p| p.id == *id).unwrap();
+            if m.invoke("root.playerTag", &tag_args(*id, &p.name, &dist_text(p.dist), mk, extent, -p.dist)) == Some(true) {
+                self.labels.insert(*id);
+                self.tags += 1;
+            } else {
+                self.detail = "tag movie call failed".into();
             }
         }
     }
@@ -552,4 +546,80 @@ pub fn report() -> String {
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m viewport={:?} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.extent, w.detail)
+}
+
+/// Hide tags (but keep edge markers) further than this, metres.
+const MAX_TAG_DIST: f32 = 500.0;
+/// Edge markers sit this far inside the picture, as a fraction of its size.
+const EDGE_INSET: [f32; 2] = [0.045, 0.07];
+
+/// Where and how one player's marker is drawn, in normalised screen units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mark {
+    /// 0 = hidden, 1 = tag over the head, 2 = edge marker.
+    mode: i32,
+    at: [f32; 2],
+    /// Edge arrow direction, degrees (0 = right, 90 = down).
+    angle: f32,
+    scale: f32,
+    alpha: f32,
+}
+
+impl Mark {
+    const HIDE: Mark = Mark { mode: 0, at: [0.0; 2], angle: 0.0, scale: 1.0, alpha: 1.0 };
+}
+
+fn dist_text(d: f32) -> String {
+    if !d.is_finite() {
+        String::new()
+    } else if d < 1000.0 {
+        format!("{d:.0} m")
+    } else {
+        format!("{:.1} km", d / 1000.0)
+    }
+}
+
+/// The A67 layout, for the in-game movie: a tag over the head when on screen, else a marker on
+/// the nearest edge (behind the camera: along the bottom, on the player's side).
+fn mark(p: &Peer) -> Option<Mark> {
+    let d = p.dist;
+    // Near players full size, far ones down to 60%; fade past 150 m.
+    let scale = if d.is_finite() { (1.1 - d / 200.0).clamp(0.6, 1.0) } else { 1.0 };
+    let alpha = if d.is_finite() { (1.0 - (d - 150.0).max(0.0) / 350.0).clamp(0.55, 1.0) } else { 1.0 };
+    let (lo, hi) = (EDGE_INSET, [1.0 - EDGE_INSET[0], 1.0 - EDGE_INSET[1]]);
+    match (p.tag, p.behind_x) {
+        (Some([x, y]), _) if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => {
+            if d.is_finite() && d > MAX_TAG_DIST {
+                return None;
+            }
+            Some(Mark { mode: 1, at: [x, y], angle: 0.0, scale, alpha })
+        }
+        (Some([x, y]), _) => {
+            // In front but off the picture: on the edge along the line from the centre (16:9).
+            let (cx, cy) = (x - 0.5, (y - 0.5) * 9.0 / 16.0);
+            let t = 0.5 / (x - 0.5).abs().max((y - 0.5).abs()).max(1e-6);
+            let at = [(0.5 + (x - 0.5) * t).clamp(lo[0], hi[0]), (0.5 + (y - 0.5) * t).clamp(lo[1], hi[1])];
+            Some(Mark { mode: 2, at, angle: cy.atan2(cx).to_degrees(), scale: 0.85, alpha: 1.0 })
+        }
+        (None, Some(bx)) => {
+            Some(Mark { mode: 2, at: [bx.clamp(lo[0], hi[0]), hi[1]], angle: 90.0, scale: 0.85, alpha: 1.0 })
+        }
+        (None, None) => None,
+    }
+}
+
+fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2], depth: f32) -> [Arg<'a>; 10] {
+    [
+        Arg::Int(id as i32),
+        Arg::Str(name),
+        Arg::Str(dist),
+        Arg::Num((mk.at[0] * extent[0]) as f64),
+        Arg::Num((mk.at[1] * extent[1]) as f64),
+        Arg::Int(mk.mode),
+        Arg::Num(mk.angle as f64),
+        Arg::Num(mk.scale as f64),
+        Arg::Num(mk.alpha as f64),
+        // Nearer = larger depth = drawn on top.
+        Arg::Num(if depth.is_finite() { depth as f64 } else { 0.0 }),
+    ]
 }

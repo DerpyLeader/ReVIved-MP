@@ -202,23 +202,7 @@ impl GameApi for RealGame {
     }
 
     fn camera(&self) -> Option<Camera> {
-        let d = mem::global_ptr(CAM_DOMINANT_DIRECTOR)?;
-        // SAFETY: a ptr_ok director; its frame lies in its first 0x80 bytes.
-        let (r, f, u, pos, fov, near, far) = unsafe {
-            (
-                mem::vec3(d + DIR_RIGHT),
-                mem::vec3(d + DIR_FORWARD),
-                mem::vec3(d + DIR_UP),
-                mem::packed_position(d + DIR_POSITION),
-                mem::read::<f32>(d + DIR_FOV),
-                mem::read::<f32>(d + DIR_NEAR),
-                mem::read::<f32>(d + DIR_FAR),
-            )
-        };
-        if !(1.0..=170.0).contains(&fov) || !(near > 0.0 && far > near) {
-            return None;
-        }
-        Some(Camera { pos, view_proj: view_proj(r, f, u, fov, near, far, ASPECT) })
+        live_camera()
     }
 
     fn map_to_screen(&self, _world: [f64; 3]) -> Option<[f32; 2]> {
@@ -296,4 +280,25 @@ mod tests {
         assert_eq!(RealGame::move_mode_of(4.0), MoveMode::Run);
         assert_eq!(RealGame::move_mode_of(7.0), MoveMode::Sprint);
     }
+}
+
+/// The dominant camera director's frame right now; callable from the game-frame tick (A74 tags).
+pub fn live_camera() -> Option<Camera> {
+    let d = mem::global_ptr(CAM_DOMINANT_DIRECTOR)?;
+    // SAFETY: a ptr_ok director; its frame lies in its first 0x80 bytes.
+    let (r, f, u, pos, fov, near, far) = unsafe {
+        (
+            mem::vec3(d + DIR_RIGHT),
+            mem::vec3(d + DIR_FORWARD),
+            mem::vec3(d + DIR_UP),
+            mem::packed_position(d + DIR_POSITION),
+            mem::read::<f32>(d + DIR_FOV),
+            mem::read::<f32>(d + DIR_NEAR),
+            mem::read::<f32>(d + DIR_FAR),
+        )
+    };
+    if !(1.0..=170.0).contains(&fov) || !(near > 0.0 && far > near) {
+        return None;
+    }
+    Some(Camera { pos, view_proj: view_proj(r, f, u, fov, near, far, ASPECT) })
 }
