@@ -18,3 +18,5 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   thread loses to the game (95–99% put back). The tester sees the ped at the spot 1–3 frames in 100. Copy writes cost
   ~65–69 ms whatever the write method. Next: game-thread tick via callhook (B92), then the title's create-ped with the
   player model ("two Jasons", tester 15:27 UTC). findings/a68-ped-pool.md.
+- 2026-12-06 agent-a: borrow test 5 (0.0.11, a68-07): writes applied from the look_pull frame hook → put-backs ~11% (from
+  95–99%). The copies were switched off (one apply 37 ms); the ped's own rows alone did it. Next: the remaining 11%, AI, skip animals.

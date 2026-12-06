@@ -102,3 +102,15 @@ tick runs on its own thread, so this didn't slow the game, but it cut writes to 
      Changing a borrowed ped's model in memory won't work: a model change needs the game to load and rebuild the ped.
   3. Until then, skip non-human pool entries when borrowing (animals).
 - `REVIVED_PUPPETS` stays off by default; nothing changes for a normal drop-in.
+
+## Borrow test 5: writes from inside the game's frame (runner job a68-07, 2026-12-06 15:51 UTC, ReVIved 0.0.11)
+`REVIVED_PUPPETS=1` + `REVIVED_GAME_THREAD=1`: the tick publishes the target; the `look_pull` hook (title worker threads,
+~once a frame) applies it.
+- **Put-backs fell to ~11%** (397 of 3,591 checks by 140 s, avg 7.9 m), from 95–99% when writing from our own thread.
+- One apply that included the traced copies took 37 ms, so the safety switch turned copies off. The 89% that stuck
+  came from the ped's own rows + packed position alone, written in the frame. The copies are slow to touch from anywhere,
+  and aren't needed for most of the effect.
+- 2,690 applies, 0 skipped busy. Tick budget held (avg 0.1 ms).
+- **Next:** find what the remaining ~11% are (a once-a-second physics sync? AI?). Try writing at a later point in the frame,
+  or only when the ped has moved off target. Clear the ped's AI so it stops walking off. Skip animals when picking.
+  Then the title's create-ped with the player model ("two Jasons").
