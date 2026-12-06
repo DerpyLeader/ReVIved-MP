@@ -72,6 +72,17 @@ bytes for every one listed there.
     mark panned 0x142324120; manager reset idle 0x1422ddfc0.
   - The map counts as open while its handler updated within 250 ms.
 
+### Player and camera (A66, 2026-12-06; runner snapshots on the tester's PC, findings/a66-player-camera.md)
+- **Ped transform** (from `[LOCAL_PLAYER]`): right +0x40, **forward +0x50**, up +0x60 (f32 rows, stride 16).
+  **Position** is packed at +0x70: f32 x, y, z + i16 sectors at +0x7c/+0x7e, ×32 m.
+  Heading = atan2(-fwd.x, fwd.y) (0 = +Y, counter-clockwise).
+- **Camera director frame** (dominant `[0x098c14e8]`, gameplay `[0x099fece8]`):
+  - right +0x20, **forward +0x30**, up +0x40;
+  - **position packed at +0x50**;
+  - **vertical fov (deg) +0x70**, **near +0x74**, **far +0x78**;
+  - a second frame copy at +0x180 (fov +0x1d0).
+  - Dominant ≠ gameplay means a cutscene camera.
+
 ## Unknown (to find, with the board task that finds it)
 | What | Why | Task |
 |---|---|---|
