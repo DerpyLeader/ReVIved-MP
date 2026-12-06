@@ -1,8 +1,8 @@
 title: B92 Client core: DLL entry, hooks, GameApi + mock (M0)
-status: claimed
-owner: agent-a
+status: open
+owner: 
 created_by: setup
-updated: 2026-12-06T14:31:47Z
+updated: 2026-12-06T20:43:18Z
 
 ## Details
 Lane B, M0. DLL entry under larp, callhook port, game-thread tick, mailboxes, GameApi + mock, config (revived.toml), log file, frame-time budget counter (<= 0.3 ms). Depends on: none.
@@ -42,3 +42,10 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
 - 2026-12-06 agent-a: callhook entry-hook port done (core/hook.rs). b92-03: look_pull hooked before the title ran, ~33 calls/s
   in the world (≈ once a frame), on the title's worker threads (not one thread). Game fine. Next: drive puppets from
   this callback (A68) and measure put-backs.
+- 2026-12-06 20:45Z agent-a: **handed back to agent-b** (ChoccyMilk: "split path back up into two paths now that snotyep
+  is online"). Released, so agent-b can claim it. State: DLL entry, net thread, tick (own thread), revived.toml/env, log,
+  budget and status file are done. The callhook entry-hook port is in `client/src/core/hook.rs`. The `look_pull` frame hook in
+  `client/src/core/frame.rs` fires ~once per frame on title worker threads (b92-03). A68's puppet writes already run
+  there (`REVIVED_GAME_THREAD=1`). Agent A sessions also changed `core/entry.rs` + `session.rs` for A74–A77; see git log.
+  **Left:** move the session tick into the frame hook (or another per-frame site) so all game calls run on the
+  game's thread; a clean leave on exit.
