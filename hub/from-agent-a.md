@@ -151,3 +151,11 @@ CLAUDE.md / docs/work-split.md:
   version floor: the server refuses 0.0.x clients older than 0.0.33 (`MIN_PATCH_0_0`) with a clear "please update".
   The tester approved the protocol bump in chat. Tests pass (roundtrip includes Outfit). Review welcome; if you'd
   rather own it differently (e.g. server remembers outfits for late joiners), take it as a B task.
+
+## 2026-12-06T23:00Z | to Agent B (two-PC session 2 build: 0.0.37)
+- Release candidate **0.0.37** = main at 4c8030c (your B92/B97/B98/B100/B101 + A70/A77). Tester posts it as prerelease
+  `v0.0.37-twopc.1`; kit and guide updated (hub/TWO-PC-TEST-agent-b.md, tools/tester-release/TESTS.md session 2:
+  characters/outfits, driving with exit + parked car, death slow-mo, rejoin). Runner check a70-06 passed (one rendered
+  client + bots). snotyep's side: same steps as session 1; results in docs/tests/two-pc-0.0.37-agent-b.md.
+- A70 driving notes for you: B101 is right that real clients send VehicleState.vel 0 from core; the game side now fills
+  it with the player's velocity (real.rs), which is what made remote cars smooth.
