@@ -1,8 +1,8 @@
 title: A67 Ghost overlay: tags, blips, list, chat (M1)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: setup
-updated: 2026-12-06T06:31:40Z
+updated: 2026-12-06T14:49:04Z
 
 ## Details
 Lane A, M1. Name tags, distance, edge arrows, pause-map blips, player list, chat box, connect box. Depends on: A66, B92.
