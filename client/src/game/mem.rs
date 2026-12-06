@@ -146,6 +146,38 @@ pub unsafe fn write_bytes(addr: usize, bytes: &[u8]) -> bool {
     }
 }
 
+/// Writes `bytes` at `addr` with a plain store, **only** if every page it touches is committed,
+/// plain read-write (no guard, no write-copy, no execute) right now: false otherwise, and nothing is
+/// written. A68: `WriteProcessMemory` took ~13 ms per write on the pages holding a ped's physics
+/// copies (a68-05), against ~3 µs per write on the ped's own record; the plain store is as fast as
+/// any memory write. The page check is a `VirtualQuery` (~1 µs). Off Windows: a plain copy.
+///
+/// # Safety
+/// `addr` must be a field of a live game object that the caller means to change. (A page freed between
+/// the check and the store would fault; the window is a few instructions.)
+pub unsafe fn write_fast(addr: usize, bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_READWRITE};
+        let end = addr + bytes.len();
+        let mut at = addr;
+        while at < end {
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: a query of our own address space.
+            if unsafe { VirtualQuery(at as *const _, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+                return false;
+            }
+            if info.State != MEM_COMMIT || info.Protect != PAGE_READWRITE {
+                return false;
+            }
+            at = info.BaseAddress as usize + info.RegionSize;
+        }
+    }
+    // SAFETY: checked above (Windows) / the caller's promise (tests).
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len()) };
+    true
+}
+
 /// A world position in the packed form (`packed_position`'s inverse): whole 32 m sectors in the two
 /// i16, the rest in the floats (|local| <= 16 m), as xVIce's teleport does.
 pub fn pack(world: [f64; 3]) -> [u8; 16] {

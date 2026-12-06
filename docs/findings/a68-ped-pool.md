@@ -73,3 +73,14 @@ tick runs on its own thread, so this didn't slow the game, but it cut writes to 
   follows the ground instead of floating round a 10 m circle (the tester noticed, 15:10 UTC).
 - **a68-05 (0.0.8):** copy addresses cached, re-resolved every 500 ms; cost per drive and missing copies are now logged.
   The bot replays the recorded walk.
+
+## Borrow test 3 (runner job a68-05, 2026-12-06 15:22 UTC, ReVIved 0.0.8)
+- **Cost per drive:** resolving the copies (cached, every 500 ms) 16 µs; the ped's own rows 12–18 µs; **the copy writes
+  ~65,000 µs**. `WriteProcessMemory` takes ~13 ms per write on the pages holding the physics copies, against a few µs on
+  the ped's record. The likely cause is larp watching those pages (not confirmed). So only ~15 drives a second happened.
+- **Put-backs 92–96%,** avg ~20 m: with 65 ms between writes, the game always wins.
+- `[comp21+0x38]+0x210` was unresolvable most of the time; `[[comp6+0x1d8]+0x3d0]+0x30` was missing once.
+- **The tester saw it (15:21 UTC):** a ped next to the player "glitching frame by frame". That's the borrowed ped being
+  pulled between our position and the game's. It's the first visible effect of a puppet write.
+- **a68-06 (0.0.9):** copy writes use a plain store after a `VirtualQuery` check (committed plain read-write pages only,
+  otherwise skipped), so all copies can keep up at 60 Hz.

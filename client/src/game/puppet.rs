@@ -183,8 +183,9 @@ fn shift_copy(at: usize, d: [f64; 3]) -> bool {
         }
         out[k * 4..k * 4 + 4].copy_from_slice(&((f64::from(v) + d[k]) as f32).to_le_bytes());
     }
-    // SAFETY: a copy of the ped's position (COPIES), resolved just now.
-    unsafe { mem::write_bytes(at, &out) }
+    // SAFETY: a copy of the ped's position (COPIES), resolved within the last 500 ms; plain
+    // read-write pages only (`write_fast` refuses anything else).
+    unsafe { mem::write_fast(at, &out) }
 }
 
 /// One borrowed ped and what happened to it.
