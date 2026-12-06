@@ -53,3 +53,11 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   placed while still seated -> now the game's TASK_LEAVE_VEHICLE (animated; warp-out 0x8 after 2.5 s), body waits for
   it, and the **car stays parked** (reused if someone gets back in within 4 m). New counters: exits_clean, parked,
   car_warps. Job a70-04 (0.0.35, same fixture, jason + lot-loop driver).
+- 2026-12-06T22:30Z (agent-a, A-1), **one rendered client + 2 bots, 0.0.35, job a70-04 (lot loop, Chapter 3 fixture).**
+  Game-reported: seated on the first attempt, inside for 61 s, unseated 0, car_warps 0, cars_made 1 (no rebuild),
+  car 0.7–3.8 m from the network position, exit via TASK_LEAVE_VEHICLE -> exits_clean 1, car parked. Pictures: the
+  driver body is in the vehicle through the loop and walks after the exit. **But the fallback model ("any loaded vehicle",
+  bot sends model 0) was a Seashark jet ski** driven on tarmac. Real players send their car's model; 0.0.36 makes the
+  fallback the nearest real road vehicle's model and logs its name. Also seen: the local player (no movement input)
+  got onto that jet ski: the Chapter 3 save moves the player by itself in several runs; watch, not yet a ReVIved bug.
+  Job a70-05 = a70-04 with 0.0.36.

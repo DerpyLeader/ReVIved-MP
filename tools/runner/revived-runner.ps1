@@ -29,6 +29,7 @@
 # 0.3.5 (A77): model (hex, low 32 bits of a ped model hash): --model (bots from 0.0.31-a1 on).
 # 0.3.6 (A70): speed, drive_from, drive_to (numbers) and vehicle (hex) for --speed/--drive-from/--drive-to/--vehicle.
 # 0.3.7 (A77): outfit ("hash:variant,...") for --outfit (bots from 0.0.33-a1 on).
+# 0.3.8: job "larp": another larp folder beside Larp (name Larp*, e.g. "Larp-1.2") for that job only; default Larp.
 #
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
@@ -40,11 +41,12 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.7 (A77: bot outfit)'
+$Version = 'revived-runner 0.3.8 (larp folder per job)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
 $LarpExe = Join-Path $Larp 'bin\larp.exe'
+$LarpHome = $Larp
 $Downloads = Split-Path -Parent (Split-Path -Parent $Root)   # ...\Downloads (saves_from must be under it)
 foreach ($d in @($Queue, $Done, $Results)) { New-Item -ItemType Directory -Force $d | Out-Null }
 
@@ -171,6 +173,15 @@ function Run-Job($jobFile) {
     $job = Get-Content -LiteralPath $jobFile.FullName -Raw | ConvertFrom-Json
     $id = if ($job.id) { [string]$job.id } else { $jobFile.BaseName }
     if ($id -notmatch '^[A-Za-z0-9._-]+$') { throw "job id '$id': letters, digits, . _ - only" }
+    # 0.3.8: a job may name another larp folder beside the default one (Larp*), for that job only.
+    if ($job.larp) {
+        $ln = [string]$job.larp
+        if ($ln -notmatch '^Larp[A-Za-z0-9._-]*$') { throw "larp '$ln': a folder name starting with Larp" }
+        $script:Larp = Join-Path (Split-Path -Parent $LarpHome) $ln
+        $script:LarpExe = Join-Path $script:Larp 'bin\larp.exe'
+        if (-not (Test-Path -LiteralPath $script:LarpExe)) { throw "larp '$ln': no bin\larp.exe" }
+        Say "job ${id}: larp folder $($script:Larp)"
+    }
     $out = Join-Path $Results $id
     if (Test-Path -LiteralPath $out) { $out = "$out-$((Get-Date).ToString('yyyyMMddHHmmss'))" }
     New-Item -ItemType Directory -Force $out | Out-Null
@@ -405,5 +416,6 @@ while ($true) {
     Set-Status 'starting' $next.BaseName
     try { Run-Job $next } catch { Say "job $($next.Name) failed: $($_.Exception.Message)"; $err = $_.Exception.Message
         $o = Join-Path $Results ($next.BaseName + '-error.txt'); Set-Content -LiteralPath $o -Value $err -Encoding UTF8 }
+    $script:Larp = $LarpHome; $script:LarpExe = Join-Path $LarpHome 'bin\larp.exe'
     Move-Item -LiteralPath $next.FullName -Destination (Join-Path $Done $next.Name) -Force
 }

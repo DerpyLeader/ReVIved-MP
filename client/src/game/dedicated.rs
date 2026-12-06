@@ -422,7 +422,7 @@ impl World {
                 self.cars.insert(id, car);
                 return;
             }
-            let Some(model_id) = self.models.vehicle(v.model, id) else { return };
+            let Some(model_id) = self.models.vehicle(v.model, id, at) else { return };
             let Some((ptr, params)) = engine::create_vehicle(model_id, at, heading) else {
                 self.detail = "game refused vehicle".into();
                 return;
@@ -918,8 +918,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1072,6 +1072,8 @@ struct Models {
     pending: BTreeMap<u8, (u16, Instant)>,
     /// low 32 bits -> full hash, for every vehicle model (A70).
     vehicles: Option<std::collections::HashMap<u32, u64>>,
+    /// Name of the last fallback vehicle model (A70 diagnostics).
+    fallback_name: String,
 }
 
 impl Models {
@@ -1090,7 +1092,7 @@ impl Models {
     }
     /// A70: a loaded vehicle model id for `low` (asks for it while it streams); if `low` is unknown,
     /// any vehicle model already in memory.
-    fn vehicle(&mut self, low: u32, id: u8) -> Option<u32> {
+    fn vehicle(&mut self, low: u32, id: u8, at: Vec3) -> Option<u32> {
         let vehs = self.vehicles.get_or_insert_with(|| {
             engine::vehicle_models().into_iter().map(|m| (m.hash as u32, m.hash)).collect()
         });
@@ -1103,8 +1105,26 @@ impl Models {
                 return None;
             }
         }
-        // Unknown or never streamed: any vehicle model that's already loaded.
-        vehs.values().filter_map(|h| engine::lookup_model(*h)).map(|i| i.id).find(|id| engine::model_loaded(*id))
+        // Unknown or never streamed: the model of the nearest real road vehicle to where it's needed
+        // (a parked or passing car is loaded by definition). Not planes/helicopters/blimps (larp types
+        // 1/5/6). "Any loaded model" picked a jet ski in a70-04.
+        let local = engine::local_ped();
+        let mine = unsafe { engine::ped_vehicle(local) };
+        let near = engine::Pool::Vehicles
+            .live()
+            .into_iter()
+            .filter(|v| Some(*v) != mine)
+            .filter(|v| !matches!(super::vehicle::veh_type(*v), Some(1 | 5 | 6)))
+            .map(|v| (unsafe { engine::position(v) }.distance(at), v))
+            .filter(|(d, _)| *d < 150.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let hash = unsafe { engine::model_of(near.1) };
+        self.fallback_name = engine::vehicle_models()
+            .into_iter()
+            .find(|m| m.hash == hash)
+            .and_then(|m| engine::text(m.name_label))
+            .unwrap_or_else(|| format!("{hash:#x}"));
+        engine::lookup_model(hash).map(|i| i.id).filter(|id| engine::model_loaded(*id))
     }
     /// The full hash once its model is in memory; asks for it (once) otherwise.
     fn ready(&mut self, hash: u64, id: u8) -> Option<u64> {
