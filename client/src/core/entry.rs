@@ -182,6 +182,14 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     }
     log.line(&format!("tick at {} Hz on revived-main (read-only, no title hooks)", cfg.tick_hz));
 
+    let frame = Arc::new(Mutex::new(crate::overlay::Frame::default()));
+    if cfg.overlay {
+        let olog = log.clone();
+        crate::overlay::win::start(frame.clone(), move |l| olog.line(&l));
+    } else {
+        log.line("overlay off (overlay = false / REVIVED_OVERLAY=0)");
+    }
+
     let mut session = Session::new();
     let mut game = RealGame::new();
     let mut budget = Budget::default();
@@ -200,6 +208,13 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
         let t0 = Instant::now();
         let out = session.tick(&mut game, epoch.elapsed().as_micros() as u64);
         budget.record(t0.elapsed().as_secs_f64() * 1e6);
+        if cfg.overlay {
+            if let Ok(mut f) = frame.lock() {
+                f.in_world = session.in_world;
+                f.hud = session.hud(VERSION);
+                f.ghosts.clone_from(&session.views);
+            }
+        }
         for m in out {
             let _ = to_net.send(m);
         }

@@ -67,6 +67,27 @@ pub struct GhostView {
     pub dist: f64,
     /// 0..1 screen coordinates (outside 0..1 = off screen); `None` behind the camera or no camera.
     pub screen: Option<[f32; 2]>,
+    /// Where the name tag goes: [`TAG_HEIGHT`] above `state.pos`, same convention as `screen`.
+    pub tag: Option<[f32; 2]>,
+    /// Which side the player is on, 0 = far left .. 1 = far right, also when behind the camera
+    /// (for edge arrows). 0.5 without a camera.
+    pub side: f32,
+}
+
+/// Name tags sit this far above a player's position (the ped's position is about hip height; the
+/// head is ~0.9 m above it, A66).
+pub const TAG_HEIGHT: f64 = 1.25;
+
+/// 0..1 left-to-right side of `world` as seen from `cam`, valid behind the camera too: clip x over |w|.
+fn side_of(cam: &Camera, world: [f64; 3]) -> f32 {
+    let rel = [(world[0] - cam.pos[0]) as f32, (world[1] - cam.pos[1]) as f32, (world[2] - cam.pos[2]) as f32, 1.0];
+    let m = &cam.view_proj;
+    let x: f32 = (0..4).map(|r| rel[r] * m[r][0]).sum();
+    let w: f32 = (0..4).map(|r| rel[r] * m[r][3]).sum();
+    if w.abs() < 1e-6 {
+        return if x < 0.0 { 0.0 } else { 1.0 };
+    }
+    (0.5 + 0.5 * x / w.abs()).clamp(0.0, 1.0)
 }
 
 pub struct Session {
@@ -195,14 +216,28 @@ impl Session {
         let server_now = (now_us as i64).saturating_add(offset).max(0) as u64;
         for (&id, buf) in self.buffers.iter_mut() {
             let Some((state, kind)) = buf.sample(server_now) else { continue };
-            let (dist, screen) = match &self.camera {
-                Some(c) => (c.distance(state.pos), c.project(state.pos)),
-                None => (f64::NAN, None),
+            let head = [state.pos[0], state.pos[1], state.pos[2] + TAG_HEIGHT];
+            let (dist, screen, tag, side) = match &self.camera {
+                Some(c) => (c.distance(state.pos), c.project(state.pos), c.project(head), side_of(c, state.pos)),
+                None => (f64::NAN, None, None, 0.5),
             };
             let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
-            self.views.push(GhostView { id, name, state, kind, dist, screen });
+            self.views.push(GhostView { id, name, state, kind, dist, screen, tag, side });
         }
         out
+    }
+
+    /// The overlay's one-line HUD.
+    pub fn hud(&self, version: &str) -> String {
+        let mut s = format!("ReVIved {version} | {}", self.phase.name());
+        if let Some(p) = self.player_id {
+            let others = self.names.keys().filter(|&&id| id != p).count();
+            let _ = write!(s, " as #{p} | {others} other{}", if others == 1 { "" } else { "s" });
+        }
+        if let Some(r) = self.rtt_us {
+            let _ = write!(s, " | {:.0} ms", r as f64 / 1000.0);
+        }
+        s
     }
 
     /// One log line on where things stand.
@@ -349,6 +384,10 @@ mod tests {
         assert_eq!((v.id, v.name.as_str()), (2, "bot"));
         assert!((v.state.pos[0] - (me[0] + 0.5)).abs() < 1e-6, "{:?}", v.state.pos);
         assert!(v.dist > 5.0 && v.screen.is_some());
+        let tag = v.tag.unwrap();
+        assert!(tag[1] < v.screen.unwrap()[1], "tag above the feet");
+        assert!(v.side > 0.5, "a bit right of centre: {}", v.side);
+        assert_eq!(s.hud("0.0.4"), "ReVIved 0.0.4 | joined as #1 | 1 other | 2 ms");
         let line = s.summary();
         assert!(line.contains("joined as #1") && line.contains("bot at"), "{line}");
         let json = s.status_json("0.0.2", None);
@@ -356,6 +395,18 @@ mod tests {
         s.on_net(FromNet::Event(Event::Leave { id: 2 }));
         s.tick(&mut g, 200_000);
         assert!(s.views.is_empty());
+    }
+
+    #[test]
+    fn side_works_behind_the_camera() {
+        let g = MockGame::new();
+        let cam = g.camera().unwrap();
+        // The mock camera looks along +y from (0, -5, 2): +x is to the right.
+        assert!(side_of(&cam, [3.0, 5.0, 0.0]) > 0.5);
+        assert!(side_of(&cam, [-3.0, 5.0, 0.0]) < 0.5);
+        assert!(cam.project([3.0, -20.0, 0.0]).is_none());
+        assert!(side_of(&cam, [3.0, -20.0, 0.0]) > 0.5, "behind and to the right");
+        assert!(side_of(&cam, [-3.0, -20.0, 0.0]) < 0.5);
     }
 
     #[test]

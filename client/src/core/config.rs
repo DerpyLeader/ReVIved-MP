@@ -10,12 +10,13 @@
 //! password = ""               # the server's password, if it has one
 //! enabled = true              # false turns ReVIved off without removing the server line
 //! tick_hz = 60                # how often the tick reads the game (10..240)
+//! overlay = true              # name tags and edge arrows over the game (A67)
 //! ```
 //! Only a flat `key = value` subset of TOML: strings in double quotes, numbers, true/false, `#`
 //! comments. Unknown keys are an error, so a typo doesn't silently do nothing.
 //!
 //! Environment (the runner sets these; they win over the file): `REVIVED_SERVER`, `REVIVED_NAME`,
-//! `REVIVED_PASSWORD`, `REVIVED_ENABLED` (0/1), `REVIVED_TICK_HZ`, `REVIVED_LOG` (log file path),
+//! `REVIVED_PASSWORD`, `REVIVED_ENABLED` (0/1), `REVIVED_TICK_HZ`, `REVIVED_OVERLAY` (0/1), `REVIVED_LOG` (log file path),
 //! `REVIVED_CLIENT_STATUS` (status JSON path, off when unset).
 
 use std::fmt;
@@ -27,6 +28,8 @@ pub struct Config {
     pub password: String,
     pub enabled: bool,
     pub tick_hz: u32,
+    /// Draw the ghost overlay (A67).
+    pub overlay: bool,
     /// Log file; `None` = `revived.log` next to the DLL.
     pub log: Option<String>,
     /// Status JSON for the runner; `None` = none written.
@@ -41,6 +44,7 @@ impl Default for Config {
             password: String::new(),
             enabled: true,
             tick_hz: 60,
+            overlay: true,
             log: None,
             status_file: None,
         }
@@ -126,6 +130,7 @@ impl Config {
             "password" => self.password = v.to_string(),
             "enabled" => self.enabled = boolean(v, line)?,
             "tick_hz" => self.tick_hz = v.parse().map_err(|_| err(line, format!("tick_hz: {v:?} is not a number")))?,
+            "overlay" => self.overlay = boolean(v, line)?,
             "log" => self.log = (!v.is_empty()).then(|| v.to_string()),
             "status_file" => self.status_file = (!v.is_empty()).then(|| v.to_string()),
             _ => return Err(err(line, format!("unknown key {key:?}"))),
@@ -152,6 +157,7 @@ impl Config {
             ("REVIVED_PASSWORD", "password"),
             ("REVIVED_ENABLED", "enabled"),
             ("REVIVED_TICK_HZ", "tick_hz"),
+            ("REVIVED_OVERLAY", "overlay"),
             ("REVIVED_LOG", "log"),
             ("REVIVED_CLIENT_STATUS", "status_file"),
         ] {
@@ -189,7 +195,8 @@ mod tests {
         assert_eq!(c.name, "Choccy \"M\"");
         assert_eq!(c.password, "a#b");
         assert_eq!(c.tick_hz, 120);
-        assert!(c.active());
+        assert!(c.active() && c.overlay);
+        assert!(!Config::parse("overlay = false").unwrap().overlay);
     }
 
     #[test]
