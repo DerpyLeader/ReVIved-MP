@@ -7,6 +7,10 @@
 //!
 //! The mock lives in `crate::core::mock` (Agent B's folder).
 
+pub mod mem;
+pub mod real;
+pub mod vehicle;
+
 pub use revived_proto::PlayerState;
 
 /// Handle for a remote player's puppet ped, handed out by [`GameApi::puppet_create`].

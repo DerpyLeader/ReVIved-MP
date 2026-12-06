@@ -1,0 +1,375 @@
+//! The tick side of the client (A71 overflow for B92): everything that happens once a frame,
+//! against any `GameApi` (the real game or `MockGame`). No I/O: it takes messages from the net
+//! thread, returns messages for it, and keeps what the overlay (A67) and the status file need.
+//!
+//! M1 (ghosts) only reads the game: local state goes out at 20 Hz, remote players are
+//! interpolated (revived-net `InterpBuffer`) and projected with the game camera. Puppets (M2) will
+//! call `puppet_*` from here.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use revived_net::proto::{Event, PlayerState, RefuseReason};
+use revived_net::{InterpBuffer, SampleKind};
+
+use crate::game::{Camera, GameApi};
+
+/// Local state goes out this often (the server relays at 20 Hz).
+pub const SEND_EVERY_US: u64 = 50_000;
+
+/// Net thread → tick.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FromNet {
+    Joined { player_id: u8, players: Vec<(u8, String)> },
+    Refused { reason: RefuseReason, text: String },
+    /// Other players' states, each with the server time it was taken at.
+    Snapshot(Vec<(u8, u64, PlayerState)>),
+    Event(Event),
+    /// Server clock minus our clock (µs) and the round trip, from the net thread's ClockSync.
+    Clock { offset_us: i64, rtt_us: u64 },
+    Closed,
+}
+
+/// Tick → net thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToNet {
+    State(PlayerState),
+    Chat(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Connecting,
+    Joined,
+    Refused,
+    Closed,
+}
+
+impl Phase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Connecting => "connecting",
+            Phase::Joined => "joined",
+            Phase::Refused => "refused",
+            Phase::Closed => "closed",
+        }
+    }
+}
+
+/// A remote player as the overlay draws it this frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GhostView {
+    pub id: u8,
+    pub name: String,
+    pub state: PlayerState,
+    pub kind: SampleKind,
+    /// Metres from the camera.
+    pub dist: f64,
+    /// 0..1 screen coordinates (outside 0..1 = off screen); `None` behind the camera or no camera.
+    pub screen: Option<[f32; 2]>,
+}
+
+pub struct Session {
+    pub phase: Phase,
+    pub player_id: Option<u8>,
+    pub refused: Option<String>,
+    names: BTreeMap<u8, String>,
+    buffers: BTreeMap<u8, InterpBuffer>,
+    offset_us: Option<i64>,
+    pub rtt_us: Option<u64>,
+    last_send_us: Option<u64>,
+    pub views: Vec<GhostView>,
+    pub local: Option<PlayerState>,
+    pub camera: Option<Camera>,
+    pub in_world: bool,
+    pub states_sent: u64,
+    pub snapshots: u64,
+    pub chat: Vec<(u8, String)>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self {
+            phase: Phase::Connecting,
+            player_id: None,
+            refused: None,
+            names: BTreeMap::new(),
+            buffers: BTreeMap::new(),
+            offset_us: None,
+            rtt_us: None,
+            last_send_us: None,
+            views: Vec::new(),
+            local: None,
+            camera: None,
+            in_world: false,
+            states_sent: 0,
+            snapshots: 0,
+            chat: Vec::new(),
+        }
+    }
+
+    /// Takes in one message from the net thread. Returns a line for the log, if it's worth one.
+    pub fn on_net(&mut self, m: FromNet) -> Option<String> {
+        match m {
+            FromNet::Joined { player_id, players } => {
+                self.phase = Phase::Joined;
+                self.player_id = Some(player_id);
+                self.names = players.iter().cloned().collect();
+                self.buffers.clear();
+                Some(format!("joined as #{player_id}; already in: {players:?}"))
+            }
+            FromNet::Refused { reason, text } => {
+                self.phase = Phase::Refused;
+                self.refused = Some(format!("{reason:?}: {text}"));
+                Some(format!("refused by the server: {reason:?}: {text}"))
+            }
+            FromNet::Snapshot(players) => {
+                self.snapshots += 1;
+                for (id, t, state) in players {
+                    if Some(id) != self.player_id {
+                        self.buffers.entry(id).or_default().push(t, state);
+                    }
+                }
+                None
+            }
+            FromNet::Event(Event::Join { id, name }) => {
+                let line = format!("#{id} {name:?} joined");
+                self.names.insert(id, name);
+                Some(line)
+            }
+            FromNet::Event(Event::Leave { id }) => {
+                self.buffers.remove(&id);
+                Some(format!("#{id} {:?} left", self.names.remove(&id).unwrap_or_default()))
+            }
+            FromNet::Event(Event::Chat { id, text }) => {
+                let line = format!("chat #{id}: {text}");
+                self.chat.push((id, text));
+                if self.chat.len() > 50 {
+                    self.chat.remove(0);
+                }
+                Some(line)
+            }
+            FromNet::Event(e) => Some(format!("event: {e:?}")),
+            FromNet::Clock { offset_us, rtt_us } => {
+                self.offset_us = Some(offset_us);
+                self.rtt_us = Some(rtt_us);
+                None
+            }
+            FromNet::Closed => {
+                self.phase = Phase::Closed;
+                self.buffers.clear();
+                self.views.clear();
+                Some("server closed the session or went silent".into())
+            }
+        }
+    }
+
+    /// The once-a-frame work. `now_us` is the shared client clock (the one the net thread uses).
+    /// Returns messages for the net thread.
+    pub fn tick<G: GameApi>(&mut self, game: &mut G, now_us: u64) -> Vec<ToNet> {
+        let mut out = Vec::new();
+        self.in_world = game.in_world();
+        if !self.in_world {
+            self.views.clear();
+            return out;
+        }
+        self.local = game.local_state();
+        self.camera = game.camera();
+        if self.phase == Phase::Joined {
+            if let Some(s) = self.local {
+                if self.last_send_us.is_none_or(|t| now_us.saturating_sub(t) >= SEND_EVERY_US) {
+                    self.last_send_us = Some(now_us);
+                    self.states_sent += 1;
+                    out.push(ToNet::State(s));
+                }
+            }
+        }
+        self.views.clear();
+        let Some(offset) = self.offset_us else { return out };
+        let server_now = (now_us as i64).saturating_add(offset).max(0) as u64;
+        for (&id, buf) in self.buffers.iter_mut() {
+            let Some((state, kind)) = buf.sample(server_now) else { continue };
+            let (dist, screen) = match &self.camera {
+                Some(c) => (c.distance(state.pos), c.project(state.pos)),
+                None => (f64::NAN, None),
+            };
+            let name = self.names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
+            self.views.push(GhostView { id, name, state, kind, dist, screen });
+        }
+        out
+    }
+
+    /// One log line on where things stand.
+    pub fn summary(&self) -> String {
+        let mut s = format!(
+            "{}{}, in world {}, sent {}, snapshots {}, rtt {}",
+            self.phase.name(),
+            self.player_id.map(|p| format!(" as #{p}")).unwrap_or_default(),
+            self.in_world,
+            self.states_sent,
+            self.snapshots,
+            self.rtt_us.map(|r| format!("{:.1} ms", r as f64 / 1000.0)).unwrap_or("-".into())
+        );
+        if let Some(l) = &self.local {
+            let _ = write!(s, ", me at ({:.1}, {:.1}, {:.1}) heading {:.0} deg", l.pos[0], l.pos[1], l.pos[2], l.heading.to_degrees());
+        }
+        for v in &self.views {
+            let _ = write!(
+                s,
+                "; {} at ({:.1}, {:.1}, {:.1}) {:.1} m {:?} screen {}",
+                v.name,
+                v.state.pos[0],
+                v.state.pos[1],
+                v.state.pos[2],
+                v.dist,
+                v.kind,
+                v.screen.map(|p| format!("({:.3}, {:.3})", p[0], p[1])).unwrap_or("behind".into())
+            );
+        }
+        s
+    }
+
+    /// The status file for the runner (JSON, written by the entry thread about once a second).
+    pub fn status_json(&self, version: &str, budget: Option<&super::budget::BudgetReport>) -> String {
+        let mut j = format!(
+            "{{\"revived\":\"{version}\",\"phase\":\"{}\",\"player_id\":{},\"in_world\":{},\"states_sent\":{},\"snapshots\":{},\"rtt_ms\":{}",
+            self.phase.name(),
+            self.player_id.map_or("null".into(), |p| p.to_string()),
+            self.in_world,
+            self.states_sent,
+            self.snapshots,
+            self.rtt_us.map_or("null".into(), |r| format!("{:.2}", r as f64 / 1000.0)),
+        );
+        if let Some(r) = &self.refused {
+            let _ = write!(j, ",\"refused\":\"{}\"", esc(r));
+        }
+        match &self.local {
+            Some(l) => {
+                let _ = write!(j, ",\"me\":[{:.2},{:.2},{:.2}]", l.pos[0], l.pos[1], l.pos[2]);
+            }
+            None => j.push_str(",\"me\":null"),
+        }
+        j.push_str(",\"ghosts\":[");
+        for (i, v) in self.views.iter().enumerate() {
+            if i > 0 {
+                j.push(',');
+            }
+            let _ = write!(
+                j,
+                "{{\"id\":{},\"name\":\"{}\",\"pos\":[{:.2},{:.2},{:.2}],\"dist\":{},\"kind\":\"{:?}\",\"screen\":{}}}",
+                v.id,
+                esc(&v.name),
+                v.state.pos[0],
+                v.state.pos[1],
+                v.state.pos[2],
+                if v.dist.is_finite() { format!("{:.2}", v.dist) } else { "null".into() },
+                v.kind,
+                v.screen.map_or("null".into(), |p| format!("[{:.4},{:.4}]", p[0], p[1]))
+            );
+        }
+        j.push(']');
+        if let Some(b) = budget {
+            let _ = write!(j, ",\"budget\":{{\"ticks\":{},\"avg_us\":{:.1},\"max_us\":{:.1},\"over\":{}}}", b.ticks, b.avg_us, b.max_us, b.over);
+        }
+        j.push('}');
+        j
+    }
+}
+
+fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(o, "\\u{:04x}", c as u32);
+            }
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::mock::MockGame;
+
+    fn at(x: f64, y: f64) -> PlayerState {
+        PlayerState { pos: [x, y, 0.0], ..Default::default() }
+    }
+
+    #[test]
+    fn nothing_goes_out_before_joining_or_outside_the_world() {
+        let mut s = Session::new();
+        let mut g = MockGame::new();
+        assert!(s.tick(&mut g, 0).is_empty());
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
+        let mut l = MockGame::loading();
+        assert!(s.tick(&mut l, 1_000_000).is_empty());
+        assert!(!s.in_world);
+    }
+
+    #[test]
+    fn state_goes_out_at_20_hz() {
+        let mut s = Session::new();
+        let mut g = MockGame::new();
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![(2, "bot".into())] });
+        let mut sent = 0;
+        for f in 0..60u64 {
+            g.advance(1.0 / 60.0);
+            sent += s.tick(&mut g, f * 16_667).iter().filter(|m| matches!(m, ToNet::State(_))).count();
+        }
+        assert!((19..=21).contains(&sent), "{sent}");
+    }
+
+    #[test]
+    fn ghosts_are_interpolated_named_projected_and_leave() {
+        let mut s = Session::new();
+        let mut g = MockGame::new();
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![(2, "bot".into())] });
+        // Server clock = ours + 1 s.
+        s.on_net(FromNet::Clock { offset_us: 1_000_000, rtt_us: 2_000 });
+        let me = g.local_state().unwrap().pos;
+        // The bot 10 m in front of the mock's chase camera, moving +x; a snapshot of mine is ignored.
+        let ahead = |dx: f64| at(me[0] + dx, me[1] + 10.0);
+        s.on_net(FromNet::Snapshot(vec![(2, 1_000_000, ahead(0.0)), (1, 1_000_000, at(0.0, 0.0))]));
+        s.on_net(FromNet::Snapshot(vec![(2, 1_050_000, ahead(1.0))]));
+        // Local 150 ms → server 1.15 s, drawn 100 ms behind = 1.05 s: the second snapshot.
+        s.tick(&mut g, 125_000);
+        assert_eq!(s.views.len(), 1);
+        let v = &s.views[0];
+        assert_eq!((v.id, v.name.as_str()), (2, "bot"));
+        assert!((v.state.pos[0] - (me[0] + 0.5)).abs() < 1e-6, "{:?}", v.state.pos);
+        assert!(v.dist > 5.0 && v.screen.is_some());
+        let line = s.summary();
+        assert!(line.contains("joined as #1") && line.contains("bot at"), "{line}");
+        let json = s.status_json("0.0.2", None);
+        assert!(json.contains("\"phase\":\"joined\"") && json.contains("\"name\":\"bot\""), "{json}");
+        s.on_net(FromNet::Event(Event::Leave { id: 2 }));
+        s.tick(&mut g, 200_000);
+        assert!(s.views.is_empty());
+    }
+
+    #[test]
+    fn refused_and_closed() {
+        let mut s = Session::new();
+        s.on_net(FromNet::Refused { reason: RefuseReason::Password, text: "no".into() });
+        assert_eq!(s.phase, Phase::Refused);
+        assert!(s.status_json("v", None).contains("\"refused\":\"Password: no\""));
+        s.on_net(FromNet::Closed);
+        assert_eq!(s.phase, Phase::Closed);
+    }
+
+    #[test]
+    fn json_escapes() {
+        assert_eq!(esc("a\"b\\c\n"), "a\\\"b\\\\c\\u000a");
+    }
+}

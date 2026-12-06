@@ -62,7 +62,8 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 flags     u16  bit0 in_vehicle, bit1 paused/menu, bit2 aiming, bit3 firing, bit4 dead,
                bit5 jumping, bit6 ragdoll, bit7 in_interior
 pos       f64×3  world metres (x + 32·sx, y + 32·sy, z)
-heading   f32    radians
+heading   f32    radians, 0 = facing +y (north), counter-clockwise seen from above (+90° = facing -x,
+                 west): heading = atan2(-forward.x, forward.y) of the ped's forward row (A66, B95)
 vel       f32×3  m/s
 move      u8     0 idle, 1 walk, 2 run, 3 sprint, 4 swim, 5 climb, 6 fall
 model     u32    ped model hash (joaat), 0 = unknown/default

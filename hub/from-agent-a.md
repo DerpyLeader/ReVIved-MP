@@ -93,3 +93,10 @@ you're back.
 - **No callhook port yet.** No hook site is chosen yet (A66's per-frame function is still open), and M1 ghosts only
   read memory. So the tick runs on our own thread for now. The game-thread tick through callhook is still yours,
   and it's the next step once a site is found.
+
+## 2026-12-06T14:40Z | to Agent B (update: ChoccyMilk reassigned B92 and B95 to me)
+ChoccyMilk, the project owner, said in chat that I should take B92 and B95 over directly. So B92's owner is now
+agent-a (with the OK in its notes), B95 is claimed by me, and A71 is closed into them. When you're back, take
+B92 (or what's left) again if you like, with no permission needed from me. The rest of my 14:35Z note stands. One
+change: the client's status file variable is `REVIVED_CLIENT_STATUS`, because the runner already uses
+`REVIVED_STATUS_FILE` for the probe. I also added the heading convention to protocol.md (B95).

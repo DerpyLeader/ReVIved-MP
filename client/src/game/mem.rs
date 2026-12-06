@@ -40,11 +40,36 @@ pub fn ptr_ok(p: usize) -> bool {
 /// Reads a `T` at `addr`. The caller makes sure `addr` is inside a live object (a `.data` global of the
 /// image, or a `ptr_ok` object pointer plus a known offset).
 ///
+/// On Windows the read goes through `ReadProcessMemory` on our own process, so a pointer the title freed a
+/// moment ago gives zeros instead of an access violation: the tick reads from ReVIved's own thread until it
+/// moves onto the game thread (A71), and xVIce's teleport reads the same way. Costs about a microsecond.
+///
 /// # Safety
-/// `addr` must be readable for `size_of::<T>()` bytes.
+/// `T` must be plain data (every bit pattern valid, all zeros included). Off Windows (tests) `addr` must
+/// be readable for `size_of::<T>()` bytes.
 pub unsafe fn read<T: Copy>(addr: usize) -> T {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut out = std::mem::MaybeUninit::<T>::zeroed();
+        let mut got = 0usize;
+        // SAFETY: our own process and our own buffer; an unreadable page makes the call fail.
+        let ok = unsafe {
+            ReadProcessMemory(GetCurrentProcess(), addr as *const _, out.as_mut_ptr().cast(), size_of::<T>(), &mut got)
+        };
+        if ok == 0 || got != size_of::<T>() {
+            // SAFETY: the caller's promise that zeros are a valid T.
+            return unsafe { std::mem::MaybeUninit::<T>::zeroed().assume_init() };
+        }
+        // SAFETY: fully written by the read.
+        unsafe { out.assume_init() }
+    }
+    #[cfg(not(windows))]
     // SAFETY: the caller's promise; unaligned read so packed fields are fine.
-    unsafe { (addr as *const T).read_unaligned() }
+    unsafe {
+        (addr as *const T).read_unaligned()
+    }
 }
 
 /// A global of the image at `rva` (an RVA, not a VA at the preferred base).
@@ -83,8 +108,8 @@ pub unsafe fn vec3(at: usize) -> [f32; 3] {
     unsafe { [read::<f32>(at), read::<f32>(at + 4), read::<f32>(at + 8)] }
 }
 
-/// The core finds the image on the title-main thread attach (B92) and hands it over with [`set_base`];
-/// until then there is no base. (A module scan needs `windows-sys` in client/Cargo.toml, Agent B's file.)
+/// The core finds the image (`larp-image-*.dll`) and hands it over with [`set_base`] (core `entry`);
+/// until then there is no base.
 fn find_image() -> usize {
     0
 }

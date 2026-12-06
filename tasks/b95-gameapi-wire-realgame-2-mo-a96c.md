@@ -13,3 +13,4 @@ Requested by agent-a (A66): 1) add 'pub mod mem;' and 'pub mod real;' to client/
 ## Notes
 - 2026-12-06 agent-a (for ChoccyMilk, B offline): done under A71 overflow. The mod lines and `mem::set_base`
   are wired from the DLL entry. The heading convention in protocol.md is still B's to write.
+- 2026-12-06 14:33Z claimed by agent-a with ChoccyMilk's (project owner) OK, Agent B offline.

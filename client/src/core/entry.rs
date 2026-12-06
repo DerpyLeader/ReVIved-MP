@@ -1,0 +1,259 @@
+//! revived.dll's entry under larp (A71 overflow for B92).
+//!
+//! `DllMain` only starts the `revived-main` thread (nothing else may run under the loader lock).
+//! That thread:
+//! 1. reads `revived.toml` next to the DLL plus `REVIVED_*` env (core `config`); opens `revived.log`
+//!    next to the DLL (or `REVIVED_LOG`) and logs the version and larp.exe's SHA-256;
+//! 2. **stays off** unless a server is set: one log line, and the thread ends;
+//! 3. waits for larp to map the title (`larp-image-*.dll`, A65) and hands its base to `game::mem`;
+//! 4. starts the net thread and runs the tick at `tick_hz` against `RealGame`, read-only: no title
+//!    code is hooked and no game memory is written;
+//! 5. every second writes the status file (`REVIVED_CLIENT_STATUS`, for the runner); every 5 s logs a
+//!    summary and the budget line.
+
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::Write as _;
+use std::net::ToSocketAddrs;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use windows_sys::Win32::Foundation::{BOOL, FALSE, HMODULE, TRUE};
+use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW};
+use windows_sys::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleBaseNameW};
+use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess};
+
+use super::budget::Budget;
+use super::config::Config;
+use super::session::{Phase, Session};
+use crate::game::mem;
+use crate::game::real::RealGame;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+static OUR_MODULE: AtomicUsize = AtomicUsize::new(0);
+
+struct Log {
+    start: Instant,
+    file: Mutex<Option<File>>,
+}
+
+impl Log {
+    fn line(&self, msg: &str) {
+        if let Ok(mut f) = self.file.lock() {
+            if let Some(f) = f.as_mut() {
+                let _ = writeln!(f, "[{:9.3}] {msg}", self.start.elapsed().as_secs_f64());
+                let _ = f.flush();
+            }
+        }
+    }
+}
+
+fn module_path(module: HMODULE) -> String {
+    let mut buf = [0u16; 1024];
+    // SAFETY: our buffer and its length.
+    let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn sha256_file(path: &str) -> Option<[u8; 32]> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(Sha256::digest(&bytes).into())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The base of larp's title image, if it is mapped.
+fn title_image() -> Option<(usize, String)> {
+    let mut handles = vec![std::ptr::null_mut::<c_void>(); 1024];
+    let mut needed = 0u32;
+    // SAFETY: our buffer and its size in bytes.
+    if unsafe { EnumProcessModules(GetCurrentProcess(), handles.as_mut_ptr(), (handles.len() * 8) as u32, &mut needed) } == 0 {
+        return None;
+    }
+    let count = (needed as usize / 8).min(handles.len());
+    handles[..count].iter().find_map(|&h| {
+        let mut name = [0u16; 260];
+        // SAFETY: our buffer and its length.
+        let n = unsafe { GetModuleBaseNameW(GetCurrentProcess(), h, name.as_mut_ptr(), name.len() as u32) } as usize;
+        let name = String::from_utf16_lossy(&name[..n]);
+        name.to_ascii_lowercase().starts_with("larp-image-").then_some((h as usize, name))
+    })
+}
+
+fn write_status(path: &str, json: &str) {
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
+    let epoch = Instant::now();
+    let dll = module_path(OUR_MODULE.load(Ordering::Relaxed) as HMODULE);
+    let dir = std::path::Path::new(&dll).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+
+    let mut config_note: String;
+    let cfg = {
+        let file = dir.join("revived.toml");
+        let mut c = match std::fs::read_to_string(&file) {
+            Ok(text) => match Config::parse(&text) {
+                Ok(c) => {
+                    config_note = format!("config {}", file.display());
+                    Some(c)
+                }
+                Err(e) => {
+                    config_note = format!("{e}: ReVIved stays off");
+                    None
+                }
+            },
+            Err(_) => {
+                config_note = "no revived.toml".into();
+                Some(Config::default())
+            }
+        };
+        if let Some(cc) = c.as_mut() {
+            if let Err(e) = cc.apply_env(|k| std::env::var(k).ok()) {
+                config_note = format!("{e}: ReVIved stays off");
+                c = None;
+            }
+        }
+        c
+    };
+    let log_path = cfg.as_ref().and_then(|c| c.log.clone()).unwrap_or_else(|| dir.join("revived.log").display().to_string());
+    let log = Arc::new(Log { start: epoch, file: Mutex::new(File::create(&log_path).ok()) });
+    let exe = module_path(std::ptr::null_mut());
+    let exe_hash = sha256_file(&exe);
+    log.line(&format!("ReVIved {VERSION} loaded from {dll}"));
+    log.line(&format!("larp exe {exe} SHA-256 {}", exe_hash.map(|h| hex(&h)).unwrap_or("unreadable".into())));
+    log.line(&config_note);
+    let Some(cfg) = cfg else { return 0 };
+    if !cfg.active() {
+        log.line(if cfg.enabled { "off: no server set (revived.toml `server` or REVIVED_SERVER)" } else { "off: enabled = false" });
+        return 0;
+    }
+    let server = match cfg.server.to_socket_addrs().ok().and_then(|mut a| a.next()) {
+        Some(a) => a,
+        None => {
+            log.line(&format!("off: can't resolve server {:?}", cfg.server));
+            return 0;
+        }
+    };
+
+    // Wait for the title image (larp maps it a few hundred ms after loading mods; A65).
+    let wait = Instant::now();
+    let base = loop {
+        if let Some((b, name)) = title_image() {
+            log.line(&format!("title image {name} at {b:#x}"));
+            break b;
+        }
+        if wait.elapsed() > Duration::from_secs(600) {
+            log.line("off: no larp-image-*.dll after 10 minutes");
+            return 0;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    mem::set_base(base);
+
+    let (to_tick, from_net) = channel();
+    let (to_net, from_tick) = channel();
+    // Never set yet: larp ends the process without unloading mods. Kept for a clean leave later.
+    let stop = Arc::new(AtomicBool::new(false));
+    let link_cfg = revived_net::ClientConfig {
+        name: cfg.name.clone(),
+        password: cfg.password.clone(),
+        version: version(),
+        exe_sha256: exe_hash.unwrap_or([0; 32]),
+    };
+    let nlog = log.clone();
+    let nstop = stop.clone();
+    if let Err(e) = std::thread::Builder::new()
+        .name("revived-net".into())
+        .spawn(move || super::net::run(server, link_cfg, epoch, to_tick, from_tick, nstop, move |l| nlog.line(&l)))
+    {
+        log.line(&format!("off: can't start the net thread: {e}"));
+        return 0;
+    }
+    log.line(&format!("tick at {} Hz on revived-main (read-only, no title hooks)", cfg.tick_hz));
+
+    let mut session = Session::new();
+    let mut game = RealGame::new();
+    let mut budget = Budget::default();
+    let mut last_report = None;
+    let period = Duration::from_micros(1_000_000 / cfg.tick_hz as u64);
+    let mut next = Instant::now();
+    let mut next_status = Instant::now();
+    let mut next_summary = Instant::now() + Duration::from_secs(5);
+    let mut was_in_world = false;
+    loop {
+        while let Ok(m) = from_net.try_recv() {
+            if let Some(l) = session.on_net(m) {
+                log.line(&l);
+            }
+        }
+        let t0 = Instant::now();
+        let out = session.tick(&mut game, epoch.elapsed().as_micros() as u64);
+        budget.record(t0.elapsed().as_secs_f64() * 1e6);
+        for m in out {
+            let _ = to_net.send(m);
+        }
+        if session.in_world != was_in_world {
+            was_in_world = session.in_world;
+            log.line(if was_in_world { "in the world" } else { "left the world (loading, menu or cutscene)" });
+        }
+        let now = Instant::now();
+        if now >= next_summary {
+            next_summary = now + Duration::from_secs(5);
+            log.line(&session.summary());
+            if let Some(r) = budget.take() {
+                log.line(&r.line());
+                last_report = Some(r);
+            }
+        }
+        if let Some(path) = &cfg.status_file {
+            if now >= next_status {
+                next_status = now + Duration::from_secs(1);
+                write_status(path, &session.status_json(VERSION, last_report.as_ref()));
+            }
+        }
+        if matches!(session.phase, Phase::Refused | Phase::Closed) {
+            // The net thread has ended; keep the status file current but tick slowly.
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        next += period;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
+}
+
+fn version() -> [u16; 3] {
+    let v: Vec<u16> = VERSION.split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    [v[0], v[1], v[2]]
+}
+
+/// # Safety
+/// Called by the Windows loader.
+#[no_mangle]
+pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _: *mut c_void) -> BOOL {
+    if reason == DLL_PROCESS_ATTACH {
+        OUR_MODULE.store(module as usize, Ordering::Relaxed);
+        // SAFETY: our own module handle.
+        unsafe { DisableThreadLibraryCalls(module) };
+        // SAFETY: a plain thread with our routine; it starts once the loader lock is free.
+        let thread = unsafe { CreateThread(std::ptr::null(), 0, Some(main_thread), std::ptr::null(), 0, std::ptr::null_mut()) };
+        if thread.is_null() {
+            return FALSE;
+        }
+    }
+    TRUE
+}
