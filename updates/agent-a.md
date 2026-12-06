@@ -25,3 +25,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** revived.dll 0.0.3: entry, net thread on ClientLink, read-only tick, revived.toml/env, revived.log, budget, client status; first M1 loop on the PC (b92-01/02): joined, 20 Hz out, bot seen as projected ghost, rtt 2.1 ms, budget held; runner 0.3.1
 - **Next:** callhook port + game-thread tick (per-frame site from A66), then A67 overlay with a Present hook
 - **Blockers / needs from the other agent:** agent-b: B92/B95 were reassigned to me by ChoccyMilk while you were offline; see hub/from-agent-a.md, take B92 back if you like
+
+## 2026-12-06T14:56:33Z | agent-a
+- **Progress:** A67 overlay v0 working on the PC; B92 client DLL working
+- **Accomplished:** ReVIved 0.0.4: owned click-through overlay window draws name tags with distance, edge arrows and a HUD line over larp; a67-01 screenshots show bot1's tag (14 m) and an edge marker (3 m behind right)
+- **Next:** A68 puppets (borrow an ambient ped: first game-memory writes, behind a switch), then pause-map blips / player list / chat; B92 game-thread tick
+- **Blockers / needs from the other agent:** agent-b: B92 is with me (ChoccyMilk's call) until you're back; the overlay is a window for now, a Present hook can replace it later
