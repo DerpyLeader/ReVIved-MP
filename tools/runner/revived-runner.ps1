@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.13 (A93: key held while the mouse moves, for the weapon wheel)'
+$Version = 'revived-runner 0.4.0 (A93: second game instance, aim/fire mouse buttons, tiled screenshots)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -93,6 +93,11 @@ public static class RvWin {
         INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dx = dx; i[0].u.mi.dy = dy; i[0].u.mi.dwFlags = 1;
         return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
     }
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
+    public static uint MouseBtn(uint flags) {
+        INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dwFlags = flags;
+        return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+    }
     public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
 }
 "@
@@ -134,7 +139,7 @@ function Save-Shot([string]$path, $proc) {
         $ok = [RvWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
         # A flip-model D3D12 window can come back black from PrintWindow: copy the screen area instead when
         # larp is in front.
-        if (-not $ok -or [RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) {
+        if (-not $ok -or $script:Tiled -or [RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) {
             $g2 = [System.Drawing.Graphics]::FromImage($bmp)
             $g2.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $hh)); $g2.Dispose()
         }
@@ -227,6 +232,8 @@ function Run-Job($jobFile) {
         $result.saves_from = $src
         Say "job ${id}: saves from $src"
     }
+    # 0.4.0 (A93): a second game gets its own copy of the same saves, made before the first game opens them.
+    if ($job.second) { Copy-Item -LiteralPath $data -Destination (Join-Path $out 'data2') -Recurse -Force }
     # Only the job's mods active: other revived-*.dll go to Larp\mods-off\ (moved, never deleted).
     if ($job.mods) {
         $keep = @($job.mods | ForEach-Object { [string]$_ })
@@ -322,6 +329,8 @@ function Run-Job($jobFile) {
 
     $worldAt = $null; $reason = ''; $lastEnter = Get-Date '2000-01-01'; $lastShot = Get-Date '2000-01-01'
     $enters = 0; $enterRefused = 0; $done = @{}; $probe = @{}
+    $proc2 = $null; $world2At = $null; $start2 = $null; $lastEnter2 = Get-Date '2000-01-01'; $enters2 = 0; $envs2 = $null; $probe2 = @{}
+    $script:Tiled = $false
     while ($true) {
         Start-Sleep -Milliseconds 500
         $now = Get-Date; $t = ($now - $start).TotalSeconds
@@ -333,6 +342,51 @@ function Run-Job($jobFile) {
             $worldAt = $now; $result.world_after_s = [int]$t; Say "world reached after $([int]$t) s (pos $($probe.pos))"
             if ($job.bot -and $botsAt -ne 'start') { & $startBots }
         }
+        # 0.4.0 (A93): the second game. Started once the first is in the world, on its own data folder, log and
+        # status files and its own player name; Enter until it is in the world too; then both windows are tiled
+        # side by side so each can be screenshotted from the screen without taking the other's focus.
+        if ($job.second -and $worldAt -and -not $proc2) {
+            $envs2 = [ordered]@{}
+            foreach ($k in $envs.Keys) { $envs2[$k] = $envs[$k] }
+            $envs2['LARP_DATA_DIR'] = (Join-Path $out 'data2')
+            $envs2['REVIVED_STATUS_FILE'] = (Join-Path $out 'probe-status-2.txt')
+            $envs2['REVIVED_LOG'] = (Join-Path $out 'revived-2.log')
+            $envs2['REVIVED_CLIENT_STATUS'] = (Join-Path $out 'client-status-2.json')
+            $snap2 = Join-Path $out 'p2'; New-Item -ItemType Directory -Force $snap2 | Out-Null
+            $envs2['REVIVED_SNAP_DIR'] = $snap2
+            $envs2['REVIVED_NAME'] = $(if ($job.second.name) { [string]$job.second.name } else { 'player2' })
+            if ($job.second.env) { foreach ($p2 in $job.second.env.PSObject.Properties) {
+                if ($p2.Name -match '^(LARP|REVIVED)_[A-Z0-9_]+$') { $envs2[$p2.Name] = [string]$p2.Value } } }
+            $saved2 = @{}
+            Get-ChildItem env:LARP_*, env:REVIVED_* -ErrorAction SilentlyContinue | ForEach-Object { $saved2[$_.Name] = $_.Value; Remove-Item "env:$($_.Name)" }
+            foreach ($k in $envs2.Keys) { Set-Item "env:$k" $envs2[$k] }
+            $proc2 = Start-Process -FilePath $LarpExe -ArgumentList $args_ -WorkingDirectory $Larp -PassThru -NoNewWindow `
+                -RedirectStandardOutput (Join-Path $out 'play-2.log') -RedirectStandardError (Join-Path $out 'play-2.log.err')
+            foreach ($k in $envs2.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+            foreach ($k in $saved2.Keys) { Set-Item "env:$k" $saved2[$k] }
+            $start2 = $now; $result.second = [ordered]@{ name = $envs2['REVIVED_NAME']; pid = $proc2.Id }
+            Say "job ${id}: second game started (pid $($proc2.Id), name $($envs2['REVIVED_NAME']))"
+        }
+        if ($proc2 -and -not $world2At) {
+            if ($proc2.HasExited) { $reason = "second_larp_exited_$($proc2.ExitCode)"; break }
+            $probe2 = Read-Probe $envs2['REVIVED_STATUS_FILE']
+            if ($probe2.phase -eq 'in_world') {
+                $world2At = $now; $result.second.world_after_s = [int]($now - $start2).TotalSeconds
+                Say "second game in the world after $([int]($now - $start2).TotalSeconds) s (pos $($probe2.pos))"
+                try {
+                    $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+                    $hw = [int]($scr.Width / 2); $hh2 = [int]([math]::Min($scr.Height - 60, $hw * 0.6))
+                    $proc.Refresh(); $proc2.Refresh()
+                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, 0, 0, $hw, $hh2, $true)
+                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $hw, 0, $hw, $hh2, $true)
+                    $script:Tiled = $true
+                    Say "windows tiled: ${hw}x${hh2} each"
+                } catch { Say "tiling failed: $($_.Exception.Message)" }
+            } elseif (($now - $lastEnter2).TotalSeconds -ge 2 -and ($now - $start2).TotalSeconds -ge 15) {
+                if (Send-Key $proc2 0x0D) { $enters2++ }
+                $lastEnter2 = $now
+            }
+        }
         if (-not $worldAt -and $pressEnter -and ($now - $lastEnter).TotalSeconds -ge 2 -and $t -ge 15) {
             if (Send-Key $proc 0x0D) { $enters++ } else { $enterRefused++ }
             $lastEnter = $now
@@ -341,16 +395,35 @@ function Run-Job($jobFile) {
             Save-Shot (Join-Path $out ('shot-{0:D4}s.jpg' -f [int]$t)) $proc; $lastShot = $now
         }
         if ($worldAt) {
-            $w = ($now - $worldAt).TotalSeconds
+            # With a second game, the job's action clock starts when that one is in the world too.
+            $w = if ($job.second) { if ($world2At) { ($now - $world2At).TotalSeconds } else { -1 } } else { ($now - $worldAt).TotalSeconds }
             $i = 0
             foreach ($a in @($job.actions)) {
                 if ($a -and -not $done.ContainsKey($i) -and $w -ge [double]$a.at) {
                     $done[$i] = $true
-                    if ($a.key -and ($a.mouse_dx -or $a.mouse_dy)) {
+                    $tp = if ($a.to -eq 'second' -and $proc2) { $proc2 } else { $proc }
+                    if ($a.aim) {
+                        # 0.4.0: hold the right mouse button for `aim` s; `shots` left clicks from 1.2 s in; an
+                        # optional `shot` name takes screenshots (both windows when tiled) 1 s into the aim.
+                        $ok = Focus-Larp $tp
+                        if ($ok) {
+                            [void][RvWin]::MouseBtn(8)
+                            Start-Sleep -Milliseconds 1000
+                            if ($a.shot) {
+                                Save-Shot (Join-Path $out ('shot-w{0:D4}s-{1}.jpg' -f [int]$w, $a.shot)) $proc
+                                if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ('shot-w{0:D4}s-{1}-p2.jpg' -f [int]$w, $a.shot)) $proc2 }
+                            }
+                            $nshots = [int]$(if ($a.shots) { $a.shots } else { 0 })
+                            for ($s = 0; $s -lt $nshots; $s++) { [void][RvWin]::MouseBtn(2); Start-Sleep -Milliseconds 80; [void][RvWin]::MouseBtn(4); Start-Sleep -Milliseconds 500 }
+                            Start-Sleep -Milliseconds ([int]([math]::Max(0.2, [double]$a.aim - 1.0 - 0.58 * $nshots) * 1000))
+                            [void][RvWin]::MouseBtn(16)
+                        }
+                        Say "action at $([int]$w) s: aim $($a.aim) s, shots $($a.shots) ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
+                    } elseif ($a.key -and ($a.mouse_dx -or $a.mouse_dy)) {
                         # 0.3.13 (A93): a key held while the mouse moves (weapon wheel: Tab + drag).
                         $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
                         $hold = [double]$(if ($a.hold) { $a.hold } else { 1.5 })
-                        $ok = Focus-Larp $proc
+                        $ok = Focus-Larp $tp
                         if ($ok) {
                             [void][RvWin]::Key([uint16]$vk, $false)
                             Start-Sleep -Milliseconds 350
@@ -361,14 +434,15 @@ function Run-Job($jobFile) {
                         Say "action at $([int]$w) s: key $($a.key) held $hold s with mouse $($a.mouse_dx),$($a.mouse_dy) ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
                     } elseif ($a.key) {
                         $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
-                        $ok = Send-Key $proc $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
+                        $ok = Send-Key $tp $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
                         Say "action at $([int]$w) s: key $($a.key) hold $($a.hold) s ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
                     } elseif ($a.mouse_dx -or $a.mouse_dy) {
-                        $ok = Focus-Larp $proc
+                        $ok = Focus-Larp $tp
                         if ($ok) { $steps = 20; for ($s = 0; $s -lt $steps; $s++) { [void][RvWin]::MouseMove([int]($a.mouse_dx / $steps), [int]($a.mouse_dy / $steps)); Start-Sleep -Milliseconds 25 } }
                         Say "action at $([int]$w) s: mouse $($a.mouse_dx),$($a.mouse_dy) ($(if ($ok) { 'sent' } else { 'NOT sent' }))"
                     } elseif ($a.shot) {
                         Save-Shot (Join-Path $out ('shot-w{0:D4}s-{1}.jpg' -f [int]$w, $a.shot)) $proc
+                        if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ('shot-w{0:D4}s-{1}-p2.jpg' -f [int]$w, $a.shot)) $proc2 }
                     }
                 }
                 $i++
@@ -388,6 +462,11 @@ function Run-Job($jobFile) {
         Start-Sleep -Seconds 2
     }
     foreach ($p in Get-LarpProcs) { if ($p.Id -eq $proc.Id) { try { Stop-Process -Id $p.Id -Force } catch {} } }
+    if ($proc2) {
+        if (-not $proc2.HasExited) { try { Stop-Process -Id $proc2.Id -Force } catch {} }
+        $result.second.enters_sent = $enters2; $result.second.probe_last = $probe2
+    }
+    $script:Tiled = $false
     foreach ($p in @($script:bots)) { if ($p -and -not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} } }
     if ($server -and -not $server.HasExited) { try { Stop-Process -Id $server.Id -Force } catch {} }
     if ($job.bot) {

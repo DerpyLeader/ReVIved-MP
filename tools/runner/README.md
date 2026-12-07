@@ -13,9 +13,10 @@ agents drop into `runner\queue\` through the desktop link. Full behaviour: the h
 | `screenshot_every` | 30 | seconds between screenshots (`0` = none) |
 | `press_enter` | true | tap Enter (= A) every 2 s until in the world |
 | `env` | – | extra `LARP_*` / `REVIVED_*` variables |
-| `actions` | – | in the world: `{at, key, hold}` (letter or `0x..` virtual key), `{at, mouse_dx, mouse_dy}`, `{at, shot}`; a `key` with `mouse_dx`/`mouse_dy` holds the key while the mouse moves (0.3.13: weapon wheel, Tab = `0x09`) |
+| `actions` | – | in the world: `{at, key, hold}` (letter or `0x..` virtual key), `{at, mouse_dx, mouse_dy}`, `{at, shot}`; a `key` with `mouse_dx`/`mouse_dy` holds the key while the mouse moves (0.3.13: weapon wheel, Tab = `0x09`); `{at, aim: seconds, shots: n, shot: name}` holds the right mouse button, left-clicks `n` times and screenshots 1 s in (0.4.0) |
 | `saves_from` | the tester's saves | a folder holding `0009000000000001\`, or a `.zip` of it, under Downloads (boat save: `C:\\Users\\<user>\\Downloads\\0009000000000001.zip`) |
 | `mods` | all | the `revived-*.dll` names to load; others go to `Larp\mods-off\` (moved, never deleted) |
+| `second` | – | 0.4.0 (A93): `{name, env}` starts a **second game** once the first is in the world: its own copy of the saves (`data2\`), log `revived-2.log`, status files `*-2.*`, player name `name`, the job's env plus `env`. Enter is tapped into it until it is in the world, then both windows are tiled side by side. The action clock (`at`, `world_seconds`) then starts when the second game is in the world. Actions take `"to": "second"`; every `shot` is taken of both windows (`...-p2.jpg`) |
 | `bot` | – | `{bin, port, sha256: {exe: hash}, bots_at: "world"\|"start", bots: [{name, circle "x,y,z" \| path, offset, chat}]}`: revived-server + bots from `runner\bin\<bin>\` on 127.0.0.1 for the job (A69). Also `ambient: true` (server `--ambient`) and per bot `ambient_host: N` (`--ambient-host N`), runner 0.3.11, bins 0.0.47+ (A80); per bot `vehicle_shape`: `bot`\|`client`\|`client-0.0.34` (`--vehicle-shape`, A81); per bot `hit_target` (name or id), `hit_every` (s), `hit_damage` (`--hit-*`, runner 0.3.12, bins 0.0.49+, A90) |
 
 ## What a job leaves (on the PC only; never commit these)
