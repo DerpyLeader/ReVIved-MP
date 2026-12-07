@@ -172,9 +172,12 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
             Err(e) => log.line(&format!("dedicated disabled: {e}")),
         }
     }
-    // B92: REVIVED_TICK_ON_FRAME=1 runs the session tick from the look_pull hook (implies the hook).
-    let tick_on_frame = std::env::var("REVIVED_TICK_ON_FRAME").is_ok_and(|v| v == "1");
-    let game_thread = tick_on_frame || std::env::var("REVIVED_GAME_THREAD").is_ok_and(|v| v == "1");
+    // B92: frame mode (session tick from the look_pull hook) is the default; REVIVED_TICK_ON_FRAME=0 or
+    // REVIVED_GAME_THREAD=0 keeps the tick on revived-main (see core::tick::hook_modes).
+    let (game_thread, tick_on_frame) = super::tick::hook_modes(
+        std::env::var("REVIVED_TICK_ON_FRAME").ok().as_deref(),
+        std::env::var("REVIVED_GAME_THREAD").ok().as_deref(),
+    );
     let mut frame_hooked = false;
     if game_thread {
         match super::frame::install(base) {

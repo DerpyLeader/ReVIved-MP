@@ -2,11 +2,12 @@
 //!
 //! `Ticker` owns the `Session`, the game and the budget counter, and the mailboxes to and from the
 //! net thread. `revived-main` keeps it behind a `Mutex`:
-//! - **own-thread mode** (default): `revived-main` calls `step` at `tick_hz`, as before;
-//! - **frame mode** (`REVIVED_TICK_ON_FRAME=1`, needs the `look_pull` frame hook): the hook calls
+//! - **frame mode** (default since A82/A83, see [`hook_modes`]; needs the `look_pull` frame hook): the hook calls
 //!   `step` on the game's own thread, at most once per tick period, with `try_lock` so the game never
 //!   waits on us. `revived-main` only steps when the hook hasn't ticked for [`FRAME_STALE_US`]
-//!   (loading screens, menus, a hook that never fires), so the session never stalls.
+//!   (loading screens, menus, a hook that never fires), so the session never stalls;
+//! - **own-thread mode** (`REVIVED_TICK_ON_FRAME=0`, or `REVIVED_GAME_THREAD=0` which also skips the
+//!   hook): `revived-main` calls `step` at `tick_hz`, as before B92.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -15,6 +16,21 @@ use std::time::Instant;
 use super::budget::Budget;
 use super::session::{FromNet, Session, ToNet};
 use crate::game::GameApi;
+
+/// B92: which game-thread features to turn on, from `REVIVED_TICK_ON_FRAME` and `REVIVED_GAME_THREAD`.
+/// Returns `(hook, tick_on_frame)`. Frame mode is the default: A82/A83 on the PC (0.0.38) measured
+/// 54 us/tick and 0 ticks over 300 us with 15 bodies, against 96 us and 3.5 % over on revived-main.
+/// `REVIVED_GAME_THREAD=0` (the tester kit and older runner jobs) keeps the hook off and so the tick on
+/// revived-main, as before; `REVIVED_TICK_ON_FRAME=0` keeps the hook (if asked for) but not the tick.
+pub fn hook_modes(tick_on_frame: Option<&str>, game_thread: Option<&str>) -> (bool, bool) {
+    let off = |v: Option<&str>| v.is_some_and(|v| v.trim() == "0");
+    let on = |v: Option<&str>| v.is_some_and(|v| v.trim() == "1");
+    if off(game_thread) {
+        return (false, false);
+    }
+    let tick = !off(tick_on_frame);
+    (tick || on(game_thread), tick)
+}
 
 /// The main thread takes over when the frame hook hasn't ticked for this long.
 pub const FRAME_STALE_US: u64 = 500_000;
@@ -146,5 +162,17 @@ mod tests {
         assert!(!main_should_tick(true, 2_100_000), "hook ticked 100 ms ago");
         assert!(main_should_tick(true, 2_000_000 + FRAME_STALE_US + 1), "hook went quiet: main takes over");
         assert!(main_should_tick(false, 2_100_000), "own-thread mode always ticks on main");
+    }
+
+    #[test]
+    fn frame_mode_is_the_default_and_both_switches_turn_it_off() {
+        assert_eq!(hook_modes(None, None), (true, true), "default: hook + frame tick");
+        assert_eq!(hook_modes(Some("1"), None), (true, true));
+        assert_eq!(hook_modes(None, Some("1")), (true, true));
+        assert_eq!(hook_modes(Some("0"), None), (false, false), "own-thread tick, no hook");
+        assert_eq!(hook_modes(Some("0"), Some("1")), (true, false), "hook for puppet writes, tick on main");
+        assert_eq!(hook_modes(None, Some("0")), (false, false), "tester kit / old runner jobs");
+        assert_eq!(hook_modes(Some("1"), Some("0")), (false, false), "no hook means no frame tick");
+        assert_eq!(hook_modes(Some("yes"), None), (true, true), "unknown values keep the default");
     }
 }
