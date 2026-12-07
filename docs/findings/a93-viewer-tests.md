@@ -232,7 +232,7 @@ gun raised (aim task on, `REVIVED_AIM_TASK=1`) and one shows a tracer from the z
 
 **Parked cars (A101) — verified in the inner area, one crash on the way.**
 - Baseline, no sync (c93-12, both players within 6 m of each other): parked cars differ between the two games.
-  Of the host's still cars within 30 m only a few have the same model at the same spot in the other game.
+  Of the host's 9 still cars within 30 m, 2 have the same model at the same spot in the other game; within 45 m, 5 of 18.
 - c937 (first version): the other game crashed about 1 s after the host player stepped out of their car; a
   parked copy was made inside the car they had just left. c938 never places a copy within 5 m of a car a
   player drives, left or has used, nor within 4 m of a player or body, and makes one car per 250 ms at most.
