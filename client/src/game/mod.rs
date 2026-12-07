@@ -29,6 +29,9 @@ pub const LIFE_DEAD: u16 = 1 << 8;
 pub static LOCAL_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The local player's held weapon hash (0 = none) and aiming bit (A78), written by `dedicated`,
 /// sent in PlayerState.weapon / flags::AIMING: bits 0..32 weapon, bit 32 aiming, bit 63 valid.
+/// A102: state flag bits used until the protocol names them (B116).
+pub const FLAG_CLIMBING: u16 = 1 << 9;
+pub const FLAG_CROUCHING: u16 = 1 << 10;
 /// A100: the server's game clock from its last `Event::Clock`: `(count << 16) | minutes`, 0 = none yet.
 pub static SERVER_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static LOCAL_WEAPON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -3097,8 +3097,7 @@ fn item_of_info(info_hash: u32) -> Option<u32> {
 pub(super) static INFO_NOTE: Mutex<String> = Mutex::new(String::new());
 
 /// A102: state flag bits used until the protocol names them (B116).
-pub(crate) const FLAG_CLIMBING: u16 = 1 << 9;
-pub(crate) const FLAG_CROUCHING: u16 = 1 << 10;
+use super::{FLAG_CLIMBING, FLAG_CROUCHING};
 const N_IS_PED_JUMPING: u64 = 0xFF5F_4068_3125_43A6;
 const N_IS_PED_CLIMBING: u64 = 0xB740_19DC_AC17_34B0;
 const N_IS_PED_VAULTING: u64 = 0x0A8C_F4A1_EE83_8F2E;

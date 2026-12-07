@@ -221,8 +221,8 @@ impl GameApi for RealGame {
             s.weapon = w as u32;
             s.set(revived_proto::flags::AIMING, w >> 32 & 1 != 0);
             s.set(revived_proto::flags::JUMPING, w >> 33 & 1 != 0);
-            s.set(super::dedicated::FLAG_CLIMBING, w >> 34 & 1 != 0);
-            s.set(super::dedicated::FLAG_CROUCHING, w >> 35 & 1 != 0);
+            s.set(super::FLAG_CLIMBING, w >> 34 & 1 != 0);
+            s.set(super::FLAG_CROUCHING, w >> 35 & 1 != 0);
         }
         let life = super::LOCAL_LIFE.load(std::sync::atomic::Ordering::Relaxed);
         if life & super::LIFE_VALID != 0 {
