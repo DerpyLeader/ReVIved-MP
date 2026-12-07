@@ -3,8 +3,11 @@
 //! What each mode measures comes from reading the 1.0.2.1 handlers with `tools/analysis/natdis.py`
 //! (docs/findings/a92-grey-areas.md). Addresses are RVAs in `game_scarlett_master.exe` 1.0.2.1.
 //!
-//! - `aim`: from 14 s in the world, bodies get `TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` (aim point: the
-//!   local player) instead of the nav task; from 45 s they stand still and aim.
+//! - `aim`: from 14 s in the world, bodies get `TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` instead of the
+//!   nav task: they walk to 3.5 m in front of the local player aiming at it, and from 45 s aim at a point
+//!   to the side. Logs task/weapon state natives for the first body.
+//! Also the opt-in real use (A91): `REVIVED_AIM_TASK=1` gives an aiming player's body this task, aimed 20 m
+//! along the player's heading, in place of the nav task.
 //! - `density`: logs the per-frame density multipliers as the game left them at the start of our tick,
 //!   then 30-60 s calls the density natives with 0 every tick, 60-90 s sets the title's own persistent
 //!   override instead, then restores it. Pool sizes are logged all along.
@@ -30,8 +33,8 @@ const OVERRIDE_ON: u32 = 0x0a21_0c54;
 const OVERRIDE_RANDOM: u32 = 0x0a21_0c68;
 const OVERRIDE_PARKED: u32 = 0x0a21_0c6c;
 
-/// Set while the aim test runs: (handler, aim point, stand still).
-pub(super) static AIM: Mutex<Option<(usize, Vec3, bool)>> = Mutex::new(None);
+/// Set while the aim test runs: (handler, aim point, where the body goes).
+pub(super) static AIM: Mutex<Option<(usize, Vec3, Vec3)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(super) struct Grey {
@@ -40,7 +43,6 @@ pub(super) struct Grey {
     phase: u8,
     saved: Option<(i32, f32, f32)>,
     paint_done: bool,
-    aim_calls: u64,
 }
 
 fn mode() -> &'static str {
@@ -70,6 +72,13 @@ impl World {
     }
 
     pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>) {
+        // A91 (opt-in, REVIVED_AIM_TASK=1): the handler the body loop uses while a player aims.
+        static AIM_TASK: OnceLock<bool> = OnceLock::new();
+        if *AIM_TASK.get_or_init(|| std::env::var("REVIVED_AIM_TASK").as_deref() == Ok("1")) && AIM_HANDLER.load(Relaxed) == 0 {
+            if let Some(h) = self.native(N_GO_TO_COORD_WHILE_AIMING_AT_COORD) {
+                AIM_HANDLER.store(h, Relaxed);
+            }
+        }
         let mode = mode();
         if mode.is_empty() {
             return;
@@ -80,26 +89,50 @@ impl World {
             }
             return;
         };
-        let sample = self.grey.last.is_none_or(|l| l.elapsed() >= Duration::from_secs(2));
+        let sample = self.grey.last.is_none_or(|l| l.elapsed() >= Duration::from_secs(6));
         if sample {
             self.grey.last = Some(Instant::now());
         }
         match mode {
             "aim" => {
                 let handler = self.native(N_GO_TO_COORD_WHILE_AIMING_AT_COORD);
-                let mut at = unsafe { engine::position(local) };
-                at.z += 0.5;
+                let here = unsafe { engine::position(local) };
+                // A66: the ped's forward vector is at +0x50/+0x54.
+                let (fx, fy): (f32, f32) = unsafe { (crate::game::mem::read(local + 0x50), crate::game::mem::read(local + 0x54)) };
+                // The body walks to 3.5 m in front of us. 14-45 s it aims at our chest, then at a
+                // point 12 m to our right (the pose seen side-on).
+                let spot = Vec3::new(here.x + fx * 3.5, here.y + fy * 3.5, here.z);
+                let at = if t < 45.0 {
+                    Vec3::new(here.x, here.y, here.z + 0.5)
+                } else {
+                    Vec3::new(spot.x + fy * 12.0, spot.y - fx * 12.0, here.z + 0.5)
+                };
                 let on = t >= 14.0;
                 if let Ok(mut a) = AIM.lock() {
-                    *a = handler.filter(|_| on).map(|h| (h, at, t >= 45.0));
+                    *a = handler.filter(|_| on).map(|h| (h, at, spot));
                 }
-                self.grey.aim_calls = AIM_CALLS.load(Relaxed);
                 if sample {
+                    let mut state = String::new();
+                    if let Some(body) = self.actors.values().next().map(|a| a.ptr) {
+                        let h = Handle(unsafe { engine::script_handle(body) });
+                        let me = Handle(unsafe { engine::script_handle(local) });
+                        let mut q = |hash: u64, args: &Args| self.native(hash).map(|n| unsafe { cmd::invoke(n, args, 1).bool() });
+                        state = format!(
+                            " task54={:?} task152={:?} ready_to_shoot={:?} armed={:?} facing_us={:?} shooting={:?} dist={:.1}",
+                            q(0x3855_BEAA_4F89_FCCE, Args::new().handle(h).i32(0x54)),
+                            q(0x3855_BEAA_4F89_FCCE, Args::new().handle(h).i32(0x152)),
+                            q(0x0D0D_98B6_47F3_5D6B, Args::new().handle(h)),
+                            q(0xF5C1_568E_3496_F097, Args::new().handle(h).i32(4)),
+                            q(0xF5AB_A55C_28E9_B624, Args::new().handle(h).handle(me).f32(15.0)),
+                            q(0x32F8_0E5E_CB9E_97D7, Args::new().handle(h)),
+                            unsafe { engine::position(body) }.distance(here),
+                        );
+                    }
                     self.grey.log.push(format!(
-                        "grey aim: t={t:.0}s handler={} on={on} stand={} calls={} bodies={}",
+                        "grey aim: t={t:.0}s handler={} on={on} side={} calls={} bodies={}{state}",
                         handler.is_some(),
                         t >= 45.0,
-                        self.grey.aim_calls,
+                        AIM_CALLS.load(Relaxed),
                         self.actors.len()
                     ));
                 }
@@ -188,3 +221,5 @@ impl World {
 }
 
 pub(super) static AIM_CALLS: AtomicU64 = AtomicU64::new(0);
+/// A91: non-zero once REVIVED_AIM_TASK=1 found the aim task's handler.
+pub(super) static AIM_HANDLER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

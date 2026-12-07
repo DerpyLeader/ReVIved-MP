@@ -1517,11 +1517,18 @@ impl World {
                     goal.y += (p.velocity[1] * 0.45).clamp(-2.0, 2.0);
                 }
                 // A92 (runner only, REVIVED_GREY=aim): the aim task in place of the nav task.
-                let grey_aim = grey::AIM.lock().ok().and_then(|a| *a);
-                if let Some((handler, at, stand)) = grey_aim {
+                let mut grey_aim = grey::AIM.lock().ok().and_then(|a| *a);
+                // A91 (opt-in, REVIVED_AIM_TASK=1): an aiming player's body walks to its goal while
+                // aiming 20 m along the player's heading (a92-07: the gun task starts with this call).
+                let aim_handler = grey::AIM_HANDLER.load(Relaxed);
+                if grey_aim.is_none() && aim_handler != 0 && p.aiming {
+                    let at = Vec3::new(goal.x - p.heading.sin() * 20.0, goal.y + p.heading.cos() * 20.0, goal.z + 0.6);
+                    grey_aim = Some((aim_handler, at, goal));
+                }
+                if let Some((handler, at, spot)) = grey_aim {
                     if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(1000)) {
                         let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
-                        unsafe { Self::grey_aim_task(handler, handle, if stand { pos } else { goal }, at, p.gait) };
+                        unsafe { Self::grey_aim_task(handler, handle, spot, at, p.gait) };
                         actor.last_goal = Some((goal, Instant::now()));
                         grey::AIM_CALLS.fetch_add(1, Relaxed);
                     }
