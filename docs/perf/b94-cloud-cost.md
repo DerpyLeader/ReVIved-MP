@@ -27,3 +27,23 @@ of main at 0.0.34 + B97.
 - Max values are single outliers from the shared cloud VM's scheduler.
 
 PC side: asked in **A82 Run** (the same harness as a Windows exe, plus a 16-bot session's budget lines).
+
+## PC results and conclusion (B94 close-out, 2026-12-07)
+From A82/A83 on the tester's PC (0.0.38, boat save, in-world windows only; details in
+[a82-a83-pc-runs.md](a82-a83-pc-runs.md)):
+
+| tick mode | bodies | avg/tick | max | ticks over 300 us |
+|---|---|---|---|---|
+| revived-main (own thread) | 1 | 77.2 us | 4.0 ms | 204 |
+| revived-main (own thread) | 15 | 96.3 us | 5.3 ms | 176 of 4 955 (rate dipped to 51/s) |
+| frame mode (look_pull hook) | 1 | 54.5 us | 885 us | 3 |
+| frame mode (look_pull hook) | 15 | 53.8 us | 294 us | 0 of 2 823 |
+
+- Going from 1 to 15 bodies costs ~20 us/tick on revived-main and nothing measurable in frame mode, which
+  matches the cloud numbers above: our own logic is ~1 us, the rest is reading game memory.
+- Reads from the game's own thread are ~40 % cheaper and the multi-millisecond spikes go away (no cross-thread
+  contention with the title's workers). So **frame mode is the default since 12144ab (B92)**.
+- Part 1 of A82 (b94_cost.exe on the PC) was not run: the runner can't start an extra exe. Not needed: the
+  harness measures only our logic, which the PC numbers above already bound from above.
+- Next perf step, if a budget problem shows up at M2+: cut per-tick game reads (cache what doesn't change per
+  frame), not network or session code.
