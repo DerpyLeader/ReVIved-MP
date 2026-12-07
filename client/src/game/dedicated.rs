@@ -518,6 +518,7 @@ struct World {
     /// Lowest game time scale seen at the start of a dead tick (before we reset it); 1.0 = no slow motion.
     dead_scale_min: f32,
     world_since: Option<Instant>,
+    wanted_probe_step: usize,
     /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
     self_kill_at: Option<f32>,
     /// REVIVED_TEST_SPAWN_CAR: a car this player spawns (like a menu spawn) for a bot to get into.
@@ -579,6 +580,38 @@ struct World {
 }
 
 impl World {
+    /// Offline runner only. Compare native readback with the game's star display.
+    fn probe_wanted(&mut self, local: usize, since: Option<Instant>) {
+        const GET: u64 = 0xF6740262543ACD06;
+        const SET: u64 = 0x88C97E5E37D82C5F;
+        const CLEAR: u64 = 0x6D738559B1B46693;
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        let times = [8, 12, 17, 30, 35];
+        let step = self.wanted_probe_step;
+        if !*ENABLED.get_or_init(|| std::env::var("REVIVED_TEST_WANTED").as_deref() == Ok("1"))
+            || self.menu.log.is_some()
+            || !times.get(step).is_some_and(|&t| since.is_some_and(|s| s.elapsed().as_secs() >= t))
+        {
+            return;
+        }
+        self.wanted_probe_step += 1;
+        let (Some(get), Some(set), Some(clear)) = (self.native(GET), self.native(SET), self.native(CLEAR)) else {
+            self.menu.log = Some("wanted probe: one or more handlers missing".into());
+            self.wanted_probe_step = times.len();
+            return;
+        };
+        unsafe {
+            let handle = Handle(engine::script_handle(local));
+            if step == 1 {
+                cmd::invoke(set, Args::new().handle(handle).u32(2).bool(false), 0);
+            } else if step == 3 {
+                cmd::invoke(clear, Args::new().handle(handle), 0);
+            }
+            let level = cmd::invoke(get, Args::new().handle(handle), 1).i32();
+            self.menu.log = Some(format!("wanted probe: step={step} stars={level}"));
+        }
+    }
+
     /// A game native's handler by hash (indexed once from the running image, ~50 ms).
     fn native(&mut self, hash: u64) -> Option<usize> {
         let map = self.natives.get_or_insert_with(|| unsafe {
@@ -982,6 +1015,7 @@ impl World {
                 self.world_since = None;
             }
             let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
+            self.probe_wanted(local, since);
             if let Some(at) = self
                 .self_kill_at
                 .take_if(|at| !dead && since.is_some_and(|t| t.elapsed().as_secs_f32() >= *at))
