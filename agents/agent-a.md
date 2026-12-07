@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: B103 shots (core+bot) + A78 shots + A70 car smoothing (0.0.41)
-touching: client/src/core/session.rs client/src/core/net.rs bot/src/main.rs client/src/game Cargo.toml Cargo.lock tools/runner/jobs tasks
-updated: 2026-12-07T00:50:28Z
+doing: A86 paint discovery probe (REVIVED_PAINT_PROBE, off by default) + findings; START-HERE NameTaken line for B106
+touching: client/src/game/paint.rs client/src/game/dedicated.rs docs/findings/a86-vehicle-paint.md tools/runner/jobs tools/tester-release/START-HERE.md tasks
+updated: 2026-12-07T06:35:52Z
