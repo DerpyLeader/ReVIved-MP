@@ -1,8 +1,8 @@
 title: A95 Fix: a remote player's car spawned on top of a different world car (world-car mismatch)
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: agent-a
-updated: 2026-12-07T18:52:11Z
+updated: 2026-12-07T23:02:03Z
 
 ## Details
 Found by A93 viewer job a93-06 (docs/findings/a93-viewer-tests.md): the sender sits in a world car (model 45737bdd at -967.3,-1835.9); the viewer's own game has another car there (3fef4c16), so the client made a second car inside it (z 3.4), cars_made=2, cars_adopted=0, a parked car lost its bumper. This is the tester's world-car problem (A94). Fix in client/src/game/dedicated.rs drive_car / adopt: before making a car, look for any local vehicle within ~3 m of the spot; same model -> adopt (today), other model with no driver -> remove it (or take it over if a model swap isn't possible), then spawn. Test: viewer job on cpt3 reading the near list first and sending a model that is not the parked one; expect one car at the spot at ground height.
