@@ -16,17 +16,18 @@ class NameFont extends Font {}
 @:bitmap("icons/tint-marker-visible.png") class IconOverhead extends BitmapData {}
 @:bitmap("icons/tint-marker-edge.png") class IconEdge extends BitmapData {}
 @:bitmap("icons/color-player-peer.png") class IconPlayers extends BitmapData {}
+@:bitmap("icons/tint-player-host.png") class IconHost extends BitmapData {}
 @:bitmap("icons/color-player-downed.png") class IconDowned extends BitmapData {}
 @:bitmap("icons/color-session-network.png") class IconNetwork extends BitmapData {}
 @:bitmap("icons/color-session-join.png") class IconJoin extends BitmapData {}
 @:bitmap("icons/color-session-leave.png") class IconLeave extends BitmapData {}
 
-/// Shared look: dark glass panels with a coloured edge, like the reference HUD.
+/// Shared look (A85, slim pass): small, low-contrast glass chips that stay out of the way.
 class Look {
-    public static inline var PANEL = 0x0E1218;
-    public static inline var PANEL_ALPHA = 0.74;
+    public static inline var PANEL = 0x0B0F14;
+    public static inline var PANEL_ALPHA = 0.5;
     public static inline var TEXT = 0xFFFFFF;
-    public static inline var MUTED = 0xAEB8C2;
+    public static inline var MUTED = 0xB4BEC8;
     public static inline var ACCENT = 0x74EDCC;
 
     /// A 64 px icon drawn `size` px wide, centred on (0, 0), optionally multiplied by `tint`.
@@ -55,17 +56,16 @@ class Look {
         return f;
     }
 
-    public static function panel(g:flash.display.Graphics, x:Float, y:Float, w:Float, h:Float, edge:Int, edgeAlpha:Float) {
-        g.lineStyle(1.5, edge, edgeAlpha);
+    /// A soft chip: no border, rounded ends.
+    public static function chip(g:flash.display.Graphics, x:Float, y:Float, w:Float, h:Float) {
         g.beginFill(PANEL, PANEL_ALPHA);
-        g.drawRoundRect(x, y, w, h, 12);
+        g.drawRoundRect(x, y, w, h, h);
         g.endFill();
-        g.lineStyle();
     }
 }
 
-/// One remote player's marker: an icon + name/distance pill with a pointer down to the head
-/// (mode 1), or the same pill pinned to the screen edge with an off-screen arrow (mode 2).
+/// One remote player's marker: a slim chip "icon name · 15 m" with a small pointer down to the
+/// head (mode 1), or the same chip pinned to the screen edge with an off-screen arrow (mode 2).
 class Mark extends Sprite {
     public var nameField:TextField;
     public var distField:TextField;
@@ -78,69 +78,60 @@ class Mark extends Sprite {
     public var shownName:String = null;
     public var depth:Float = 0;
     var tint:Int = -1;
-    var font:String;
 
     public function new(font:String) {
         super();
-        this.font = font;
         pill = new Shape();
         addChild(pill);
-        nameField = Look.field(font, 22, Look.TEXT);
-        distField = Look.field(font, 16, Look.MUTED);
+        nameField = Look.field(font, 15, Look.TEXT);
+        distField = Look.field(font, 12, Look.MUTED);
         addChild(nameField);
         addChild(distField);
     }
 
-    /// Lays the marker out around (0, 0) = the pointer tip (mode 1) or the pill centre (mode 2).
+    /// Lays the marker out around (0, 0) = the pointer tip (mode 1) or the chip centre (mode 2).
     public function relayout(name:String, dist:String, newMode:Int, angle:Float, newTint:Int) {
         if (newTint != tint) {
             // The icons carry the player's colour: rebuild them when it changes.
             if (badge != null) removeChild(badge);
             if (arrow != null) removeChild(arrow);
-            badge = Look.icon(new IconOverhead(0, 0), 28, newTint);
-            arrow = Look.icon(new IconEdge(0, 0), 30, newTint);
+            badge = Look.icon(new IconOverhead(0, 0), 16, newTint);
+            arrow = Look.icon(new IconEdge(0, 0), 18, newTint);
             addChild(badge);
             addChild(arrow);
-            nameField.textColor = newTint;
             tint = newTint;
         }
         nameField.text = name;
         distField.text = dist;
         distField.visible = dist != "";
-        var iconW = 28.0;
-        var gap = 8.0;
-        var textW = Math.max(nameField.width, distField.visible ? distField.width : 0);
-        var w = 10 + iconW + gap + textW + 12;
-        var h = Math.max(iconW + 10, nameField.height + (distField.visible ? distField.height - 8 : 0) + 6);
-        var top = newMode == 1 ? -h - 10 : -h / 2;
+        var h = 22.0;
+        var iconW = 16.0;
+        var w = 7 + iconW + 5 + nameField.width + (distField.visible ? 5 + distField.width : 0) + 9;
+        var top = newMode == 1 ? -h - 6 : -h / 2;
         var left = -w / 2;
-        badge.x = left + 10 + iconW / 2;
+        badge.x = left + 7 + iconW / 2;
         badge.y = top + h / 2;
-        nameField.x = left + 10 + iconW + gap;
-        nameField.y = top + (distField.visible ? 1 : (h - nameField.height) / 2);
-        distField.x = nameField.x;
-        distField.y = nameField.y + nameField.height - 8;
+        nameField.x = left + 7 + iconW + 5;
+        nameField.y = top + (h - nameField.height) / 2;
+        distField.x = nameField.x + nameField.width + 5;
+        distField.y = top + (h - distField.height) / 2 + 1;
         var g = pill.graphics;
         g.clear();
-        Look.panel(g, left, top, w, h, tint, 0.85);
-        // A thin coloured bar on the left edge, as in the icon pack's guide.
-        g.beginFill(tint, 0.95);
-        g.drawRect(left + 1, top + 4, 3, h - 8);
-        g.endFill();
+        Look.chip(g, left, top, w, h);
         if (newMode == 1) {
-            // Pointer from the pill down to the head.
-            g.beginFill(tint, 0.95);
-            g.moveTo(-7, -10);
-            g.lineTo(7, -10);
+            // A small pointer in the player's colour, down to the head.
+            g.beginFill(tint, 0.9);
+            g.moveTo(-4, -6);
+            g.lineTo(4, -6);
             g.lineTo(0, -1);
-            g.lineTo(-7, -10);
+            g.lineTo(-4, -6);
             g.endFill();
         }
         arrow.visible = newMode == 2;
         if (newMode == 2) {
-            // marker-edge points right before rotation; it sits just outside the pill.
+            // marker-edge points right before rotation; it sits just outside the chip.
             var r = angle * Math.PI / 180;
-            var reach = Math.max(w, h) / 2 + 12;
+            var reach = Math.max(w, h) / 2 + 8;
             arrow.x = Math.cos(r) * reach;
             arrow.y = Math.sin(r) * reach;
             arrow.rotation = angle;
@@ -154,98 +145,75 @@ class Mark extends Sprite {
     }
 }
 
-/// The session bar at the top of the screen: title and player count, who is in, and ping.
+/// The small top bar: host, players and ping, each an icon and a short text.
 class SessionBar extends Sprite {
     var bg:Shape;
-    var title:TextField;
+    var host:TextField;
     var count:TextField;
-    var playersLabel:TextField;
-    var players:TextField;
     var ping:TextField;
+    var iconHost:Sprite;
     var iconPlayers:Sprite;
     var iconPing:Sprite;
-    var dividers:Shape;
+    var dots:Shape;
 
     public function new(font:String) {
         super();
         bg = new Shape();
         addChild(bg);
-        dividers = new Shape();
-        addChild(dividers);
-        title = Look.field(font, 18, Look.TEXT);
-        count = Look.field(font, 18, Look.ACCENT);
-        playersLabel = Look.field(font, 18, Look.MUTED);
-        players = Look.field(font, 18, Look.TEXT);
-        ping = Look.field(font, 18, Look.ACCENT);
-        playersLabel.text = "Players";
-        iconPlayers = Look.icon(new IconPlayers(0, 0), 24);
-        iconPing = Look.icon(new IconNetwork(0, 0), 22);
-        for (c in [title, count, playersLabel, players, ping]) addChild(c);
-        addChild(iconPlayers);
-        addChild(iconPing);
+        dots = new Shape();
+        addChild(dots);
+        host = Look.field(font, 13, Look.TEXT);
+        count = Look.field(font, 13, Look.TEXT);
+        ping = Look.field(font, 13, Look.TEXT);
+        iconHost = Look.icon(new IconHost(0, 0), 14, 0xFFD36E);
+        iconPlayers = Look.icon(new IconPlayers(0, 0), 14);
+        iconPing = Look.icon(new IconNetwork(0, 0), 13);
+        for (c in [host, count, ping]) addChild(c);
+        for (c in [iconHost, iconPlayers, iconPing]) addChild(c);
     }
 
-    /// Lays out the segments left to right, centred on x = 0, top at y = 0.
-    public function set(t:String, c:String, p:String, ms:String) {
-        title.text = t;
+    /// Lays out "crown host · people n/16 · bars ms", centred on x = 0, top at y = 0. An empty
+    /// part (unknown ping) is left out.
+    public function set(h:String, c:String, ms:String) {
+        host.text = h;
         count.text = c;
-        players.text = p;
         ping.text = ms;
-        var h = 34.0;
-        var pad = 14.0;
-        var x = pad + 10;
-        var mid = h / 2;
-        var cuts = [];
-        title.x = x;
-        x += title.width + 6;
-        count.x = x;
-        x += count.width + pad;
-        cuts.push(x);
-        x += pad;
-        iconPlayers.x = x + 12;
-        x += 24 + 6;
-        playersLabel.x = x;
-        x += playersLabel.width + 6;
-        players.x = x;
-        x += players.width + pad;
-        iconPing.visible = ping.visible = ms != "";
-        if (ms != "") {
-            cuts.push(x);
-            x += pad;
-            iconPing.x = x + 11;
-            x += 22 + 6;
-            ping.x = x;
-            x += ping.width + pad;
+        var height = 22.0;
+        var parts:Array<{icon:Sprite, text:TextField}> = [];
+        for (p in [{icon: iconHost, text: host}, {icon: iconPlayers, text: count}, {icon: iconPing, text: ping}]) {
+            var on = p.text.text != "";
+            p.icon.visible = p.text.visible = on;
+            if (on) parts.push(p);
         }
-        var w = x;
-        for (f in [title, count, playersLabel, players, ping]) f.y = mid - f.height / 2;
-        iconPlayers.y = iconPing.y = mid;
-        // Centre the whole bar on x = 0.
+        var x = 9.0;
+        var seps = [];
+        for (i in 0...parts.length) {
+            if (i > 0) {
+                seps.push(x + 5);
+                x += 10;
+            }
+            parts[i].icon.x = x + 7;
+            parts[i].icon.y = height / 2;
+            x += 14 + 4;
+            parts[i].text.x = x;
+            parts[i].text.y = (height - parts[i].text.height) / 2;
+            x += parts[i].text.width;
+        }
+        var w = x + 9;
         var shift = -w / 2;
-        for (o in [title, count, playersLabel, players, ping]) o.x += shift;
-        iconPlayers.x += shift;
-        iconPing.x += shift;
+        for (p in parts) {
+            p.icon.x += shift;
+            p.text.x += shift;
+        }
         var g = bg.graphics;
         g.clear();
-        Look.panel(g, shift, 0, w, h, 0x2A3340, 0.9);
-        // The pack's three-stripe mark at the left end.
-        var stripes = [0x74EDCC, 0xFF8FB8, 0xFFD36E];
-        for (i in 0...3) {
-            g.beginFill(stripes[i], 1);
-            g.moveTo(shift + 6 + i * 5, h - 9);
-            g.lineTo(shift + 9 + i * 5, 9);
-            g.lineTo(shift + 12 + i * 5, 9);
-            g.lineTo(shift + 9 + i * 5, h - 9);
-            g.endFill();
-        }
-        title.x += 8;
-        count.x += 8;
-        var d = dividers.graphics;
+        Look.chip(g, shift, 0, w, height);
+        var d = dots.graphics;
         d.clear();
-        d.lineStyle(1, 0x3A4552, 1);
-        for (cx in cuts) {
-            d.moveTo(shift + cx + 8, 8);
-            d.lineTo(shift + cx + 8, h - 8);
+        for (sx in seps) {
+            d.beginFill(Look.MUTED, 0.7);
+            d.drawCircle(shift + sx, height / 2, 1.5);
+            d.endFill();
         }
     }
 }
@@ -283,7 +251,7 @@ class Main {
         alert = new Sprite();
         alertBg = new Shape();
         alert.addChild(alertBg);
-        alertText = Look.field(font, 24, Look.TEXT);
+        alertText = Look.field(font, 13, Look.TEXT);
         alert.addChild(alertText);
         alert.visible = false;
         flash.Lib.current.addChild(alert);
@@ -304,42 +272,43 @@ class Main {
         return true;
     }
 
-    /// A join/leave notice in a panel with the pack's joined/left icon.
+    /// A join/leave notice: a small chip with the pack's joined/left icon, under the top bar.
     static function showAlert(text:String):Bool {
         alert.visible = text != "";
         if (text == "") return true;
         var lower = text.toLowerCase();
         var leaving = lower.indexOf("left") >= 0 || lower.indexOf("disconnected") >= 0 || lower.indexOf("lost") >= 0;
         if (alertIcon != null) alert.removeChild(alertIcon);
-        alertIcon = Look.icon(leaving ? new IconLeave(0, 0) : new IconJoin(0, 0), 28);
+        alertIcon = Look.icon(leaving ? new IconLeave(0, 0) : new IconJoin(0, 0), 14);
         alert.addChild(alertIcon);
         alertText.text = text;
-        var h = 42.0;
-        alertIcon.x = 12 + 14;
+        var h = 22.0;
+        alertIcon.x = 9 + 7;
         alertIcon.y = h / 2;
-        alertText.x = 12 + 28 + 10;
+        alertText.x = 9 + 14 + 5;
         alertText.y = (h - alertText.height) / 2;
-        var w = alertText.x + alertText.width + 14;
+        var w = alertText.x + alertText.width + 9;
         var g = alertBg.graphics;
         g.clear();
-        Look.panel(g, 0, 0, w, h, leaving ? 0xFF8FB8 : Look.ACCENT, 0.9);
+        Look.chip(g, 0, 0, w, h);
         var s = uiScale();
         alert.scaleX = alert.scaleY = s;
-        alert.x = 52 * s;
-        alert.y = 210 * s;
+        alert.x = flash.Lib.current.stage.stageWidth / 2 - w * s / 2;
+        alert.y = 38 * s;
         flash.Lib.current.setChildIndex(alert, flash.Lib.current.numChildren - 1);
         return true;
     }
 
-    /// The top session bar. An empty title hides it.
-    static function showBar(title:String, count:String, players:String, ping:String):Bool {
-        bar.visible = title != "";
-        if (title == "") return true;
-        bar.set(title, count, players, ping);
+    /// The top bar: host, players ("3/16") and ping ("32 ms"); an unknown part is "" and left out.
+    /// An empty player count hides the bar.
+    static function showBar(host:String, count:String, ping:String):Bool {
+        bar.visible = count != "";
+        if (count == "") return true;
+        bar.set(host, count, ping);
         var s = uiScale();
         bar.scaleX = bar.scaleY = s;
         bar.x = flash.Lib.current.stage.stageWidth / 2;
-        bar.y = 10 * s;
+        bar.y = 8 * s;
         return true;
     }
 
@@ -366,7 +335,7 @@ class Main {
         var modeChanged = m.mode != mode;
         var key = Mark.key(name, dist, mode, angle, tint);
         if (m.shownName != key) m.relayout(name, dist, mode, angle, tint);
-        var base = flash.Lib.current.stage.stageWidth >= 3000 ? 1.6 : 1.2;
+        var base = flash.Lib.current.stage.stageWidth >= 3000 ? 1.8 : 1.3;
         var s = base * scale;
         // Light smoothing against frame-to-frame wobble; jumps (mode change, teleport) snap.
         var jump = Math.abs(x - m.cx) + Math.abs(y - m.cy) > 260 * base;

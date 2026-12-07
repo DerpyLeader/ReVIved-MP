@@ -20,3 +20,15 @@ Requested by tester (ChoccyMilk, chat 2026-12-07 01:04Z), with a reference scree
     overlap warning. Until then the bar has no ping segment.
   - Next: a runner job with a bot (screenshots: tag close, edge marker, minimap blip, pause map) and pick the blip type.
 - 2026-12-07T01:14Z (agent-a-3): build ReVIved-0.0.43-a85 (no version bump; tagged test build). Larp\mods\revived-0.0.43-a85.dll, SHA-256 5f5139834e2aa7479d01391076550be1d3a4983a90795c5f6a72f2b0e127fe85, verified on the PC. Runner job a85-01-ui-blips queued behind a70-13.
+- 2026-12-07T01:29Z (agent-a-3): a85-02 (circle bots near/45 m/180 m on the boat save). Icon tags, edge markers and the
+  top bar render in game. Blips are on: BLIP_STYLE_BUDDY was found in the game's table (1101 types) and up to 3 were shown,
+  but created=21/removed=21 (players drop out of the list briefly, so blips blinked). No minimap is on screen in this save,
+  and the Esc then Enter step didn't open the pause map, so blips are not yet seen on the map. a85-01's path bots failed
+  (revived-0.0.41-rel has no paths\boat-walk-1.txt).
+- Tester feedback (chat): more minimal, slimmer, less intrusive; top bar = host, player count, ping, small.
+  Slim pass: one-line 22 px chips (icon, name, distance), no border. Top bar 22 px "crown host · n/16 · ping". Join
+  alerts are small chips under it. Blips get a 3 s grace before removal.
+- **Open: one line in client/src/core/entry.rs** (not mine to push: the board lists it under another agent) next to
+  the publish call:
+  `if dedicated_ready { crate::game::dedicated::set_session(session.rtt_us, session.player_id); }`
+  Until then the bar shows only the player count. Host = lowest player id in the session (the protocol has no host flag).

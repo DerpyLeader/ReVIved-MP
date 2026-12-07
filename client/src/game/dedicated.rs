@@ -1181,34 +1181,36 @@ pub fn report() -> String {
         HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips
 }
 
-/// A85: round-trip time to the server in ms (u32::MAX = unknown), set by the core with [`set_rtt`].
+/// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
+/// set by the core every tick with [`set_session`].
 static RTT_MS: AtomicU32 = AtomicU32::new(u32::MAX);
+static LOCAL_ID: AtomicU32 = AtomicU32::new(0);
 
-/// Lets the session bar show the ping. Call from the tick with the session's `rtt_us`.
-#[allow(dead_code)] // wired from client/src/core/entry.rs by the core's owner (A85 handoff)
-pub fn set_rtt(rtt_us: Option<u64>) {
+/// Lets the top bar show the ping and who the host is. Meant to be called from the core's tick
+/// (`client/src/core/entry.rs`, next to `publish`); until then the bar shows only the player count.
+#[allow(dead_code)]
+pub fn set_session(rtt_us: Option<u64>, player_id: Option<u8>) {
     RTT_MS.store(rtt_us.map_or(u32::MAX, |r| ((r + 500) / 1000).min(9999) as u32), Relaxed);
+    LOCAL_ID.store(player_id.map_or(0, u32::from), Relaxed);
 }
 
-/// The session bar's four texts: title, count, players, ping. Empty title = hidden (no one else here).
-fn session_bar(peers: &[Peer]) -> [String; 4] {
+/// The top bar's three texts: host, players, ping (empty parts are left out). Empty players = hidden.
+///
+/// The protocol has no host flag yet, so "host" is the player with the lowest id still in the
+/// session: whoever joined first, which on a LAN is the one who started the server.
+fn session_bar(peers: &[Peer]) -> [String; 3] {
     if peers.is_empty() {
         return Default::default();
     }
-    let mut names: Vec<&str> = peers.iter().map(|p| p.name.as_str()).collect();
-    names.sort_unstable();
-    let shown = names.len().min(3);
-    let mut list = std::iter::once("You").chain(names[..shown].iter().copied()).collect::<Vec<_>>().join(", ");
-    if names.len() > shown {
-        list.push_str(&format!(" +{}", names.len() - shown));
-    }
+    // Without our own id (set_session not called yet) the host can't be told: leave it out.
+    let me = LOCAL_ID.load(Relaxed);
+    let host = match peers.iter().min_by_key(|p| p.id) {
+        _ if me == 0 => String::new(),
+        Some(p) if u32::from(p.id) < me => p.name.clone(),
+        _ => "You".into(),
+    };
     let rtt = RTT_MS.load(Relaxed);
-    [
-        "REVIVED".into(),
-        format!("{}/16", peers.len() + 1),
-        list,
-        if rtt == u32::MAX { String::new() } else { format!("{rtt} ms") },
-    ]
+    [host, format!("{}/16", peers.len() + 1), if rtt == u32::MAX { String::new() } else { format!("{rtt} ms") }]
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1291,9 +1293,9 @@ fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2
 
 /// Rough on-screen size of a tag pill, normalised (16:9, 1.0 = picture width/height), for overlap.
 fn pill_size(name: &str, dist: &str, scale: f32) -> [f32; 2] {
-    let chars = name.chars().count().max(dist.chars().count()) as f32;
-    // A85: the pill also holds a 28 px icon.
-    [(chars * 0.0082 + 0.034) * scale, 0.052 * scale]
+    let chars = (name.chars().count() + dist.chars().count() + 1) as f32;
+    // A85 slim chip: icon, name and distance on one line.
+    [(chars * 0.0052 + 0.022) * scale, 0.028 * scale]
 }
 
 /// Stacks overlapping tags: the nearest player keeps its place, others move up just enough to

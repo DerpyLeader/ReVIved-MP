@@ -16,6 +16,7 @@
 //! of the game's colour styles per player, matching the tag colour) or `none`; `REVIVED_BLIPS=0`
 //! turns blips off.
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use viper_rt::{engine::gameui as ui, hash::joaat, layout::game as g, math::Vec3};
@@ -111,7 +112,12 @@ struct Mark {
     in_vehicle: bool,
     dead: bool,
     style: Option<u32>,
+    /// When the player was last in the list (they drop out for a moment now and then).
+    seen: Instant,
 }
+
+/// How long a blip stays after its player drops out of the list, so short gaps don't blink it.
+const GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct Types {
@@ -168,8 +174,14 @@ impl Blips {
             return;
         }
 
-        // Players who left: take their blips off.
-        let gone: Vec<u8> = self.marks.keys().copied().filter(|id| !peers.iter().any(|p| p.id == *id)).collect();
+        // Players who left (missing for longer than GRACE): take their blips off.
+        let now = Instant::now();
+        let gone: Vec<u8> = self
+            .marks
+            .iter()
+            .filter(|(id, m)| !peers.iter().any(|p| p.id == **id) && now.duration_since(m.seen) > GRACE)
+            .map(|(id, _)| *id)
+            .collect();
         for id in gone {
             if let Some(m) = self.marks.remove(&id) {
                 ui::remove_blip(m.blip);
@@ -210,11 +222,12 @@ impl Blips {
                 }
                 self.marks.insert(
                     p.id,
-                    Mark { blip, at: p.at, name: p.name.to_owned(), in_vehicle: p.in_vehicle, dead: p.dead, style: want_style },
+                    Mark { blip, at: p.at, name: p.name.to_owned(), in_vehicle: p.in_vehicle, dead: p.dead, style: want_style, seen: now },
                 );
                 self.created += 1;
                 continue;
             };
+            m.seen = now;
             if m.at.distance(p.at) > 0.25 && ui::move_point_blip(m.blip, p.at) {
                 m.at = p.at;
                 self.moves += 1;
