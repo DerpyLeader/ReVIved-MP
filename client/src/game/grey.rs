@@ -80,7 +80,7 @@ impl World {
 
     /// A93 viewer step (REVIVED_TEST_WATCH="name@from-to,..."): keeps the local player 4.5 m from the
     /// named player's body, facing it, so screenshots show what this client makes of that player.
-    fn watch(&mut self, local: usize, t: f32, peers: &[(String, Vec3)]) -> bool {
+    fn watch(&mut self, local: usize, t: f32, peers: &[(u8, String, Vec3)]) -> bool {
         static PLAN: OnceLock<Vec<(String, f32, f32)>> = OnceLock::new();
         let plan = PLAN.get_or_init(|| {
             std::env::var("REVIVED_TEST_WATCH")
@@ -101,7 +101,7 @@ impl World {
             return true;
         }
         self.grey.watch_last = Some(Instant::now());
-        let Some((_, at)) = peers.iter().find(|(n, _)| n == name) else {
+        let Some((_, _, at)) = peers.iter().find(|(_, n, _)| n == name) else {
             self.grey.log.push(format!("grey watch: t={t:.0}s {name} not in the session"));
             return true;
         };
@@ -121,12 +121,14 @@ impl World {
             // Forward is (-sin h, cos h); face the body.
             engine::set_ped_heading(local, dx.atan2(-dy));
             let idle = self.native(0xE140_157F_368C_1995).map(|n| cmd::invoke(n, &Args::new(), 1).bool());
-            self.grey.log.push(format!("grey watch: t={t:.0}s {name} dist={d:.1} moved={moved} idle_cam={idle:?}"));
+            if moved || idle != Some(false) {
+                self.grey.log.push(format!("grey watch: t={t:.0}s {name} dist={d:.1} moved={moved} idle_cam={idle:?}"));
+            }
         }
         true
     }
 
-    pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>, peers: &[(String, Vec3)]) {
+    pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>, peers: &[(u8, String, Vec3)]) {
         // A91 (opt-in, REVIVED_AIM_TASK=1): the handler the body loop uses while a player aims.
         static AIM_TASK: OnceLock<bool> = OnceLock::new();
         if *AIM_TASK.get_or_init(|| std::env::var("REVIVED_AIM_TASK").as_deref() == Ok("1")) && AIM_HANDLER.load(Relaxed) == 0 {
@@ -169,7 +171,8 @@ impl World {
                 }
                 if sample {
                     let mut state = String::new();
-                    if let Some(body) = self.actors.values().next().map(|a| a.ptr) {
+                    let gunner = peers.iter().find(|(_, n, _)| n == "gunner").and_then(|(id, _, _)| self.actors.get(id));
+                    if let Some(body) = gunner.or_else(|| self.actors.values().next()).map(|a| a.ptr) {
                         let h = Handle(unsafe { engine::script_handle(body) });
                         let me = Handle(unsafe { engine::script_handle(local) });
                         let mut q = |hash: u64, args: &Args| self.native(hash).map(|n| unsafe { cmd::invoke(n, args, 1).bool() });

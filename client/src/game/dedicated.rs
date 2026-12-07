@@ -1155,7 +1155,7 @@ impl World {
             let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
             self.probe_wanted(local, since);
             self.probe_ambient_road(local, INTERACTIVE.load(Relaxed));
-            let watch_peers: Vec<(String, Vec3)> = peers.iter().map(|p| (p.name.clone(), p.at)).collect();
+            let watch_peers: Vec<(u8, String, Vec3)> = peers.iter().map(|p| (p.id, p.name.clone(), p.at)).collect();
             self.probe_grey(local, since, &watch_peers);
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
