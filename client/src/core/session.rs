@@ -685,6 +685,21 @@ mod tests {
     }
 
     #[test]
+    fn server_clock_event_reaches_the_game_side_with_a_new_count() {
+        // B115: Agent A's A100 hook. The only test that writes SERVER_CLOCK, so the count is ours.
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut s = Session::new();
+        let before = crate::game::SERVER_CLOCK.load(Relaxed) >> 16;
+        assert_eq!(s.on_net(FromNet::Event(Event::Clock { minutes: 1439 })), None);
+        let v = crate::game::SERVER_CLOCK.load(Relaxed);
+        assert_eq!((v >> 16, v & 0xffff), (before + 1, 1439));
+        // A bad value from a newer/buggy server stays a valid time of day.
+        s.on_net(FromNet::Event(Event::Clock { minutes: 1440 + 5 }));
+        let v = crate::game::SERVER_CLOCK.load(Relaxed);
+        assert_eq!((v >> 16, v & 0xffff), (before + 2, 5));
+    }
+
+    #[test]
     fn ghosts_are_interpolated_named_projected_and_leave() {
         let mut s = Session::new();
         let mut g = MockGame::new();
