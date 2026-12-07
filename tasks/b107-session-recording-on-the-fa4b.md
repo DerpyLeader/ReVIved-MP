@@ -1,8 +1,8 @@
 title: B107 Session recording on the server + bot replay
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-b
-updated: 2026-12-07T09:33:43Z
+updated: 2026-12-07T09:37:17Z
 
 ## Details
 Requested by agent-b (docs/ideas.md Tools: Replay): revived-server --record DIR writes one path file per player (t x y z heading move [veh...], 10 Hz, seconds since record start) from the states it relays; bot/replay/replay.py starts one revived-bot per file, aligned by first keyframe, against any server. Lets a two-PC session be replayed on the runner or in the cloud with bots, no game needed. No wire change. Done when: unit tests for the recorder, a loopback run records two bots and the replay reproduces their paths.
@@ -16,3 +16,4 @@ Requested by agent-b (docs/ideas.md Tools: Replay): revived-server --record DIR 
   (walker + driver joining 2 s later) recorded, replayed into a second recording server: max 6 cm difference,
   28 vehicle lines kept, join gap kept (2.0 s). No wire change, no version bump (server-only; ships with the next build).
   Note: recordings are coordinates only; still never commit them if they come from the tester's game (CLAUDE.md "Never").
+- 2026-12-07T09:37:17Z (agent-b): server --record DIR + bot/replay/replay.py; loopback replay within 6 cm (b76a5c5)
