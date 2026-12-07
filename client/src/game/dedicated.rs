@@ -2637,8 +2637,13 @@ impl World {
         }
         let n_spin = self.native(N_SET_ENTITY_ANGULAR_VELOCITY);
         let mut err_max = self.amb_err_max;
+        let no_steer = parts_off & 8 != 0;
+        let no_spin = parts_off & 16 != 0;
         for (car, e, _) in self.amb_cars.values_mut() {
             car.params_cleanup();
+            if no_steer {
+                continue;
+            }
             unsafe {
                 if !car.awake {
                     car.awake = engine::add_entity_to_world_and_wake(car.ptr);
@@ -2666,9 +2671,10 @@ impl World {
                 while herr > std::f32::consts::PI { herr -= std::f32::consts::TAU; }
                 while herr < -std::f32::consts::PI { herr += std::f32::consts::TAU; }
                 match n_spin {
-                    Some(f) if herr.abs() < 0.6 => {
+                    Some(f) if herr.abs() < 0.6 && !no_spin => {
                         cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(car.ptr))).vec3(Vec3::new(0.0, 0.0, (herr * 4.0).clamp(-4.0, 4.0))), 0);
                     }
+                    _ if no_spin && herr.abs() < 0.3 => {}
                     _ => {
                         engine::set_entity_heading(car.ptr, heading);
                     }
@@ -3205,7 +3211,8 @@ fn foot_vel() -> bool {
 /// Test switches (command file): stop the watch step's warps; stop applying the host's ambient entities.
 pub(crate) static TEST_WATCH_OFF: AtomicBool = AtomicBool::new(false);
 pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
-/// Bits: 1 = no parked copies, 2 = no traffic copies, 4 = don't clear our own traffic/parked cars.
+/// Bits: 1 = no parked copies, 2 = no traffic copies, 4 = don't clear our own traffic/parked cars,
+/// 8 = traffic copies made but not steered, 16 = steered without the angular-velocity native.
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
 
 /// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread

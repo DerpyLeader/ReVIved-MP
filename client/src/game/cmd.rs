@@ -249,6 +249,8 @@ impl World {
                             ((at.x - e.pos[0] as f32).hypot(at.y - e.pos[1] as f32), e.vel[0].hypot(e.vel[1]))
                         })
                         .collect();
+                    let models: Vec<String> = self.amb_cars.values().map(|(c, _, _)| format!("{:08x}", c.model)).collect();
+                    self.cmd.log.push(format!("traffic-models: label={} {}", a.unwrap_or("-"), models.join(" ")));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().map(|e| e.0).sum::<f32>() / errs.len() as f32 };
                     let max = errs.iter().map(|e| e.0).fold(0.0f32, f32::max);
                     let list: Vec<String> = errs.iter().map(|(e, v)| format!("{e:.1}m@{v:.0}mps")).collect();
@@ -265,7 +267,7 @@ impl World {
                 }
                 "amb" => {
                     // amb parked|traffic|clear on|off: parts of ambient sync on this client (test only).
-                    let bit = match a { Some("parked") => 1, Some("traffic") => 2, Some("clear") => 4, _ => 0 };
+                    let bit = match a { Some("parked") => 1, Some("traffic") => 2, Some("clear") => 4, Some("steer") => 8, Some("spin") => 16, _ => 0 };
                     if b == Some("off") {
                         TEST_AMB_PARTS_OFF.fetch_or(bit, Relaxed);
                     } else {
