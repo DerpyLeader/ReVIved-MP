@@ -53,8 +53,8 @@ pub fn validate(base: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Names tried, in order, for a "person" blip on foot. Only names the game's own blip-type table
-/// contains are used; the report says which one matched (A85 runner job picks by screenshot).
+/// "Person" blip names, tried in order only if BLIP_STYLE_LOCATION is missing. Only names the game's
+/// own blip-type table contains are used; the report says which one matched.
 const PERSON_TYPES: [&str; 14] = [
     "BLIP_STYLE_PLAYER",
     "BLIP_STYLE_OTHER_PLAYER",
@@ -71,7 +71,7 @@ const PERSON_TYPES: [&str; 14] = [
     "BLIP_STYLE_TEAMMATE",
     "BLIP_STYLE_CREW",
 ];
-/// The fallback on foot: a plain location dot (known-good in VIper's examples).
+/// The default on foot: the location pin (seen on the minimap and compass in a85-04).
 const LOCATION: &str = "BLIP_STYLE_LOCATION";
 const CAR: &str = "BLIP_STYLE_CAR";
 const FRIENDLY: &str = "BLIP_STYLE_FRIENDLY";
@@ -317,9 +317,12 @@ fn resolve_types() -> Types {
         };
         all.contains(&h).then_some((h, v))
     });
+    // a85-03/04: BLIP_STYLE_BUDDY (the first person-type match) made live blips that didn't show on
+    // the pause map; BLIP_STYLE_LOCATION showed as a teal pin on the minimap and compass. LOCATION
+    // is the default; the person types stay as fallbacks and can be tried with REVIVED_BLIP_TYPE.
     let picked = forced
-        .or_else(|| PERSON_TYPES.iter().find_map(|n| has(n).map(|h| (h, n.to_string()))))
         .or_else(|| has(LOCATION).map(|h| (h, LOCATION.to_string())))
+        .or_else(|| PERSON_TYPES.iter().find_map(|n| has(n).map(|h| (h, n.to_string()))))
         .or_else(|| ui::waypoint_blip_type().map(|h| (h, "waypoint type".to_string())));
     if let Some((h, name)) = picked {
         t.foot = h;

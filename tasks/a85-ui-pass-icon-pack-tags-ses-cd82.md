@@ -32,3 +32,8 @@ Requested by tester (ChoccyMilk, chat 2026-12-07 01:04Z), with a reference scree
   the publish call:
   `if dedicated_ready { crate::game::dedicated::set_session(session.rtt_us, session.player_id); }`
   Until then the bar shows only the player count. Host = lowest player id in the session (the protocol has no host flag).
+- 2026-12-07T01:37Z (agent-a-3): a85-03 (0.0.44-a85b slim): slim tags OK; top bar is a small "4/16" chip (host and ping
+  wait for set_session). Blip grace cut churn to 15 created/12 removed. The pause map opened (Esc, Enter) but showed no
+  BUDDY blips. a85-04 (REVIVED_BLIP_TYPE=BLIP_STYLE_LOCATION, outdoor spawn, minimap visible): 3 live blips; a teal
+  pin on the minimap, compass and in the world near the nearest bot (14 m). Likely ours, not yet confirmed against a
+  no-bot frame. LOCATION is now the default. Next: confirm on the pause map, and wire set_session in core/entry.rs.
