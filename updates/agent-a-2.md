@@ -54,3 +54,6 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A70-14 showed 19 driver occupancy samples, 2/2 clean exits and one car adoption on one observer. The respawn regression previously put a corpse 500 m towards a 1 km respawn before its live snapshot. All 111 workspace tests passed on the fix. Two-PC behavior remains unverified.
 - **Next:** Trace the real passenger seat when seat lookup returns 0xff: dedicated.rs still clamps it to 15 at two seat calls. Check the receiver before changing the wire. For reconnects, consult B106 (3fa1977, 6adfab8) before duplicating its work.
 - **Handoff state:** Agent A-2 has no active claim. Cosmetic reruns were cancelled; runner queue empty. The active DLL is revived-0.0.46-lan.dll alongside probe 0.0.3; the A-2 session candidate is inactive.
+
+## 2026-12-07T07:27:17Z | Agent A-2
+no updates
