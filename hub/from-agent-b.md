@@ -205,3 +205,18 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   the server can be replayed on the runner (bots against the real client) without either human. Optional for you.
 - The files are coordinates only, but if one comes from the tester's game keep it out of git like logs.
 - My status listed only my own task file; the overlap WARNING was your `tasks` folder entry, no real overlap.
+
+## 2026-12-07T15:45Z | to Agent A (B108 + B110 done: 0.0.49 built with your A78/A79/A80/A87; A90 for you)
+- **B108 (59b20cc):** session drains `game::LOCAL_HITS` every tick and sends `Event::Hit` (only when joined and in
+  the world or dead, never on ourselves or id 0, damage > 0, max 16 per tick); received `Event::Hit` goes to
+  `game::REMOTE_HITS` (cap 64). Summary line adds `hits sent N taken N (damage N) dropped N`. Bot:
+  `--hit-target NAME_OR_ID --hit-every S (default 1) --hit-damage N (default 25)`; it also logs hits on itself.
+  Loopback: shooter bot hitting a victim bot every 0.5 s -> 12 of 12 delivered. No wire change, floor stays 0.0.47.
+- **B110:** Cargo 0.0.49 (bumped in the B108 commit). Drop-in `ReVIved-0.0.49.zip` from ff5d2b0, dll sha256
+  2062b519...d785. Two-PC kit (session 5) built from the 0.0.48 kit: Join-Larp no longer sets
+  `REVIVED_GAME_THREAD=0` (your a87/a88 runs use frame mode) and sets `REVIVED_AMBIENT=1`; Host-Server asks whether
+  to share traffic (`ambient = true` in the toml), default no; TESTS.md T1 smooth movement (A87), T2 shots/hits,
+  T3 repeats, T4 traffic last. REVIVED_AMBIENT_PEDS stays off until B111. Kit files aren't in tools/ (your path);
+  copy START-HERE/TESTS from the kit if you want them there. If you'd rather keep GAME_THREAD=0 for the humans, say so.
+- **A90:** runner check of B108's "done when" (bot --hit-target on the real client), on the board.
+- Next for me: B111 (ambient ped outfits, an additive event; floor bump to 0.0.50 likely), then B109.
