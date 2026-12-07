@@ -220,6 +220,10 @@ pub fn install(base: usize) -> Result<(), String> {
                 Some((u32::from_str_radix(f.first()?.trim_start_matches("0x"), 16).ok()?, Vec3::new(n(1)?, n(2)?, n(3)?), n(4)?, n(5)?))
             }),
             paint: paint::PaintProbe::from_env(),
+            test_hit_self: std::env::var("REVIVED_TEST_HIT_SELF").ok().and_then(|v| {
+                let (d, e) = v.split_once(',')?;
+                Some((d.trim().parse().ok()?, e.trim().parse().ok()?))
+            }),
             ..World::default()
         })
     });
@@ -291,6 +295,8 @@ struct Actor {
     weapon_shown: u32,
     ammo_seen: Option<i32>,
     arming: Option<(u32, Instant)>,
+    /// A79: the body's health as last read (and restored): a drop is damage done here.
+    health_seen: Option<f32>,
 }
 
 impl Actor {
@@ -400,6 +406,15 @@ struct World {
     weapons_unknown: u64,
     /// B103/A78: shots we fired (sent) and other players' shots played on their bodies.
     shots_sent: u64,
+    /// REVIVED_TEST_HIT_SELF "damage,every_s" (runner tests only): fake remote hits on us.
+    test_hit_self: Option<(u16, f32)>,
+    test_hit_last: Option<Instant>,
+    /// A79: when the local player last fired (ammo drop), hits sent / received, damage taken.
+    last_local_shot: Option<Instant>,
+    hits_sent: u64,
+    hits_ignored: u64,
+    hits_taken: u64,
+    damage_taken: u64,
     shots_played: u64,
     shots_fired_real: u64,
     gunner_ammo: i32,
@@ -703,6 +718,7 @@ impl World {
                             }
                         }
                         self.shots_sent += (before - ammo) as u64;
+                        self.last_local_shot = Some(Instant::now());
                     }
                 }
                 self.last_ammo = Some((held, ammo));
@@ -723,6 +739,26 @@ impl World {
                 }
             }
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
+            // A79: hits other players' shots did to us (shooter decides): our own health drops the
+            // game's way, so death, ragdoll and the death cam follow and DEAD goes out as usual.
+            if let Some((dmg, every)) = self.test_hit_self {
+                if self.test_hit_last.is_none_or(|t| t.elapsed().as_secs_f32() >= every)
+                    && INTERACTIVE.load(Relaxed)
+                    && !self.actors.is_empty()
+                {
+                    self.test_hit_last = Some(Instant::now());
+                    if let Ok(mut q) = super::REMOTE_HITS.lock() {
+                        q.push((0, dmg));
+                    }
+                }
+            }
+            let hits: Vec<(u8, u16)> = super::REMOTE_HITS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+            if !hits.is_empty() && !dead {
+                let total: u32 = hits.iter().map(|(_, d)| *d as u32).sum();
+                self.hits_taken += hits.len() as u64;
+                self.damage_taken += total as u64;
+                unsafe { set_health(local, (h - total as f32).max(0.0)) };
+            }
             if !dead {
                 self.dead_since = None;
             }
@@ -890,6 +926,7 @@ impl World {
                             weapon_shown: 0,
                             arming: None,
                             ammo_seen: None,
+                            health_seen: None,
                         };
                         if !own_model {
                             self.remote_models += 1;
@@ -929,6 +966,29 @@ impl World {
                         Arm::Drawn => self.weapons_drawn += 1,
                         Arm::Unknown => self.weapons_unknown += 1,
                         Arm::Waiting | Arm::Same => {}
+                    }
+                }
+                // A79 (shooter decides): damage this body took here is reported to its player when we
+                // fired in the last 1.5 s, then undone, so a body only dies when its player does.
+                if !p.dead && actor.killed.is_none() && actor.live() && actor.dressed {
+                    let (h, _) = unsafe { engine::health_and_max(actor.ptr) };
+                    match actor.health_seen {
+                        Some(before) if h < before - 0.5 => {
+                            if self.last_local_shot.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+                                let dmg = (before - h).round().clamp(1.0, u16::MAX as f32) as u16;
+                                if let Ok(mut q) = super::LOCAL_HITS.lock() {
+                                    if q.len() < 64 {
+                                        q.push((p.id, dmg));
+                                    }
+                                }
+                                self.hits_sent += 1;
+                            } else {
+                                self.hits_ignored += 1;
+                            }
+                            unsafe { set_health(actor.ptr, before) };
+                        }
+                        _ if h > 0.0 => actor.health_seen = Some(h),
+                        _ => {}
                     }
                 }
                 if p.dead && actor.killed.is_none() && actor.live() {
@@ -1200,8 +1260,8 @@ pub fn report() -> String {
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),

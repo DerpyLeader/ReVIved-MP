@@ -33,12 +33,18 @@ pub struct PaintProbe {
     /// Mode 2: the verdict for the current car, once read back.
     verdict: String,
     note: String,
+    /// REVIVED_PAINT_ADD=sdk: install with 0xF8D9720AB9633C40 (the SDK's ADD_VEHICLE_RECIPE; a86-01 showed
+    /// VIper's ADD hash 0xBAF4… removes an allowed item instead). Default: VIper's.
+    add_sdk: bool,
+    /// REVIVED_PAINT_TARGET=parked: skip the local player's own car.
+    parked_only: bool,
 }
 
 impl PaintProbe {
     pub fn from_env() -> Self {
         let mode = std::env::var("REVIVED_PAINT_PROBE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        PaintProbe { mode, ..Default::default() }
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        PaintProbe { mode, add_sdk: var("REVIVED_PAINT_ADD") == "sdk", parked_only: var("REVIVED_PAINT_TARGET") == "parked", ..Default::default() }
     }
 
     pub fn on(&self) -> bool {
@@ -54,17 +60,19 @@ impl PaintProbe {
         // SAFETY: a live human ped (the caller checked); vehicles come from the live pool.
         let me = unsafe { engine::position(local) };
         let mine = unsafe { engine::ped_vehicle(local) };
-        let near = mine.or_else(|| {
+        let parked_only = self.parked_only;
+        let near = mine.filter(|_| !parked_only).or_else(|| {
             engine::Pool::Vehicles
                 .live()
                 .into_iter()
+                .filter(|c| Some(*c) != mine || !parked_only)
                 .map(|c| (unsafe { engine::position(c) }.distance(me), c))
-                .filter(|(d, _)| *d < 15.0)
+                .filter(|(d, _)| *d < 30.0)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, c)| c)
         });
         let Some(car) = near else {
-            self.note = "no car within 15 m".into();
+            self.note = "no car within 30 m".into();
             return;
         };
         if self.car.map(|(p, _)| p) != Some(car) {
@@ -100,14 +108,22 @@ impl PaintProbe {
             let since = self.car.map_or(Duration::ZERO, |(_, t)| t.elapsed());
             match self.wrote {
                 None if since >= Duration::from_secs(4) => {
-                    let pick = allowed.iter().map(|(h, _)| *h).find(|h| !installed.contains(h));
+                    let want_slot: u32 = std::env::var("REVIVED_PAINT_SLOT").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+                    let pick = allowed
+                        .iter()
+                        .filter(|(h, s)| *s == want_slot && !installed.contains(h))
+                        .map(|(h, _)| *h)
+                        .next()
+                        .or_else(|| allowed.iter().map(|(h, _)| *h).find(|h| !installed.contains(h)));
                     // SAFETY: (Handle, i32, i32, i32) and (Handle, u32) per VIper's layout; the appearance
                     // component exists (VIper's guard for ADD).
                     unsafe {
                         let h = Handle(engine::script_handle(car));
                         cmd::call(&g::SET_VEHICLE_TINT_RGB, Args::new().handle(h).u32(255).u32(32).u32(32), 0);
                         if let Some(item) = pick {
-                            cmd::call(&g::ADD_VEHICLE_CUSTOM_ITEM, Args::new().handle(h).u32(item), 0);
+                            // VIper names 0xF8D9… REMOVE_VEHICLE_CUSTOM_ITEM; the SDK names it ADD_VEHICLE_RECIPE.
+                            let site = if self.add_sdk { &g::REMOVE_VEHICLE_CUSTOM_ITEM } else { &g::ADD_VEHICLE_CUSTOM_ITEM };
+                            cmd::call(site, Args::new().handle(h).u32(item), 0);
                         }
                     }
                     self.wrote = Some((pick.unwrap_or(0), Instant::now()));
@@ -116,9 +132,11 @@ impl PaintProbe {
                     let tint_ok = tint.is_some_and(|c| q(c[0]) == 255 && q(c[1]) == 32 && q(c[2]) == 32);
                     let added = item != 0 && installed.contains(&item);
                     self.verdict = format!(
-                        "write: tint_readback={} item={item:08x} add_0xBAF4={}",
+                        "write: tint_readback={} item={item:08x} via={} result={} allowed_after={}",
                         if tint_ok { "yes" } else { "no" },
-                        if item == 0 { "n/a".to_string() } else if added { "installed".to_string() } else { "not_installed".to_string() }
+                        if self.add_sdk { "0xF8D9" } else { "0xBAF4" },
+                        if item == 0 { "n/a" } else if added { "installed" } else { "not_installed" },
+                        allowed.len()
                     );
                 }
                 _ => {}

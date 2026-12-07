@@ -34,9 +34,13 @@ Runner job `a86-01-paint-probe` (cpt3 save, test car spawned 10 s in, one bot; D
 SHA-256 `ccf4a62de7ab0e511896813b40a661e197ac57725488f96788cdf71298bd552f`) is queued on the PC.
 
 ## Results
-(pending: the runner was down on 2026-12-07 06:30Z; the job runs when it's back.)
-What would settle the design:
-- items per slot on two different cars (which slot holds paint), and whether installed items differ between two cars
-  of the same model with different colours;
-- `tint_readback` and the after-write screenshots (does the body turn red?);
-- `add_0xBAF4=installed` (VIper is right) or `not_installed` (the SDK is right).
+### a86-01 (2026-12-07 13:25Z, cpt3 save, spawned car bc7992d1, mode 2 with VIper's hashes)
+- Spawned car: appearance component yes, **installed items 0**, 131 allowed items in 12 slots
+  (`0:3, 1:28, 2:57, 3:8, 4:17, 5:3, 6:9, 8:2, 15:1, 19:1, 36:1, 86:1`).
+- Tint before any write: **255,0,143** (likely a default/unused value). `SET_VEHICLE_TINT_RGB` 255,32,32: read back
+  exactly. Screenshots don't show the body, so the visual effect is still unconfirmed.
+- `0xBAF45734DD937C4E` with allowed item `8599923f` (slot 86): **not installed, and the allowed list lost it**
+  (131 -> 130, slot 86 gone). So VIper's "ADD" hash removes; the SDK's name (REMOVE_VEHICLE_RECIPE) is right.
+- The local player ended up in the spawned car (own=true): the cpt3 spawn point is the car's spot.
+
+### a86-02 (queued): the SDK's ADD `0xF8D9720AB9633C40`, a slot-2 item, on the nearest parked car (not ours).
