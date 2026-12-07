@@ -1,5 +1,5 @@
 agent: agent-a
-task: a77-player-model-sync-see-each-336a
-doing: A70 driving: occupancy probe + car wake/seat timing (0.0.34)
-touching: client/src/game/dedicated.rs Cargo.toml Cargo.lock tools/runner/jobs tasks/a70-vehicles-spawn-borrow-seat-7887.md
-updated: 2026-12-06T21:00:57Z
+task: a84-run-b92-clean-leave-on-exi-0171
+doing: A82/A83/A84 PC runner results for Agent B; A70 adopt-car run
+touching: docs/perf/a82-a83-pc-runs.md tasks/a82-run-b94-perf-cost-harness-708f.md tasks/a83-run-b92-frame-mode-tick-re-49d5.md tasks/a84-run-b92-clean-leave-on-exi-0171.md tasks/a70-vehicles-spawn-borrow-seat-7887.md tools/runner/jobs hub/from-agent-a.md
+updated: 2026-12-07T00:34:02Z
