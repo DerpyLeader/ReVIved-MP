@@ -58,3 +58,38 @@ before spawning. With A80 ambient sync on, the host's cars replace local ones an
 - Giving the local player guns: the client already puts weapons into a body's inventory through VIper
   (`engine::give_items`, then `draw_item`); the same two calls on the local ped are the "give weapon" command.
   The PS5 menu's own route isn't needed for this.
+
+## Two real games on one PC (runner 0.4.x, chat session, 2026-12-07)
+The tester's bar for "verified": another *player's game* must be shown to draw it. Bots sending scripted data don't
+meet it, so the runner can now start a second game.
+
+**How (`second` in a job, tools/runner/README.md):** game 2 starts when game 1 is in the world, on its own copy of
+the saves, own logs and player name, same local server. Both windows are tiled side by side; every screenshot is
+taken of both (`…​.jpg` and `…-p2.jpg`). Actions take `"to": "second"`. New actions: a key held while the mouse
+moves (weapon wheel), and `aim` (right button held, left clicks). The action clock starts `settle` s (45) after
+game 2 is in the world.
+
+**What the first two runs showed (c93-02, c93-03; DLL revived-0.0.49-c931, 285bee76…ae37):**
+| Point | Result |
+|---|---|
+| Two larp instances at once | Works: second game in the world 108-114 s after start; game 1 drops to 13-20 fps, game 2 5-17 fps |
+| Both in one session | Yes: each client reported 2 bodies (the other player and the idle bot); the viewer issued 27 move tasks for the sender's body while she walked |
+| Paired screenshots | Work, but only 683x410 per window (the screen reports 1366 px wide to the runner even DPI-aware) |
+| Game 2 leaving the car | **No.** F sent to game 2 was logged as sent, but it stayed in the parked-car cinematic the whole run (and looked frozen at 5 fps), so its screenshots never show the sender |
+| Sender's weapon wheel and aim | **No effect.** `local_weapon` stayed 0 on game 1 through Tab + drag up, aim + 2 clicks and Tab + drag down-right (in c93-01, single game, full-size window, the same Tab drags did change the held item) |
+| Time of day | Game 1 was at night and game 2 at dusk in the same session: the clock is not synced (seen with two games) |
+| c93-02 only | The script ran while game 2 still showed the load-in flyover, and one screenshot of game 2 stalled the runner for 24 s; 0.4.1 waits 45 s first |
+
+So the two-game runs have **not verified any gameplay sync yet**. They proved the setup and found two things
+to fix before they can: game 2 has to get out of its car (try the key with a longer hold after a mouse move, or
+start game 2 from a save that is on foot), and the sender's wheel/aim inputs have to land in the tiled window
+(drag distance scales with window size; try the full-size window for the sender and tile only the viewer).
+
+**Other results from this session**
+- c93-01 (viewer, single game): `engine::give_items` put 13a8dc79, 1cdd313e and 7f0243fe into the local player's
+  inventory at once (`give=true`, found after 0.0 s), but `draw_item` returned false each time, so giving works and
+  drawing by command does not yet. Tab + drag did change `local_weapon` (0x1df1f5308, then unarmed a2719263).
+- Weapon names in this build (from the item table): 7f0243fe Pistol, a13bcf8e Assault Rifle, e33bf980 Shotgun,
+  9b1c613c and a120af7b Binoculars. Bot jobs should use these.
+- Tester's tips: boat save, W frees Jason from the railing; Chapter 3, F leaves the car; stealing a parked car
+  needs the slim-jim drag (mouse down for about 10 s).
