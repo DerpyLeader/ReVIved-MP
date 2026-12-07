@@ -24,9 +24,9 @@ const N_TASK_LEAVE_VEHICLE: u64 = 0x5B6F_41FD_2C24_319E;
 const N_SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
 const N_SET_PLAYER_SIMULATE_AIMING: u64 = 0x7E33_202D_1FBB_8210;
 const N_SET_PLAYER_FORCED_AIM: u64 = 0x514D_02F0_2A03_3E99;
-const N_SET_CLOCK_TIME: u64 = 0x04D2_1127_C5AD_3A60;
-const N_GET_CLOCK_HOURS: u64 = 0x3D4E_6E66_37D3_0DF7;
-const N_GET_CLOCK_MINUTES: u64 = 0x47DC_2440_B1E9_DDCE;
+pub(super) const N_SET_CLOCK_TIME: u64 = 0x04D2_1127_C5AD_3A60;
+pub(super) const N_GET_CLOCK_HOURS: u64 = 0x3D4E_6E66_37D3_0DF7;
+pub(super) const N_GET_CLOCK_MINUTES: u64 = 0x47DC_2440_B1E9_DDCE;
 const N_IS_AIM_CAM_ACTIVE: u64 = 0x46F6_1F88_9670_BA90;
 const N_IS_PLAYER_FREE_AIMING: u64 = 0xB41E_3162_6C90_6982;
 const N_GET_IS_TASK_ACTIVE: u64 = 0x3855_BEAA_4F89_FCCE;
@@ -230,6 +230,54 @@ impl World {
                     set_health(local, 0.0);
                     "health set to 0".into()
                 }
+                "shoot" => {
+                    // A synthetic shot event (transport + display on the other side); real shots come from
+                    // the runner's live `fire` line, which clicks the mouse.
+                    let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(8);
+                    let at = engine::position(local);
+                    let h = engine::heading(local);
+                    let w = held_item(local);
+                    if let Ok(mut q) = crate::game::LOCAL_SHOTS.lock() {
+                        for _ in 0..n {
+                            q.push(([at.x as f64, at.y as f64, at.z as f64 + 0.6], [-h.sin(), h.cos(), 0.0], w));
+                        }
+                    }
+                    format!("queued {n} shot events, weapon {w:08x}")
+                }
+                "cars" => {
+                    // Vehicles within R m (default 60): model, place, speed and what this client thinks each is.
+                    let r = a.and_then(|v| v.parse::<f32>().ok()).unwrap_or(60.0);
+                    let me = engine::position(local);
+                    let mine = engine::ped_vehicle(local);
+                    let mut v: Vec<(f32, String)> = engine::Pool::Vehicles
+                        .live()
+                        .into_iter()
+                        .filter_map(|c| {
+                            let at = engine::position(c);
+                            let d = at.distance(me);
+                            (d <= r).then(|| {
+                                let kind = if Some(c) == mine {
+                                    "mine"
+                                } else if self.cars.values().any(|k| k.ptr == c) {
+                                    "player"
+                                } else if self.parked.iter().any(|k| k.ptr == c) {
+                                    "left"
+                                } else if self.amb_cars.values().any(|k| k.0.ptr == c) {
+                                    "ambient-copy"
+                                } else {
+                                    "world"
+                                };
+                                let sp = engine::velocity(c).map_or(0.0, |v| v.x.hypot(v.y));
+                                (d, format!("{:08x}@{:.0},{:.0},{:.0}/{sp:.0}mps/{kind}", engine::model_of(c) as u32, at.x, at.y, at.z))
+                            })
+                        })
+                        .collect();
+                    v.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let n = v.len();
+                    let list: Vec<String> = v.into_iter().take(24).map(|x| x.1).collect();
+                    self.cmd.log.push(format!("cars: label={} n={n} within={r:.0}m {}", b.unwrap_or("-"), list.join(" ")));
+                    format!("{n} vehicles")
+                }
                 "report" => {
                     let s = self.state_line(local, peers);
                     self.cmd.log.push(format!("state: label={} {s}", a.unwrap_or("-")));
@@ -266,6 +314,20 @@ impl World {
             hours.unwrap_or(-1),
             minutes.unwrap_or(-1),
         );
+        let (sa, sb) = equip_slots(local).unwrap_or((0, 0));
+        s.push_str(&format!(
+            " item={:08x} slots={sa:08x}/{sb:08x} srv_clock={} clock_sets={} shots_sent={} shots_played={} amb=[copies={} made={} gone={} reports={} seen={}]",
+            held_item(local),
+            server_minutes().map_or("none".to_string(), |m| format!("{:02}:{:02}", m as u32 / 60, m as u32 % 60)),
+            CLOCK_SETS.load(Relaxed),
+            self.shots_sent,
+            self.shots_bullet,
+            self.amb_cars.len(),
+            self.amb_made,
+            self.amb_gone,
+            self.ambient_reports,
+            self.ambient_seen,
+        ));
         for p in peers {
             let body = self.actors.get(&p.id).map(|a| (a.ptr, a.weapon_shown));
             let car = self.cars.get(&p.id).map(|c| (c.model, c.seated, c.adopted));

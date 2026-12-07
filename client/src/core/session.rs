@@ -303,6 +303,13 @@ impl Session {
                 }
                 None
             }
+            FromNet::Event(Event::Clock { minutes }) => {
+                // A100 (Agent A, see B115): hand the server's game clock to the game side, which sets the title's clock.
+                use std::sync::atomic::Ordering::Relaxed;
+                let n = (crate::game::SERVER_CLOCK.load(Relaxed) >> 16) + 1;
+                crate::game::SERVER_CLOCK.store(n << 16 | u64::from(minutes % 1440), Relaxed);
+                None
+            }
             FromNet::Event(e) => Some(format!("event: {e:?}")),
             FromNet::Clock { offset_us, rtt_us } => {
                 self.offset_us = Some(offset_us);

@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.5 (A93: command files for both games, live.txt: shot/end while a job runs)'
+$Version = 'revived-runner 0.4.6 (A93: command files for both games, live.txt: shot/fire/end while a job runs)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -275,7 +275,7 @@ function Run-Job($jobFile) {
     # 0.4.5 (A93): the client's command file (client/src/game/cmd.rs) and the job's live control file.
     Set-Content -LiteralPath (Join-Path $out 'cmd.txt') -Value '# commands for game 1' -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $out 'cmd-2.txt') -Value '# commands for game 2' -Encoding ASCII
-    Set-Content -LiteralPath (Join-Path $out 'live.txt') -Value '# shot NAME | end' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $out 'live.txt') -Value '# shot NAME | fire NAME N [second] | end' -Encoding ASCII
     $liveDone = 0
     if ($job.env) { foreach ($p in $job.env.PSObject.Properties) {
         if ($p.Name -notmatch '^(LARP|REVIVED)_[A-Z0-9_]+$') { throw "env $($p.Name): only LARP_* and REVIVED_*" }
@@ -424,6 +424,26 @@ function Run-Job($jobFile) {
                     Save-Shot (Join-Path $out ("live-${sn}.jpg")) $proc
                     if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ("live-${sn}-p2.jpg")) $proc2 }
                     Say "live: shot $sn"
+                } elseif ($ll -match '^fire\s+([A-Za-z0-9._-]+)\s+(\d+)(\s+second)?$') {
+                    # 0.4.6: real input. Holds the right mouse button on game 1 (or "second"), screenshots every
+                    # game 1.5 s in (live-NAME-aim), clicks N times, screenshots again (live-NAME-fired), releases.
+                    $sn = $Matches[1]; $fn = [int]$Matches[2]
+                    $ft = if ($Matches[3] -and $proc2 -and -not $proc2.HasExited) { $proc2 } else { $proc }
+                    $fok = Focus-Larp $ft
+                    if ($fok) {
+                        try { $ft.Refresh(); [RvWin]::Center($ft.MainWindowHandle) } catch {}
+                        Start-Sleep -Milliseconds 200
+                        [void][RvWin]::MouseBtn(8)
+                        Start-Sleep -Milliseconds 1500
+                        Save-Shot (Join-Path $out ("live-${sn}-aim.jpg")) $proc
+                        if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ("live-${sn}-aim-p2.jpg")) $proc2 }
+                        for ($fs = 0; $fs -lt $fn; $fs++) { [void][RvWin]::MouseBtn(2); Start-Sleep -Milliseconds 80; [void][RvWin]::MouseBtn(4); Start-Sleep -Milliseconds 450 }
+                        Save-Shot (Join-Path $out ("live-${sn}-fired.jpg")) $proc
+                        if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ("live-${sn}-fired-p2.jpg")) $proc2 }
+                        Start-Sleep -Milliseconds 400
+                        [void][RvWin]::MouseBtn(16)
+                    }
+                    Say "live: fire $sn, $fn clicks ($(if ($fok) { 'sent' } else { 'NOT sent: larp not in front' }))"
                 } else { Say "live: unknown line '$ll'" }
             }
             if ($reason -eq 'live_end') { break }

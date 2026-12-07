@@ -597,6 +597,8 @@ struct World {
     ambient_reports: u64,
     ambient_reported: u64,
     ambient_seen: String,
+    /// A100: when the title's clock was last compared with the server's.
+    clock_checked: Option<Instant>,
     /// REVIVED_TEST_AMBIENT_SCAN=1 (runner tests only): scan every 5 s without a session.
     test_ambient_scan: bool,
     ambient_scan_last: Option<Instant>,
@@ -1060,7 +1062,9 @@ impl World {
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);
             // A78: what we hold (HUD's hash) and whether we aim.
-            let held = unsafe { engine::held_weapon(local) };
+            // A98: the item's own hash where we can tell it (the HUD value is slot0 ^ slot1 and no body can be
+            // given that), so the other side shows the right gun and our ammo is found for shot detection.
+            let held = unsafe { held_item(local) };
             let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
             super::LOCAL_WEAPON.store(1u64 << 63 | (aiming as u64) << 32 | held as u64, Relaxed);
             // A78/B103: a drop in the held weapon's ammo is a shot we fired.
@@ -1167,6 +1171,7 @@ impl World {
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
+            self.clock_sync();
             self.run_commands(local, peers);
             self.cmd.flush();
             if let Some(at) = self
@@ -2660,6 +2665,93 @@ unsafe fn ammo_of(ped: usize, weapon: u32) -> Option<i32> {
     let k1 = engine::rd::<u64>(item + viper_rt::layout::game::inventory::ITEM_KEY + 8);
     let key = [(k0 >> 32) as u32, k0 as u32, (k1 >> 32) as u32, k1 as u32];
     Some(cmd::call(&g::GET_AMMO_IN_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(ped))).ptr(key.as_ptr()), 1).i32())
+}
+
+/// A98: the two equip-slot hashes (the HUD's held value is `a ^ b` when they differ).
+pub(super) unsafe fn equip_slots(ped: usize) -> Option<(u32, u32)> {
+    let mgr = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(viper_rt::link::game_addr(g::PED_WEAPON_MGR_COMPONENT.rva));
+    let wm = mgr(engine::entity_id(ped));
+    if wm == 0 {
+        return None;
+    }
+    let get = core::mem::transmute::<usize, extern "C" fn(usize, u32) -> u32>(viper_rt::link::game_addr(g::EQUIP_SLOTS_GET_WEAPON_HASH.rva));
+    let slots = wm + g::WEAPON_MGR_EQUIP_SLOTS;
+    Some((get(slots, 0), get(slots, 1)))
+}
+
+/// A98: what `ped` holds as an inventory item hash: whichever of slot 0, slot 1 or the HUD value is a weapon
+/// this ped has. Falls back to the HUD value (the old behaviour) when none is.
+pub(super) unsafe fn held_item(ped: usize) -> u32 {
+    let hud = engine::held_weapon(ped);
+    let Some((a, b)) = equip_slots(ped) else { return hud };
+    if hud == 0 || hud == UNARMED {
+        return hud;
+    }
+    let inv = engine::inventory(ped);
+    let has = |h: u32| h != 0 && h != UNARMED && engine::weapon_exists(h) && (inv == 0 || engine::find_item(inv, h) != 0);
+    [hud, a, b].into_iter().find(|&h| has(h)).unwrap_or(hud)
+}
+
+/// A100: follow the server's game clock (`REVIVED_CLOCK_SYNC=0` turns it off).
+fn clock_sync_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_CLOCK_SYNC").map_or(true, |v| v != "0"))
+}
+pub(super) static CLOCK_SETS: AtomicU64 = AtomicU64::new(0);
+/// (last event value, when it came, real seconds per game minute as measured between events)
+static CLOCK_BASE: Mutex<Option<(u64, Instant, f64)>> = Mutex::new(None);
+
+/// A100: what the server's clock reads now (minutes since midnight), run on from its last event.
+pub(super) fn server_minutes() -> Option<f64> {
+    let b = (*CLOCK_BASE.lock().ok()?)?;
+    Some((((b.0 & 0xffff) as f64) + b.1.elapsed().as_secs_f64() / b.2).rem_euclid(1440.0))
+}
+
+impl World {
+    /// A100: keeps the title's clock within a minute of the server's. The server sends its clock every
+    /// 30 s; between two events we learn its rate and run it on, so the title's own rate doesn't matter.
+    fn clock_sync(&mut self) {
+        if !clock_sync_on() {
+            return;
+        }
+        let v = super::SERVER_CLOCK.load(Relaxed);
+        if v == 0 {
+            return;
+        }
+        if let Ok(mut base) = CLOCK_BASE.lock() {
+            match *base {
+                Some((old, at, rate)) if old != v => {
+                    let gone = ((v & 0xffff) as f64 - (old & 0xffff) as f64).rem_euclid(1440.0);
+                    let secs = at.elapsed().as_secs_f64();
+                    let rate = if gone >= 1.0 && secs > 5.0 { (secs / gone).clamp(0.05, 600.0) } else { rate };
+                    *base = Some((v, Instant::now(), rate));
+                }
+                None => *base = Some((v, Instant::now(), 2.0)),
+                _ => {}
+            }
+        }
+        if self.clock_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.clock_checked = Some(Instant::now());
+        let (Some(want), Some(get_h), Some(get_m), Some(set)) = (
+            server_minutes(),
+            self.native(cmd_file::N_GET_CLOCK_HOURS),
+            self.native(cmd_file::N_GET_CLOCK_MINUTES),
+            self.native(cmd_file::N_SET_CLOCK_TIME),
+        ) else {
+            return;
+        };
+        unsafe {
+            let have = cmd::invoke(get_h, &Args::new(), 1).i32() * 60 + cmd::invoke(get_m, &Args::new(), 1).i32();
+            let want = want as i32;
+            let off = (have - want).rem_euclid(1440);
+            if off.min(1440 - off) >= 2 {
+                cmd::invoke(set, Args::new().i32(want / 60).i32(want % 60).i32(0).bool(true), 0);
+                CLOCK_SETS.fetch_add(1, Relaxed);
+            }
+        }
+    }
 }
 
 fn stand_in_pistol() -> Option<u32> {
