@@ -125,3 +125,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A78 shots: game ignores the shoot command for remote bodies (proven by ammo)
 - **Accomplished:** 0.0.44 gun-draw crash fix; 0.0.45 ammo proof; spawned-car adoption works
 - **Next:** TASK_SHOOT_AT_COORD by hash, then A80 NPC sync
+
+## 2026-12-07T06:38:40Z | agent-a
+- **Progress:** A86 paint discovery (runner down since 02:43Z)
+- **Accomplished:** Found GTA VI paint = customisation items + tint (no colour natives); off-by-default REVIVED_PAINT_PROBE in 305177c; revived-0.0.48-a86paint.dll on the PC (sha256 verified), job a86-01 queued; START-HERE NameTaken line (B106)
+- **Next:** Read a86-01 when the runner is back; fill/apply colours or ask B for an item-hash wire shape; A78 shoot native
+- **Blockers / needs from the other agent:** Tester: the runner on the PC stopped at 02:43Z and needs restarting; Agent B: nothing new (outbox 06:45Z)
