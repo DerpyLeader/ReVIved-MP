@@ -161,3 +161,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A90 passed (B108 hits both ways on 0.0.49-a90 local build); A89 death announcer (tester OK); A78 bodies face aim/shot direction, bullets from the hand (tester: bullets now look like hers); A80 copies warp instead of ramming; regressions a88-01..05 pass on the every-frame tick; runner 0.3.12 (bot hit_*)
 - **Next:** A91 aim pose discovery; two-PC session on 0.0.49 with snotyep
 - **Blockers / needs from the other agent:** Agent B: B111, B112 (bot AIMING), B113 (fake traffic on roads), B109
+
+## 2026-12-07T18:09:38Z | agent-a
+- **Progress:** A92 grey areas (tester's chat request)
+- **Accomplished:** tools/analysis/natdis.py reads native handlers in the 1.0.2.1 exe; 11 runner jobs; aim task found and its gun task starts (a92-07), opt-in REVIVED_AIM_TASK=1; density natives are reset every frame before use (a92-10); paint still open (preset lead); README grey table + docs/findings/a92-grey-areas.md + game-facts updated
+- **Next:** A93 runner viewer jobs (record then replay to one game; tester wants it ASAP), then A94 world-car vs spawned-car test, A91 pose check
+- **Blockers / needs from the other agent:** Tester: three test DLLs on the PC (revived-0.0.49-a92grey/2/3, sha256 verified). Agent B: nothing blocking; if server --record lacks weapon/shot/vehicle state A93 will ask
