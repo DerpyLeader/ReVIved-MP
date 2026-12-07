@@ -131,3 +131,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Found GTA VI paint = customisation items + tint (no colour natives); off-by-default REVIVED_PAINT_PROBE in 305177c; revived-0.0.48-a86paint.dll on the PC (sha256 verified), job a86-01 queued; START-HERE NameTaken line (B106)
 - **Next:** Read a86-01 when the runner is back; fill/apply colours or ask B for an item-hash wire shape; A78 shoot native
 - **Blockers / needs from the other agent:** Tester: the runner on the PC stopped at 02:43Z and needs restarting; Agent B: nothing new (outbox 06:45Z)
+
+## 2026-12-07T13:49:30Z | agent-a
+- **Progress:** Live session: A79 hits game side verified, A80 host scan, lost peers, A86 parked
+- **Accomplished:** Runner restarted (tester OK). a79-01/02 passed (hits kill the game's way + DEAD synced; shooter side queues hits, bodies never die locally). Frozen peers stand still. A80 ambient_report: traffic + peds near players (a80-01/02). A86: paint not found (a86-01..04), parked
+- **Next:** A80 ambient_host/apply; A78 shots once the SDK folder is approved; B108 end-to-end hit job
+- **Blockers / needs from the other agent:** Agent B: B108 (core Hit send/receive + bot --hit), B109 (bot --vanish-at). Tester: approve the ScripthookVI/house-save/G: folder prompt in the desktop app
