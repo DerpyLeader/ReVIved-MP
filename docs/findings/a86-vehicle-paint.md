@@ -50,4 +50,17 @@ SHA-256 `ccf4a62de7ab0e511896813b40a661e197ac57725488f96788cdf71298bd552f`) is q
 - `0xF8D9…` with slot-2 item `1448f05f`: not installed, allowed list unchanged (162).
 - So neither VIper's installed-items reader nor the tint shows a car's paint. Real paint lives elsewhere.
 
-### a86-03 (queued): dump each nearby car's shader parameters (+0..0x200, f32) to diff same-model cars.
+### a86-03 (13:35Z): shader parameters (+0..0x200 as f32) of 8 cars, 5 models (3 of model 916c3935, 2 of efc40711)
+Fields that differ between cars (all others equal on all 8):
+- `+0x4c..+0x60` (6 small floats, 0..0.26) and `+0x68` (0.55..0.97): per car, also within one model. Wear/dirt-like.
+- `+0x140` = `+0x1cc` = `+0x1d0` = `+0x1d4` (one value 0.37..0.76, repeated 4x): per car. A grey level (paint
+  brightness?) or dirt.
+- `+0x124..+0x12c`: 0.122/0.118/0.114 on 7 cars, 0.200/0.165/0.133 on the save's own car: an RGB.
+- `+0x198` (2.07..3.23), `+0x19c`/`+0x1a0` (small integers 0, 1, 2), `+0x1a4` (0.08..0.17): per car.
+- `+0x1e4..+0x1ec` and `+0x1f0..+0x1f8`: **two RGB triples** set on 3 cars (e.g. 0.594,0.594,0.402 then
+  0.128,0.128,0.128), zero on the rest. The best candidate for primary/secondary paint colours.
+- `+0x1fc`: 0.13/0.196 on two cars.
+Nothing is proven yet: the screenshots didn't show the cars. Next: a close-up job that copies one car's
+`+0x124..+0x200` onto the spawned car and screenshots it before and after.
+If these are paint, `VehicleState.colours` as 4 indices doesn't fit; the wire would carry two RGB triples
+(6 bytes) plus maybe the brightness value. That's a B task once proven.

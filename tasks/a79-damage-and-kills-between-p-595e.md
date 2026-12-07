@@ -19,3 +19,7 @@ From the two-PC test: being killed on the other PC doesn't kill you. Plan: the s
   So 40 damage = 31% here: the player's max health is ~130 game units. No crash.
 - Not tested yet: the shooter path (needs the local player to hit a body; a scripted shot or B108's bot will do it).
   One-shot kills (a headshot to 0) could still kill a body locally before the restore; watch for it in two-PC tests.
+- **a79-02-shooter-side (REVIVED_TEST_DAMAGE_BODY=30,5, DLL revived-0.0.48-a79shooter.dll sha256 0fa1510d…1ca7): passed.**
+  8 hits queued to LOCAL_HITS in ~45 s (one per hurt), hits_ignored 0, the bot's body never died (deaths=0; health
+  put back each time). The same build has the lost-peer change (Frozen sample: body/car stand still, tag dims).
+- Left for A79: B108 (core sends/receives Hit, bot --hit) for an end-to-end runner job; then a two-PC check.

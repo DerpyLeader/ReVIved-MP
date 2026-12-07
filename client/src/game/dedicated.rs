@@ -233,6 +233,10 @@ pub fn install(base: usize) -> Result<(), String> {
                 Some((u32::from_str_radix(f.first()?.trim_start_matches("0x"), 16).ok()?, Vec3::new(n(1)?, n(2)?, n(3)?), n(4)?, n(5)?))
             }),
             paint: paint::PaintProbe::from_env(),
+            test_damage_body: std::env::var("REVIVED_TEST_DAMAGE_BODY").ok().and_then(|v| {
+                let (d, e) = v.split_once(',')?;
+                Some((d.trim().parse().ok()?, e.trim().parse().ok()?))
+            }),
             test_hit_self: std::env::var("REVIVED_TEST_HIT_SELF").ok().and_then(|v| {
                 let (d, e) = v.split_once(',')?;
                 Some((d.trim().parse().ok()?, e.trim().parse().ok()?))
@@ -422,6 +426,9 @@ struct World {
     /// REVIVED_TEST_HIT_SELF "damage,every_s" (runner tests only): fake remote hits on us.
     test_hit_self: Option<(u16, f32)>,
     test_hit_last: Option<Instant>,
+    /// REVIVED_TEST_DAMAGE_BODY "damage,every_s" (runner tests only): as if our shot hurt a body.
+    test_damage_body: Option<(f32, f32)>,
+    test_damage_last: Option<Instant>,
     /// A79: when the local player last fired (ammo drop), hits sent / received, damage taken.
     last_local_shot: Option<Instant>,
     hits_sent: u64,
@@ -982,6 +989,17 @@ impl World {
                         Arm::Drawn => self.weapons_drawn += 1,
                         Arm::Unknown => self.weapons_unknown += 1,
                         Arm::Waiting | Arm::Same => {}
+                    }
+                }
+                // Test hook: hurt this body as if our shot did (marks our last shot as now).
+                if let Some((dmg, every)) = self.test_damage_body {
+                    if actor.live() && actor.dressed && actor.killed.is_none() && actor.health_seen.is_some()
+                        && self.test_damage_last.is_none_or(|t| t.elapsed().as_secs_f32() >= every)
+                    {
+                        self.test_damage_last = Some(Instant::now());
+                        self.last_local_shot = Some(Instant::now());
+                        let (h, _) = unsafe { engine::health_and_max(actor.ptr) };
+                        unsafe { set_health(actor.ptr, (h - dmg).max(1.0)) };
                     }
                 }
                 // A79 (shooter decides): damage this body took here is reported to its player when we
