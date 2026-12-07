@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.2 (A93: per-action clock first/second, tiles on the game monitor)'
+$Version = 'revived-runner 0.4.3 (A93: tiles from the real desktop size, cursor centred before inputs)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -94,6 +94,9 @@ public static class RvWin {
         return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
     }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    public static void Center(IntPtr h) { RECT r; if (GetWindowRect(h, out r)) { SetCursorPos((r.L + r.R) / 2, (r.T + r.B) / 2); } }
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
     public static uint MouseBtn(uint flags) {
         INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dwFlags = flags;
@@ -378,10 +381,13 @@ function Run-Job($jobFile) {
                 try {
                     $proc.Refresh(); $proc2.Refresh()
                     # 0.4.2: the monitor game 1 is on (the primary one reported 1366 px on the tester's PC).
-                    $scr = [System.Windows.Forms.Screen]::FromHandle($proc.MainWindowHandle).Bounds
-                    $hw = [int]($scr.Width / 2); $hh2 = [int]([math]::Min($scr.Height - 60, $hw * 0.6))
-                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, $scr.X, $scr.Y, $hw, $hh2, $true)
-                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $scr.X + $hw, $scr.Y, $hw, $hh2, $true)
+                    # 0.4.3: the desktop's size in the same units GetWindowRect uses (Forms reported 1366 px
+                    # for a 3840 px desktop, which made 683x410 tiles and the wheel drag left the window).
+                    $dr = New-Object RvWin+RECT
+                    [void][RvWin]::GetWindowRect([RvWin]::GetDesktopWindow(), [ref]$dr)
+                    $hw = [int](($dr.R - $dr.L) / 2); $hh2 = [int]([math]::Min(($dr.B - $dr.T) - 80, $hw * 0.6))
+                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, $dr.L, $dr.T, $hw, $hh2, $true)
+                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $dr.L + $hw, $dr.T, $hw, $hh2, $true)
                     $script:Tiled = $true
                     Say "windows tiled: ${hw}x${hh2} each"
                 } catch { Say "tiling failed: $($_.Exception.Message)" }
@@ -416,6 +422,8 @@ function Run-Job($jobFile) {
                         # optional `shot` name takes screenshots (both windows when tiled) 1 s into the aim.
                         $ok = Focus-Larp $tp
                         if ($ok) {
+                            try { $tp.Refresh(); [RvWin]::Center($tp.MainWindowHandle) } catch {}
+                            Start-Sleep -Milliseconds 200
                             [void][RvWin]::MouseBtn(8)
                             Start-Sleep -Milliseconds 1000
                             if ($a.shot) {
@@ -434,6 +442,8 @@ function Run-Job($jobFile) {
                         $hold = [double]$(if ($a.hold) { $a.hold } else { 1.5 })
                         $ok = Focus-Larp $tp
                         if ($ok) {
+                            try { $tp.Refresh(); [RvWin]::Center($tp.MainWindowHandle) } catch {}
+                            Start-Sleep -Milliseconds 200
                             [void][RvWin]::Key([uint16]$vk, $false)
                             Start-Sleep -Milliseconds 350
                             $steps = 20; for ($s = 0; $s -lt $steps; $s++) { [void][RvWin]::MouseMove([int]($a.mouse_dx / $steps), [int]($a.mouse_dy / $steps)); Start-Sleep -Milliseconds 25 }
