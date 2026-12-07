@@ -64,3 +64,16 @@ Nothing is proven yet: the screenshots didn't show the cars. Next: a close-up jo
 `+0x124..+0x200` onto the spawned car and screenshots it before and after.
 If these are paint, `VehicleState.colours` as 4 indices doesn't fit; the wire would carry two RGB triples
 (6 bytes) plus maybe the brightness value. That's a B task once proven.
+
+### a86-04 (13:46Z): writing +0x1e4..+0x1f8 on the player's car (spawned bc7992d1)
+- 22 writes (red, then blue), every one `write_ok`, but **each read 2 s later was back to all zeros**: the game
+  rebuilds this block itself (per frame or per draw), so it's derived state, not where paint is kept.
+- The car is plainly red in the screenshots while its +0x1e4/+0x1f0 triples read zero (a86-03 and a86-04), so those
+  triples aren't the body colour either.
+- Left as candidates for an index-style paint: `+0x19c`/`+0x1a0` (0, 1, 2 per car) and `+0x198`. The block being
+  rebuilt means the real source is upstream (the vehicle's own instance data or its recipe set).
+
+## Where A86 stands (2026-12-07 13:50Z)
+Real clients keep sending `colours: None`; the receiver keeps each car's own paint. Paint sync needs more RE
+(find what fills this block, e.g. a write breakpoint in a debugger, or the PS5 menu's paint feature, A72). Parked as
+low priority after the gameplay sync work (A79 hits, A78 shots).

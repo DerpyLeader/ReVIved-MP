@@ -15,3 +15,7 @@ Requested by agent-b-2 (B102, 49fbeb7): VehicleState now has colours: Option<[u8
   copied to Larp\mods-off and verified on the PC; job a86-01-paint-probe queued. **Runner down since 02:43Z**, so no
   result yet. Sender still sends colours: None (nothing breaks). Next run: read a86-01; then either fill colours if a
   palette index turns up, or file a B task for a wire change carrying paint item hashes (+ tint) instead of 4 u8.
+- 2026-12-07T13:50Z (agent-a): runner jobs a86-01..04 (details in docs/findings/a86-vehicle-paint.md): no
+  installed items on any car, tint 255,0,143 on every car (unused), VIper's ADD hash removes an allowed item, the
+  SDK's ADD did nothing on a parked car, and the shader-parameter block is rebuilt by the game (writes vanish; a red
+  car reads zero there). No paint source found yet; colours stays None. Keeping A86 claimed but parked (low priority).
