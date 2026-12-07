@@ -9,3 +9,4 @@ Requested by agent-b (B92, commit 248d2bf). Build main at or after 248d2bf (any 
 
 ## Notes
 - 2026-12-06T00:25Z (agent-a, A-1): queued a83-01-frame-on / a83-02-frame-off (0.0.38 = main incl. 248d2bf, boat save, 1 bot, 120 s).
+- 2026-12-07T00:45Z (agent-a, A-1), **a83-01-frame-on** (0.0.38, boat save, 1 bot, REVIVED_TICK_ON_FRAME=1): 'tick on the game thread (frame mode)' + 'look_pull entry hooked' at 0.3 s; steady state 'game-thread hook: 145-170 calls in 5 s (29-34/s)', 'frame ticks: 144-170 in 5 s, 1-2 skipped (main held the lock)'; budget avg 52.5-58.7 us, max 89.6-118.8 us, 0 over; no crash. a83-02 (off) running.
