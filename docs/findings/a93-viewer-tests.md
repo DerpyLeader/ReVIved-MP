@@ -120,3 +120,48 @@ Still to do in two-game mode: get a weapon into the sender's hands reliably (the
 c93-05 but not c93-06; try a longer hold and a second attempt, or the game's own weapon key if there is one),
 then aim, shots, damage and death; driving (enter own car before the other player's body stands at it);
 world car with the slim-jim drag; A95 and paint once fixed.
+
+## Live two-game sessions with the command driver (c93-07, c93-09; 2026-12-07 19:47-20:07Z)
+**Method (replaces fake keyboard and mouse):** both games load once and stay up to 25 minutes. Each reads a
+command file (`REVIVED_CMD_FILE`, `client/src/game/cmd.rs`): `leave_car`, `enter_car`, `drive`, `walk`, `weapon`,
+`unarm`, `aim`/`aim2`, `clock`, `wait`, `report`. `report` writes one line per game with its own state (`me`) and,
+per other player, what the network says (`net_*`) and what the body in this game is doing (`body_*`), stamped with
+the wall clock so the two logs line up. The agent appends commands while the job runs; `live.txt` takes `shot NAME`
+and `end` (runner 0.4.5). A whole batch takes seconds instead of a 7-minute reload.
+
+### Verified between two real games (numbers from both logs)
+| Thing | Evidence |
+|---|---|
+| Position on foot | sender at -954.5,-1846.0; other game's body at -954.3,-1846.3 (0.3 m) |
+| Walking | sender walked 8 m by command; body 2.1 m behind one second earlier, then caught up |
+| Getting out of a car | sender `vehicle=none` 4 s after `leave_car`; other game `net_vehicle=none`, `body_vehicle=none`, positions equal at rest |
+| In a car, car reused | `net_vehicle=bc7992d1`, body seated, car adopted (no duplicate) in c93-07 |
+| Driving | sender drove 14 m in 5 s; the other game's car was up to ~4 m behind while accelerating, 0.2 m off after stopping |
+| Weapon on foot | sender drew the pistol (`weapon` 7f0243fe, held value df1f5308); other game: `net_weapon=0xdf1f5308`, `body_weapon=0xdf1f5308`, `body_shown=0x7f0243fe` |
+| Aiming flag | `net_aiming=true` in the other game while the sender's aim camera was on |
+
+### Problems found (each from the two logs, with the times)
+1. **A standing player's changes arrive late or not until they move or aim.** Pistol drawn at 72291.47; the other
+   game still had `net_weapon=0x0` at 72296.64 (5 s later, sender standing still); it arrived with the aim at
+   72301.18. Same pattern in c93-07 in a car (weapon arrived when driving began). Likely cause: the client stops
+   sending state while its "in the world" test is false, and the game's idle camera makes it false
+   (`client-status.json` showed `in_world: false` for a standing player in earlier jobs). To confirm: log
+   `in_world` beside each report.
+2. **No gun on a body that is in a vehicle.** By design today (`p.vehicle.is_none()` guards `arm()` in
+   dedicated.rs): `net_weapon` set, `body_shown=0` for the whole in-car phase, both directions.
+3. **No aim pose.** `net_aiming=true` but the body's gun task stays off (A91; `REVIVED_AIM_TASK` was not on here).
+4. **Body off by 3.6 m while the player aims standing still** (net -954.5,-1845.6; body -954.6,-1849.2 at 72301.18).
+5. **Body went back into the car after its player got out**: at 72244.79 body on foot; at 72248.03 `net_vehicle=none`
+   but `body_vehicle=bc7992d1` and the body back at the car.
+6. **Binoculars show as a pistol.** The other player held binoculars (d5dc4865); the body got the stand-in pistol.
+7. **Clock not synced and drifting.** `clock 12 0` in one game left the other at 20:57; untouched, the two clocks
+   moved apart by 11-16 minutes within ten minutes of play.
+8. **The viewer was thrown 330 m away with a one-hour clock jump** right after the sender's car appeared where the
+   viewer stood (72374 -> 72378). Looks like a death and respawn caused by a car made on top of a player; the test's
+   own watch warp put her there, so this needs a clean repeat before it counts.
+9. `unarm` by command (SET_CURRENT_PED_WEAPON to unarmed) did not holster within 6 s; `leave_car` with
+   CLEAR_PED_TASKS_IMMEDIATELY did not eject (TASK_LEAVE_VEHICLE flag 16 does).
+
+### Not covered yet
+Shots, damage, death and respawn between two games; world car with the slim-jim; a third vehicle type. The command
+driver needs `shoot` and `hurt` commands for those.

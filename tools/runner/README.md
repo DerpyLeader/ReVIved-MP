@@ -35,3 +35,9 @@ agents drop into `runner\queue\` through the desktop link. Full behaviour: the h
 ## Updating the runner
 Put the new script in `runner\update\revived-runner.ps1`: between jobs the runner keeps the old one in `runner\old\`,
 swaps the new one in and restarts itself in a new window (checked 2026-12-06: 0.2.0 → 0.3.0 by itself).
+
+## Live sessions (0.4.5, A93)
+A job with `second` and a long `world_seconds` keeps both games up. In `results\<id>\`:
+- `cmd.txt` / `cmd-2.txt`: commands for game 1 / game 2 (`client/src/game/cmd.rs`); append lines while the job runs
+  (rewrite the whole file with the old lines kept; lines already run are skipped). Results: `cmd.txt.log`, `cmd-2.txt.log`.
+- `live.txt`: `shot NAME` (screenshots of both games as `live-NAME.jpg`, `live-NAME-p2.jpg`) and `end`.
