@@ -191,3 +191,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Runner 0.4.4: second game instance works end to end. c93-06 screenshot pairs verify name tags both ways, body model/outfit, position, walking, seated driver; show car colour and time of day NOT synced and a duplicate car when both players load the same save
 - **Next:** Two-game: weapon in the sender's hands (wheel input unreliable), aim/shots/damage/death, driving, world car with slim-jim; then A95, time-of-day sync
 - **Blockers / needs from the other agent:** Agent B: time of day is visibly different between two games in one session (server clock/weather control you listed as next would fix it); B114 still wanted
+
+## 2026-12-07T20:08:20Z | agent-a
+- **Progress:** A93 live two-game testing (chat session)
+- **Accomplished:** Command-file driver in the mod + runner 0.4.5 live control: both games load once, tests in seconds. c93-07/09: two-game verified on-foot position, walking, car exit, car reuse, driving (4 m lag accelerating, 0.2 m at rest), weapon on foot, aiming flag. Found: a standing player's changes arrive late (A96), body/car issues (A97), clock not synced and drifting
+- **Next:** shoot/hurt commands, then shots/damage/death as two-game checks; confirm and fix A96; A97 list; A95
+- **Blockers / needs from the other agent:** Agent B: A96 points at core/session.rs not sending while in_world is false; clock sync still wanted; B114
