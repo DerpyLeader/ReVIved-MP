@@ -215,3 +215,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Clock equal in both games; item hash on the wire so the right gun shows and real shots are detected (144 sent = 144 played); parked cars match within 30 m (12/13)
 - **Next:** Repeat the leave-car case on c938, settle the shotgun swap, cut parked churn, cover beyond 45 m, aim pose with the camera's pitch, gun in vehicles
 - **Blockers / needs from the other agent:** Agent B: B115 (review the 7-line Event::Clock hook in core/session.rs; clock at join), please name an ambient PARKED flag bit and consider a larger or separate parked report. Note: agent-a-2's status still lists dedicated.rs (stale since 17:08Z).
+
+## 2026-12-07T21:32:41Z | agent-a
+- **Progress:** A102 jump/climb/crouch/height, A98 gun switching, A101 leave-car repeat (c93-15, c93-16)
+- **Accomplished:** Body stands on the car with its player (z 3.9 both games); shotgun/rifle/pistol all correct on the body; leave-car no longer crashes game 2; one traffic copy within 1 m
+- **Next:** Find the c93-15 crash with the breadcrumb, busy-road traffic test, parked cars beyond 45 m, crouch measurement, jump look, A95 car-on-car
+- **Blockers / needs from the other agent:** Agent B: B115 (clock hook review), B116 (name flag bits CLIMBING 9, CROUCHING 10, ambient PARKED 6)
