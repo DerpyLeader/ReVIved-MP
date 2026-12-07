@@ -44,6 +44,10 @@ pub(super) struct Grey {
     saved: Option<(i32, f32, f32)>,
     paint_done: bool,
     watch_last: Option<Instant>,
+    give_listed: bool,
+    give_step: usize,
+    giving: Option<(u32, Instant)>,
+    give_check: Option<(u32, Instant)>,
     /// A long watch warp waiting for ground at the target: (target, first try).
     watch_travel: Option<(Vec3, Instant)>,
 }
@@ -164,6 +168,69 @@ impl World {
         true
     }
 
+    /// A93 (REVIVED_TEST_GIVE="hash@t,hash@t"): at probe time t, put that weapon into the local
+    /// player's inventory and draw it, the way bodies are armed (A78). Logs what the game then holds.
+    fn give_test(&mut self, local: usize, t: f32) {
+        static PLAN: OnceLock<Vec<(u32, f32)>> = OnceLock::new();
+        let plan = PLAN.get_or_init(|| {
+            std::env::var("REVIVED_TEST_GIVE")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|e| {
+                    let (h, at) = e.trim().split_once('@')?;
+                    Some((u32::from_str_radix(h.trim_start_matches("0x"), 16).ok()?, at.parse().ok()?))
+                })
+                .collect()
+        });
+        if plan.is_empty() {
+            return;
+        }
+        unsafe {
+            if !self.grey.give_listed {
+                self.grey.give_listed = true;
+                let names: Vec<String> = engine::weapon_items()
+                    .iter()
+                    .filter_map(|e| engine::text(e.name_label).map(|n| format!("{:08x}:{n}", e.hash)))
+                    .collect();
+                for chunk in names.chunks(45) {
+                    self.grey.log.push(format!("grey give: weapons {}", chunk.join(", ")));
+                }
+            }
+            let step = self.grey.give_step;
+            if let Some((hash, pending)) = self.grey.giving {
+                let inv = engine::inventory(local);
+                let item = if inv == 0 { 0 } else { engine::find_item(inv, hash) };
+                if item != 0 {
+                    if engine::weapons_enabled(local) == Some(false) {
+                        engine::enable_weapons(local);
+                    }
+                    let drawn = engine::draw_item(local, item);
+                    self.grey.giving = None;
+                    self.grey.give_check = Some((hash, Instant::now()));
+                    self.grey.log.push(format!("grey give: t={t:.0}s {hash:08x} in the inventory after {:.1} s, draw={drawn}", pending.elapsed().as_secs_f32()));
+                } else if pending.elapsed() > Duration::from_secs(6) {
+                    self.grey.giving = None;
+                    self.grey.log.push(format!("grey give: t={t:.0}s {hash:08x} never appeared in the inventory (6 s)"));
+                }
+            } else if let Some((hash, at)) = self.grey.give_check.filter(|(_, at)| at.elapsed() >= Duration::from_secs(4)) {
+                let _ = at;
+                self.grey.give_check = None;
+                self.grey.log.push(format!("grey give: {hash:08x} 4 s later the local player holds {:#x}", engine::held_weapon(local) as u64 & 0x1_ffff_ffff));
+            } else if let Some(&(hash, at)) = plan.get(step).filter(|(_, at)| t >= *at) {
+                let _ = at;
+                self.grey.give_step += 1;
+                let inv = engine::inventory(local);
+                let known = engine::weapon_exists(hash);
+                let had = inv != 0 && engine::find_item(inv, hash) != 0;
+                let given = inv != 0 && (had || engine::give_items(inv, hash, 1));
+                self.grey.log.push(format!("grey give: t={t:.0}s {hash:08x} known={known} had={had} give={given} holding={:#x}", engine::held_weapon(local) as u64 & 0x1_ffff_ffff));
+                if given {
+                    self.grey.giving = Some((hash, Instant::now()));
+                }
+            }
+        }
+    }
+
     pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>, peers: &[(u8, String, Vec3)]) {
         // A91 (opt-in, REVIVED_AIM_TASK=1): the handler the body loop uses while a player aims.
         static AIM_TASK: OnceLock<bool> = OnceLock::new();
@@ -176,12 +243,17 @@ impl World {
         if mode.is_empty() {
             return;
         }
-        let Some(t) = since.map(|s| s.elapsed().as_secs_f32()) else {
+        // Probe time runs from the first interactive frame and does not reset: cutscene-like pauses reset
+        // `since` and cost a93-06 its later phases. Nothing is done while the game is not interactive.
+        static FIRST: OnceLock<Instant> = OnceLock::new();
+        if since.is_none() {
             if let Ok(mut a) = AIM.lock() {
                 *a = None;
             }
             return;
-        };
+        }
+        let t = FIRST.get_or_init(Instant::now).elapsed().as_secs_f32();
+        self.give_test(local, t);
         let watching = self.watch(local, t, peers);
         let sample = self.grey.last.is_none_or(|l| l.elapsed() >= Duration::from_secs(6));
         if sample {
