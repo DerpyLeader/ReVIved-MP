@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A93 viewer: every-tick long warp in the watch step, job a93-04
-touching: client/src/game/grey.rs tools/runner/jobs/ tasks/a93-runner-viewer-jobs-confirm-6a55.md
-updated: 2026-12-07T18:37:55Z
+doing: A93 c93-01: non-resetting probe clock, local give-weapon test, runner 0.3.13 on the PC
+touching: client/src/game/grey.rs client/src/game/dedicated.rs tools/runner/ docs/findings/a93-viewer-tests.md
+updated: 2026-12-07T18:55:09Z
