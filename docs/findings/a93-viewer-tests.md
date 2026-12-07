@@ -184,3 +184,22 @@ it stays **unverified** until a run shows `in_world=false` under `strict on` and
 
 Command notes: `enter_car` (SET_PED_INTO_VEHICLE) seated the player from 8.7 m in c93-09 and not from 7.2 m here;
 `kill` works; `strict on|off` switches the old and new in_world rule at run time.
+
+### A99: on-foot body correction, checked in c93-11 (DLL revived-0.0.49-c935, 20:27-20:29Z)
+The tester's clue: pausing and unpausing "resyncs", and a standing player is seen walking around. Cause in the code:
+an on-foot body was only ever given a nav task when more than 0.45 m from its goal. Nothing put a stuck body back,
+and a body close to its goal had no task, so the game's ped AI moved it. Pausing rebuilds the bodies, hence the resync.
+
+Fix (`dedicated.rs`, on by default, `REVIVED_FOOT_SYNC=0` turns it off): snap the body to its player when it stays
+too far for too long, hold a standing player's body with `TASK_STAND_STILL` and the player's heading, and force the
+aim heading only when the body is within 1 m.
+
+| Case | Before (c93-09/10) | With the fix (c93-11, `err` in the other game's reports) |
+|---|---|---|
+| Player standing still, 21 s | body wandered; 3.6 m off while aiming, 10-14 m off for 20 s | **0.1 m in all 7 samples** |
+| Player walking at 1.5-1.9 m/s | about 2 m behind | 1.3-2.3 m behind (normal following) |
+| Player drifting at ~0.5 m/s after a walk | | 1.2-2.3 m off and not closing in 7 s: the first thresholds (1.5 m standing / 3.5 m moving) missed this |
+
+Tuned after this run (in the tree, **not yet re-run**): allowed distance = 1.2 m + the player's speed; over that
+for 2 s, or over 8 m at once, snaps the body. 6 snaps in 70 s were counted with the first thresholds; the tune
+should mean fewer visible jumps when a player stops and no body left 2 m short.

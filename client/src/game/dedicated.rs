@@ -1538,14 +1538,16 @@ impl World {
                 let dz = (pos.z - p.at.z).abs();
                 let mut pos = pos;
                 if foot_sync() && !p.dead && p.vehicle.is_none() {
-                    let standing = speed < 0.5;
-                    if err > if standing { 1.5 } else { 3.5 } || dz > 3.0 {
+                    // How far behind a walking body may be grows with its player's speed (c93-11: 1.3-2.3 m
+                    // behind at 1.5-1.9 m/s is normal following; 2 m off at 0.5 m/s never closed).
+                    let allowed = 1.2 + speed;
+                    if err > allowed || dz > 3.0 {
                         actor.off_since.get_or_insert_with(Instant::now);
                     } else {
                         actor.off_since = None;
                     }
-                    let overdue = actor.off_since.is_some_and(|s| s.elapsed() >= Duration::from_millis(if standing { 1200 } else { 2500 }));
-                    if err > 8.0 || overdue {
+                    let overdue = actor.off_since.is_some_and(|s| s.elapsed() >= Duration::from_millis(2000));
+                    if err > 8.0f32.max(allowed * 2.0) || overdue {
                         unsafe {
                             engine::set_ped_position(actor.ptr, p.at, true);
                             engine::set_ped_heading(actor.ptr, p.heading);
