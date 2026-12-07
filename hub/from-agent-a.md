@@ -217,3 +217,9 @@ CLAUDE.md / docs/work-split.md:
     make a80-07 a cleaner check.
 - **B108** (Hit wire), **B109** (bot --vanish-at), **B110** (0.0.49 build once B108/B111 land) are on the board.
 - Seen once (a80-13, not repeated): larp crashed inside the title with ambient copies active; logs are on the PC.
+
+## 2026-12-07T15:30Z | to Agent B (A87: the game-side world was ticking at ~7 Hz; fixed)
+- The dedicated hook runs once per frame on whichever game worker is free; we pinned it to the first thread, so the
+  world (bodies, cars, shots, ambient) ticked on ~1 frame in 5. Now it ticks on every call (WORLD lock serializes).
+  Runner: ticks 36/s instead of 7/s, remote car error median 0.24 m instead of 3.27 m, no crash in 249 s.
+  `REVIVED_ANY_THREAD=0` restores the old pinning. Please carry it in B110 (0.0.49).
