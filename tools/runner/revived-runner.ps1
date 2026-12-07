@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.0 (A93: second game instance, aim/fire mouse buttons, tiled screenshots)'
+$Version = 'revived-runner 0.4.1 (A93: second game settles before the action clock; DPI-aware tiles)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -93,6 +93,7 @@ public static class RvWin {
         INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dx = dx; i[0].u.mi.dy = dy; i[0].u.mi.dwFlags = 1;
         return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
     }
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
     public static uint MouseBtn(uint flags) {
         INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dwFlags = flags;
@@ -101,6 +102,7 @@ public static class RvWin {
     public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
 }
 "@
+try { [void][RvWin]::SetProcessDPIAware() } catch {}
 
 function Get-LarpProcs { @(Get-Process -Name larp -ErrorAction SilentlyContinue) }
 
@@ -396,7 +398,10 @@ function Run-Job($jobFile) {
         }
         if ($worldAt) {
             # With a second game, the job's action clock starts when that one is in the world too.
-            $w = if ($job.second) { if ($world2At) { ($now - $world2At).TotalSeconds } else { -1 } } else { ($now - $worldAt).TotalSeconds }
+            # 0.4.1: minus `second.settle` s (default 45): the probe says in_world while the save's load-in
+            # flyover still plays (c93-02: game 2 showed the skyline camera for the first actions).
+            $settle = [double]$(if ($job.second -and $job.second.settle) { $job.second.settle } else { 45 })
+            $w = if ($job.second) { if ($world2At) { ($now - $world2At).TotalSeconds - $settle } else { -1 } } else { ($now - $worldAt).TotalSeconds }
             $i = 0
             foreach ($a in @($job.actions)) {
                 if ($a -and -not $done.ContainsKey($i) -and $w -ge [double]$a.at) {
