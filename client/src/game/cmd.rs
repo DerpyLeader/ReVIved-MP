@@ -34,6 +34,11 @@ const N_GET_IS_TASK_ACTIVE: u64 = 0x3855_BEAA_4F89_FCCE;
 /// A99 counters: bodies snapped back to their player, stand-still holds issued.
 pub(super) static FOOT_SNAPS: AtomicU64 = AtomicU64::new(0);
 pub(super) static FOOT_HOLDS: AtomicU64 = AtomicU64::new(0);
+/// A102/A98 counters.
+pub(super) static JUMPS: AtomicU64 = AtomicU64::new(0);
+pub(super) static CLIMBS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HEIGHT_FIXES: AtomicU64 = AtomicU64::new(0);
+pub(super) static ARM_RETRIES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub(super) struct Cmd {
@@ -230,6 +235,36 @@ impl World {
                     set_health(local, 0.0);
                     "health set to 0".into()
                 }
+                "jump" | "climb" => match self.native(if verb == "jump" { N_TASK_JUMP } else { N_TASK_CLIMB }) {
+                    Some(n) => {
+                        cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))).bool(false), 0);
+                        "task given to the local player".into()
+                    }
+                    None => "native missing".into(),
+                },
+                "up" => {
+                    // Put the local player M metres up (default 1.2) and a little forward: onto what is there.
+                    if a == Some("car") {
+                        // Onto the roof of the nearest vehicle within 15 m.
+                        let me = engine::position(local);
+                        let near = engine::Pool::Vehicles.live().into_iter().map(|c| (engine::position(c).distance(me), c)).filter(|(d, _)| *d < 15.0).min_by(|x, y| x.0.total_cmp(&y.0));
+                        match near {
+                            Some((d, c)) => {
+                                let at = engine::position(c);
+                                engine::set_ped_position(local, Vec3::new(at.x, at.y, at.z + 1.6), true);
+                                self.cmd.log.push(format!("cmd: {line} -> onto {:08x} {d:.1} m away", engine::model_of(c) as u32));
+                            }
+                            None => self.cmd.log.push(format!("cmd: {line} -> no vehicle within 15 m")),
+                        }
+                        return;
+                    }
+                    let m = a.and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.2);
+                    let at = engine::position(local);
+                    let h = engine::heading(local);
+                    let fwd = b.and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                    engine::set_ped_position(local, Vec3::new(at.x - h.sin() * fwd, at.y + h.cos() * fwd, at.z + m), true);
+                    format!("moved up {m} m, forward {fwd} m")
+                }
                 "shoot" => {
                     // A synthetic shot event (transport + display on the other side); real shots come from
                     // the runner's live `fire` line, which clicks the mouse.
@@ -336,6 +371,16 @@ impl World {
             self.park_gone,
             INFO_NOTE.lock().map(|n| n.clone()).unwrap_or_default(),
         ));
+        let lw = crate::game::LOCAL_WEAPON.load(Relaxed);
+        s.push_str(&format!(
+            " move=[jump={} climb={} duck={}] body_fx=[jumps={} climbs={} height_fixes={} arm_retries={}]",
+            lw >> 33 & 1, lw >> 34 & 1, lw >> 35 & 1,
+            JUMPS.load(Relaxed), CLIMBS.load(Relaxed), HEIGHT_FIXES.load(Relaxed), ARM_RETRIES.load(Relaxed),
+        ));
+        for p in peers {
+            s.push_str(&format!(" net_move[{}]=[jump={} climb={} duck={} pinned={}]", p.name, p.jumping as u8, p.climbing as u8, p.crouching as u8,
+                self.actors.get(&p.id).is_some_and(|a| a.pinned) as u8));
+        }
         for p in peers {
             let body = self.actors.get(&p.id).map(|a| (a.ptr, a.weapon_shown));
             let car = self.cars.get(&p.id).map(|c| (c.model, c.seated, c.adopted));

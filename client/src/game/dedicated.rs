@@ -44,6 +44,10 @@ struct Peer {
     weapon: u32,
     #[allow(dead_code)] // A78: used once B103 brings shots (aim pose)
     aiming: bool,
+    /// A102: jumping, climbing or vaulting, crouched.
+    jumping: bool,
+    climbing: bool,
+    crouching: bool,
     /// The vehicle the remote player is in, if any (A70).
     vehicle: Option<revived_proto::VehicleState>,
     /// No fresh state from this player for longer than the extrapolation limit (lost link or a
@@ -105,6 +109,9 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     vehicle,
                     weapon: v.state.weapon,
                     aiming: v.state.has(revived_proto::flags::AIMING),
+                    jumping: v.state.has(revived_proto::flags::JUMPING),
+                    climbing: v.state.has(FLAG_CLIMBING),
+                    crouching: v.state.has(FLAG_CROUCHING),
                     tag: None,
                     behind_x: None,
                     dist: f32::NAN,
@@ -352,6 +359,15 @@ struct Actor {
     /// A99: since when the body has been too far from its player; when it was last told to stand still.
     off_since: Option<Instant>,
     held: Option<Instant>,
+    /// A102: since when the body's height is off; last height fix; pinned at the player's spot; flag edges.
+    high_since: Option<Instant>,
+    high_fixed: Option<Instant>,
+    pinned: bool,
+    was_jump: bool,
+    was_climb: bool,
+    /// A98: when the body's gun was last checked against what it should hold, and retries made.
+    arm_check: Option<Instant>,
+    arm_retries: u8,
 }
 
 impl Actor {
@@ -1079,7 +1095,16 @@ impl World {
             // given that), so the other side shows the right gun and our ammo is found for shot detection.
             let held = unsafe { held_item(local) };
             let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
-            super::LOCAL_WEAPON.store(1u64 << 63 | (aiming as u64) << 32 | held as u64, Relaxed);
+            // A102: jumping, climbing/vaulting, crouched (bits 33..35; real.rs turns them into state flags).
+            let me_h = Handle(unsafe { engine::script_handle(local) });
+            let ask = |w: &mut World, hash: u64| w.native(hash).is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(me_h), 1).bool() });
+            let jumping = ask(self, N_IS_PED_JUMPING);
+            let climbing = ask(self, N_IS_PED_CLIMBING) || ask(self, N_IS_PED_VAULTING);
+            let ducking = ask(self, N_IS_PED_DUCKING);
+            super::LOCAL_WEAPON.store(
+                1u64 << 63 | (ducking as u64) << 35 | (climbing as u64) << 34 | (jumping as u64) << 33 | (aiming as u64) << 32 | held as u64,
+                Relaxed,
+            );
             // A78/B103: a drop in the held weapon's ammo is a shot we fired.
             // The command takes the item's 16-byte inventory key by pointer, not the weapon hash
             // (passing the hash crashed the game the moment a gun was drawn, 0.0.41-0.0.43).
@@ -1348,6 +1373,7 @@ impl World {
             }
         }
         let n_stand_still = self.native(N_TASK_STAND_STILL);
+        let (n_jump, n_climb, n_duck) = (self.native(N_TASK_JUMP), self.native(N_TASK_CLIMB), self.native(N_TASK_DUCK));
         for p in peers.iter_mut() {
             p.tag = None;
             if !local_ok {
@@ -1396,6 +1422,13 @@ impl World {
                             origin: p.at,
                             last_goal: None,
                             off_since: None,
+                            high_since: None,
+                            high_fixed: None,
+                            pinned: false,
+                            was_jump: false,
+                            was_climb: false,
+                            arm_check: None,
+                            arm_retries: 0,
                             held: None,
                             dressed: false,
                             killed: None,
@@ -1441,9 +1474,37 @@ impl World {
                 actor.dress();
                 if actor.live() && actor.dressed && p.vehicle.is_none() {
                     match unsafe { arm(actor, p.weapon) } {
-                        Arm::Drawn => self.weapons_drawn += 1,
+                        Arm::Drawn => {
+                            self.weapons_drawn += 1;
+                            actor.arm_check = Some(Instant::now());
+                            actor.arm_retries = 0;
+                        }
                         Arm::Unknown => self.weapons_unknown += 1,
-                        Arm::Waiting | Arm::Same => {}
+                        Arm::Waiting => {}
+                        // A98 (c93-14: the body still held the rifle 6 s after its player took the shotgun):
+                        // check what the body really holds every 1.5 s and ask again, up to 6 times.
+                        Arm::Same => {
+                            let want = actor.weapon_shown;
+                            if want != 0 && engine::weapon_exists(want) && actor.arm_check.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
+                                actor.arm_check = Some(Instant::now());
+                                let have = unsafe { held_item(actor.ptr) };
+                                if have == want {
+                                    actor.arm_retries = 0;
+                                } else if actor.arm_retries < 6 {
+                                    actor.arm_retries += 1;
+                                    cmd_file::ARM_RETRIES.fetch_add(1, Relaxed);
+                                    unsafe {
+                                        let body = Handle(engine::script_handle(actor.ptr));
+                                        cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(body).u32(want).bool(true), 0);
+                                        let inv = engine::inventory(actor.ptr);
+                                        let item = if inv == 0 { 0 } else { engine::find_item(inv, want) };
+                                        if item != 0 {
+                                            engine::draw_item(actor.ptr, item);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 // Test hook: hurt this body as if our shot did (marks our last shot as now).
@@ -1564,6 +1625,56 @@ impl World {
                 let dz = (pos.z - p.at.z).abs();
                 let mut pos = pos;
                 if foot_sync() && !p.dead && p.vehicle.is_none() {
+                    // A102: jumps and climbs play on the body when the player's flag rises; a body that ends
+                    // up at another height than its player (they stand on a car, a wall, a roof) is put there.
+                    let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
+                    if p.jumping && !actor.was_jump {
+                        if let Some(n) = n_jump {
+                            unsafe { cmd::invoke(n, Args::new().handle(handle).bool(false), 0) };
+                            cmd_file::JUMPS.fetch_add(1, Relaxed);
+                        }
+                        actor.held = None;
+                        actor.last_goal = None;
+                    }
+                    if p.climbing && !actor.was_climb {
+                        if let Some(n) = n_climb {
+                            unsafe { cmd::invoke(n, Args::new().handle(handle).bool(false), 0) };
+                            cmd_file::CLIMBS.fetch_add(1, Relaxed);
+                        }
+                        actor.held = None;
+                        actor.last_goal = None;
+                    }
+                    actor.was_jump = p.jumping;
+                    actor.was_climb = p.climbing;
+                    let airborne = p.jumping || p.climbing || p.velocity[2].abs() > 1.5;
+                    if airborne || speed > 0.5 {
+                        actor.pinned = false;
+                    }
+                    if !airborne && dz > 0.45 && err < 3.0 {
+                        actor.high_since.get_or_insert_with(Instant::now);
+                    } else {
+                        actor.high_since = None;
+                    }
+                    let fix = actor.high_since.is_some_and(|s| s.elapsed() >= Duration::from_millis(400));
+                    if fix || (actor.pinned && (dz > 0.15 || err > 0.3)) {
+                        if fix {
+                            // Twice within 2 s: nothing holds the body up here (the thing they stand on isn't
+                            // in this game, or not at that spot), so keep it at their spot while they stand.
+                            actor.pinned = actor.high_fixed.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) && speed <= 0.5;
+                            actor.high_fixed = Some(Instant::now());
+                            cmd_file::HEIGHT_FIXES.fetch_add(1, Relaxed);
+                        }
+                        unsafe {
+                            engine::set_ped_position(actor.ptr, p.at, true);
+                            engine::set_ped_heading(actor.ptr, p.heading);
+                        }
+                        pos = p.at;
+                        actor.last_goal = None;
+                        actor.high_since = None;
+                        actor.off_since = None;
+                        actor.held = None;
+                    }
+                    let dz = (pos.z - p.at.z).abs();
                     // How far behind a walking body may be grows with its player's speed (c93-11: 1.3-2.3 m
                     // behind at 1.5-1.9 m/s is normal following; 2 m off at 0.5 m/s never closed).
                     let allowed = 1.2 + speed;
@@ -1587,7 +1698,8 @@ impl World {
                     let err = (pos.x - p.at.x).hypot(pos.y - p.at.y);
                     if speed < 0.3 && err <= 0.6 {
                         if actor.held.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
-                            if let Some(n) = n_stand_still {
+                            // A102: a crouched player's body ducks instead of standing.
+                            if let Some(n) = if p.crouching { n_duck.or(n_stand_still) } else { n_stand_still } {
                                 let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
                                 unsafe { cmd::invoke(n, Args::new().handle(handle).i32(2600), 0) };
                                 cmd_file::FOOT_HOLDS.fetch_add(1, Relaxed);
@@ -2025,6 +2137,13 @@ impl World {
                         origin: at,
                         last_goal: None,
                         off_since: None,
+                            high_since: None,
+                            high_fixed: None,
+                            pinned: false,
+                            was_jump: false,
+                            was_climb: false,
+                            arm_check: None,
+                            arm_retries: 0,
                         held: None,
                         dressed: false,
                         killed: None,
@@ -2977,6 +3096,17 @@ fn item_of_info(info_hash: u32) -> Option<u32> {
 }
 pub(super) static INFO_NOTE: Mutex<String> = Mutex::new(String::new());
 
+/// A102: state flag bits used until the protocol names them (B116).
+pub(crate) const FLAG_CLIMBING: u16 = 1 << 9;
+pub(crate) const FLAG_CROUCHING: u16 = 1 << 10;
+const N_IS_PED_JUMPING: u64 = 0xFF5F_4068_3125_43A6;
+const N_IS_PED_CLIMBING: u64 = 0xB740_19DC_AC17_34B0;
+const N_IS_PED_VAULTING: u64 = 0x0A8C_F4A1_EE83_8F2E;
+const N_IS_PED_DUCKING: u64 = 0x4A3A_1814_99F7_9EF6;
+pub(super) const N_TASK_JUMP: u64 = 0xFB1F_984E_F51B_F79E;
+pub(super) const N_TASK_CLIMB: u64 = 0xBCAE_ED0E_7626_033D;
+const N_TASK_DUCK: u64 = 0x6794_53DC_5EB4_A040;
+
 /// A101: parked cars are part of ambient sync (`REVIVED_AMBIENT_PARKED=0` turns that off). The flag bit is
 /// ours until the protocol names it (B116).
 const AMB_PARKED: u8 = 1 << 6;
@@ -3104,6 +3234,9 @@ unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
             if engine::weapons_enabled(actor.ptr) == Some(false) {
                 engine::enable_weapons(actor.ptr);
             }
+            // Both ways of drawing: the script's current-weapon call and the equip request (c93: the local
+            // player needed both).
+            cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u32(want).bool(true), 0);
             engine::draw_item(actor.ptr, item);
             actor.arming = None;
             actor.weapon_shown = want;
