@@ -151,6 +151,11 @@ fn nlerp_quat(a: [f32; 4], b: [f32; 4], t: f64) -> [f32; 4] {
 /// Continuous fields blend; discrete ones (flags, model, move mode, ...) come from the older
 /// snapshot until the newer one is reached. A vehicle part blends only if both sides have one.
 fn lerp_state(a: &PlayerState, b: &PlayerState, t: f64) -> PlayerState {
+    // A respawn starts a new trajectory. Keep the last corpse state until its
+    // replacement reaches the render clock, even if the spawn is across town.
+    if a.has(revived_proto::flags::DEAD) && !b.has(revived_proto::flags::DEAD) {
+        return *a;
+    }
     let mut s = *a;
     s.pos = lerp3_f64(a.pos, b.pos, t);
     s.heading = lerp_angle(a.heading, b.heading, t);
@@ -249,6 +254,23 @@ mod tests {
         let mid = lerp_angle(a, b, 0.5);
         assert!((mid.abs() - std::f32::consts::PI).abs() < 1e-5, "mid = {mid}");
         assert!((lerp_angle(0.1, 0.3, 0.5) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn distant_respawn_starts_at_the_first_live_snapshot() {
+        let mut buffer = InterpBuffer::new();
+        let mut corpse = at(0.0, 0.0);
+        corpse.set(revived_proto::flags::DEAD, true);
+        let respawn = at(1000.0, 0.0);
+        buffer.push(1_000_000, corpse);
+        buffer.push(1_050_000, respawn);
+        let delay = buffer.delay_us;
+        let (before, _) = buffer.sample(1_025_000 + delay).unwrap();
+        assert!(before.has(revived_proto::flags::DEAD));
+        assert_eq!(before.pos, corpse.pos);
+        let (after, _) = buffer.sample(1_050_000 + delay).unwrap();
+        assert!(!after.has(revived_proto::flags::DEAD));
+        assert_eq!(after.pos, respawn.pos);
     }
 
     #[test]
