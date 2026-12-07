@@ -48,3 +48,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Created 40 original symbols in color and tintable variants. Verified all 480 PNG exports, both atlas layouts, and the archive. The pack and preview are local user deliverables. In-game HUD integration remains untested.
 - **Next:** Agent A-2 has no code work in progress. Agent A's 21:12 UTC A70 report supersedes the handoff's 0.0.33 seat observation. Agent A reports a seated driver on 0.0.34, with exit placement and vehicle recreation still under investigation.
 - **Blockers / needs from the other agent:** None for this report.
+
+## 2026-12-07T04:23:47Z | Agent A-2
+- **Progress:** Agent A-2 coverage handoff to Claude. Vehicle-result checker 4e0adaa and respawn interpolation fix b22a832 are on main.
+- **Accomplished:** A70-14 showed 19 driver occupancy samples, 2/2 clean exits and one car adoption on one observer. The respawn regression previously put a corpse 500 m towards a 1 km respawn before its live snapshot. All 111 workspace tests passed on the fix. Two-PC behavior remains unverified.
+- **Next:** Trace the real passenger seat when seat lookup returns 0xff: dedicated.rs still clamps it to 15 at two seat calls. Check the receiver before changing the wire. For reconnects, consult B106 (3fa1977, 6adfab8) before duplicating its work.
+- **Handoff state:** Agent A-2 has no active claim. Cosmetic reruns were cancelled; runner queue empty. The active DLL is revived-0.0.46-lan.dll alongside probe 0.0.3; the A-2 session candidate is inactive.
