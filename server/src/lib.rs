@@ -54,6 +54,10 @@ struct Player {
     hits: combat::Bucket,
     /// B102: their last outfit (A77), handed to players who join later.
     outfit: Option<Vec<[u32; 2]>>,
+    /// B106: who else was in when this session started. A resent Welcome (the first was lost) lists
+    /// these, not today's roster: Join/Leave since then are already queued on the same session, so the
+    /// current roster plus those events would announce some players twice.
+    roster: Vec<(u8, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,8 +276,10 @@ impl Server {
                     let session = self.new_session();
                     let mut conn = Connection::new(session);
                     self.queue_outfits(&mut conn, id);
+                    let roster = self.roster_for(id);
                     let pl = self.players.get_mut(&id).unwrap();
                     pl.conn = conn;
+                    pl.roster = roster;
                 }
                 let pl = self.players.get_mut(&id).unwrap();
                 pl.salt = joined_salt;
@@ -323,7 +329,8 @@ impl Server {
             conn.send_event(Event::AmbientHost { id: self.ambient.host() });
         }
         self.broadcast(Event::Join { id, name: name.clone() }, None);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None });
+        let roster = self.roster_for(id);
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster });
         self.by_addr.insert(from, id);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));
@@ -348,9 +355,13 @@ impl Server {
         }
     }
 
+    fn roster_for(&self, id: u8) -> Vec<(u8, String)> {
+        self.players.values().filter(|p| p.id != id).map(|p| (p.id, p.name.clone())).collect()
+    }
+
     fn welcome(&mut self, id: u8, now_us: u64) -> (Packet, SocketAddr) {
-        let players = self.players.values().filter(|p| p.id != id).map(|p| (p.id, p.name.clone())).collect();
         let pl = self.players.get_mut(&id).unwrap();
+        let players = pl.roster.clone();
         let p = pl.conn.build(Message::Welcome { player_id: id, tick_rate: TICK_RATE, server_time_us: now_us, players });
         (p, pl.addr)
     }

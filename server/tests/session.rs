@@ -724,3 +724,27 @@ fn crashed_client_restarting_under_its_name_replaces_its_old_self() {
     w.run(5);
     assert!(matches!(w.clients[n].link.state(), LinkState::Refused { .. }));
 }
+
+/// B106 (soak, every link lossy): alice's Welcome is lost, bob joins, alice's resent Hello gets the Welcome
+/// again. It must list the players as of her session's start, since bob's Join is already queued on that
+/// session: listing bob too announced him twice.
+#[test]
+fn a_resent_welcome_does_not_announce_later_joiners_twice() {
+    let mut w = World::new(Config::default());
+    let a = w.add(cfg("alice", ""));
+    w.clients[a].cut = true; // the server hears alice's Hello, but she hears nothing back
+    let hello = w.clients[a].link.poll(w.now).0.remove(0);
+    let from = w.clients[a].addr;
+    w.clients[a].cut = false;
+    for (_, _) in w.server.handle(hello, from, w.now) {} // Welcome dropped
+    assert_eq!(w.server.player_count(), 1);
+    w.add(cfg("bob", ""));
+    w.run(30); // alice resends Hello, gets the Welcome and then bob's Join
+    let roster = w.clients[a].events.iter().find_map(|e| match e {
+        LinkEvent::Joined { players, .. } => Some(players.clone()),
+        _ => None,
+    });
+    let joins = w.clients[a].events.iter().filter(|e| matches!(e, LinkEvent::Event(Event::Join { id: 2, .. }))).count();
+    let listed = roster.expect("alice joined").iter().filter(|(id, _)| *id == 2).count();
+    assert_eq!(joins + listed, 1, "bob announced once, by Welcome or by Join");
+}
