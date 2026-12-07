@@ -157,9 +157,19 @@ impl World {
                 },
                 "enter_car" => {
                     let here = engine::position(local);
+                    // `enter_car other`: the nearest empty car that is neither ours nor a player's (a world car).
+                    let other = a == Some("other");
+                    let skip: Vec<usize> = if other {
+                        let peds = engine::Pool::Peds.live();
+                        let used: Vec<usize> = peds.iter().filter_map(|p| engine::ped_vehicle(*p)).collect();
+                        self.local_cars.iter().copied().chain(self.cars.values().map(|c| c.ptr)).chain(self.parked.iter().map(|c| c.ptr)).chain(used).collect()
+                    } else {
+                        Vec::new()
+                    };
                     let nearest = engine::Pool::Vehicles
                         .live()
                         .into_iter()
+                        .filter(|c| !skip.contains(c))
                         .map(|c| (engine::position(c).distance(here), c))
                         .min_by(|x, y| x.0.total_cmp(&y.0));
                     match (nearest, self.native(N_SET_PED_INTO_VEHICLE)) {
@@ -228,6 +238,26 @@ impl World {
                     }
                     _ => "bad time or native missing".into(),
                 },
+                "traffic" => {
+                    // Host: what it sent last. Guest: every traffic copy's distance from where the host says it is.
+                    let errs: Vec<(f32, f32)> = self
+                        .amb_cars
+                        .values()
+                        .filter(|(c, _, _)| c.live())
+                        .map(|(c, e, _)| {
+                            let at = engine::position(c.ptr);
+                            ((at.x - e.pos[0] as f32).hypot(at.y - e.pos[1] as f32), e.vel[0].hypot(e.vel[1]))
+                        })
+                        .collect();
+                    let mean = if errs.is_empty() { 0.0 } else { errs.iter().map(|e| e.0).sum::<f32>() / errs.len() as f32 };
+                    let max = errs.iter().map(|e| e.0).fold(0.0f32, f32::max);
+                    let list: Vec<String> = errs.iter().map(|(e, v)| format!("{e:.1}m@{v:.0}mps")).collect();
+                    self.cmd.log.push(format!(
+                        "traffic: label={} copies={} mean_err={mean:.2} max_err={max:.2} [{}] made={} gone={} warps={} parked_have={} spot_cleared={} host_seen=[{}]",
+                        a.unwrap_or("-"), errs.len(), list.join(" "), self.amb_made, self.amb_gone, self.amb_warps, self.amb_parked.len(), self.spot_cleared, self.ambient_seen
+                    ));
+                    "logged".into()
+                }
                 "footvel" => {
                     let on = a == Some("on");
                     FOOT_VEL.store(on as u32, Relaxed);
@@ -331,7 +361,7 @@ impl World {
                         .collect();
                     v.sort_by(|x, y| x.0.total_cmp(&y.0));
                     let n = v.len();
-                    let list: Vec<String> = v.into_iter().take(24).map(|x| x.1).collect();
+                    let list: Vec<String> = v.into_iter().take(90).map(|x| x.1).collect();
                     self.cmd.log.push(format!("cars: label={} n={n} within={r:.0}m {}", b.unwrap_or("-"), list.join(" ")));
                     format!("{n} vehicles")
                 }

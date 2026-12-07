@@ -600,6 +600,10 @@ struct World {
     park_gone: u64,
     park_clear_last: Option<Instant>,
     park_made_last: Option<Instant>,
+    /// A101 host: where the next report's window of parked cars starts.
+    park_cursor: usize,
+    /// A95: cars removed from the spot where a player's car was about to be made.
+    spot_cleared: u64,
     /// A101: vehicles the local player has been in (never cleared as "our own parked cars").
     local_cars: Vec<usize>,
     /// A80 receiver, peds (REVIVED_AMBIENT_PEDS=1, off by default: no outfit on the wire yet): by key
@@ -856,6 +860,25 @@ impl World {
                 return;
             }
             let Some(model_id) = self.models.vehicle(v.model, id, at) else { return };
+            // A95: nothing of ours may stand where their car goes (c93-16: a parked car of this game was
+            // tipped over by the copy made inside it). Empty, still cars within 3 m of the spot go first.
+            {
+                let mine = unsafe { engine::ped_vehicle(engine::local_ped()) };
+                let keep: Vec<usize> = self.cars.values().chain(self.parked.iter()).map(|c| c.ptr).chain(self.local_cars.iter().copied()).chain(mine).collect();
+                let peds = engine::Pool::Peds.live();
+                for c in engine::Pool::Vehicles.live() {
+                    if keep.contains(&c) || unsafe { engine::position(c) }.distance(at) > 3.0 {
+                        continue;
+                    }
+                    if peds.iter().any(|p| unsafe { engine::ped_vehicle(*p) } == Some(c)) {
+                        continue;
+                    }
+                    self.amb_parked.retain(|_, (k, _, _)| k.ptr != c);
+                    self.amb_cars.retain(|_, (k, _, _)| k.ptr != c);
+                    unsafe { engine::delete_vehicle(c) };
+                    self.spot_cleared += 1;
+                }
+            }
             let Some((ptr, params)) = engine::create_vehicle(model_id, at, heading) else {
                 self.detail = "game refused vehicle".into();
                 return;
@@ -2097,6 +2120,21 @@ impl World {
             }
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A101: parked cars never move, so they don't need every report. Traffic, drivers and walkers take
+        // up to max-16 places; the rest go to parked cars in turn (nearest first, a moving window), so all
+        // of them within 90 m reach the others every second or so instead of only the nearest ~30.
+        {
+            let (parked, mut rest): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, e)| e.kind == AmbientKind::Vehicle && e.flags & AMB_PARKED != 0);
+            rest.truncate(max.saturating_sub(16));
+            let room = max.saturating_sub(rest.len());
+            if !parked.is_empty() && room > 0 {
+                let start = self.park_cursor % parked.len();
+                let take = room.min(parked.len());
+                rest.extend((0..take).map(|i| parked[(start + i) % parked.len()]));
+                self.park_cursor = (start + take) % parked.len();
+            }
+            found = rest;
+        }
         self.amb_last_keys = found.iter().take(max).map(|(_, e)| (e.kind as u8, e.key)).collect();
         // A80/B111: the host sends each reported ped's outfit once (4 captures per scan at most).
         if send_outfits {
@@ -2374,7 +2412,7 @@ impl World {
                     slot.2 = now;
                     continue;
                 }
-                if self.amb_parked.len() >= 48 {
+                if self.amb_parked.len() >= 140 {
                     continue;
                 }
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
