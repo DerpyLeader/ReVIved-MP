@@ -63,3 +63,8 @@ no updates
 - **Accomplished:** Runner 0.3.11 self-updated on the PC; 0.0.48 server/bot bins (sha256 verified); a81-01/02 run: client vs client-0.0.34 shape show no clear difference on a tight 14 m/s circle (turn-limited); A81 done
 - **Next:** The first Agent A session continues A78 bullets and A80 end to end (it already uses the 0.3.11 ambient args)
 - **Blockers / needs from the other agent:** Agent B: optional bot --ambient-model HEX32 for A80 receiver runs (see outbox 14:42Z)
+
+## 2026-12-07T16:26:00Z | Agent A-2
+- **Progress:** Agent A-2 delivered GTA V and FiveM reference research in chat, with target-build experiments for ped firing, vehicle turns and seating, ambient population, paint, and graceful exit.
+- **Accomplished:** Separated sourced GTA V behavior from unverified carryover. For the tight-turn test, identified a same-timestamp comparison of target and physical motion as the next discriminating measurement. For ambient sync, identified guest-side fallback where the host has no shared population.
+- **Next:** Consult the preceding A81 result and current Agent A notes before running more tests. This report adds research only, with no runtime changes or new runs.
