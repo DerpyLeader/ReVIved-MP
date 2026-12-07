@@ -8,3 +8,5 @@ updated: 2026-12-07T20:39:22Z
 Requested by ChoccyMilk (chat, 2026-12-07): time sync. The server already broadcasts Event::Clock { minutes } every 30 s; the client dropped it. Game side: clock_sync() in dedicated.rs sets the title's clock (SET_CLOCK_TIME 0x04D21127C5AD3A60) when it is 2+ minutes from the server's, running the server clock on between events at the measured rate. REVIVED_CLOCK_SYNC=0 turns it off. Verify: two-game reports' clock= on both games match srv_clock.
 
 ## Notes
+
+- 2026-12-07 (chat session, c93-12..14): see docs/findings/a93-viewer-tests.md, section "gun type, clock, shots, parked cars". Builds c936-c938.

@@ -203,3 +203,44 @@ aim heading only when the body is within 1 m.
 Tuned after this run (in the tree, **not yet re-run**): allowed distance = 1.2 m + the player's speed; over that
 for 2 s, or over 8 m at once, snaps the body. 6 snaps in 70 s were counted with the first thresholds; the tune
 should mean fewer visible jumps when a player stops and no body left 2 m short.
+
+## 2026-12-07 evening: gun type, clock, shots, parked cars (c93-12, c93-13, c93-14; two real games)
+
+DLLs: c936 `31546dc1…950c`, c937 `022137d5…e09a`, c938 `72ce044b…0c04`. Runner 0.4.6 (live `fire NAME N [second]`).
+
+**Time of day (A100) — verified.** The server already sent `Event::Clock { minutes }` every 30 s and the client
+dropped it. Now the game side sets the title's clock when it is a minute or more from the server's (run on
+between events at the measured rate). Every paired report in c93-12 and c93-14 shows the same `clock=` in both
+games, within 0-2 minutes of `srv_clock` (c93-14: 14:35/14:35, 15:25/15:25, 15:31/15:31, 15:37/15:37, 15:44/15:44).
+The title's own clock barely advances in this save, so it is set about every 4 s (`clock_sets`). Core hook: B115.
+
+**Gun type (A98) — verified by numbers and one screenshot pair.** What the HUD/equip slot reports is not the
+item hash: the slot getter (0xC173E0) returns `[[slot_obj+0x28]+0x20]`, the weapon info's own hash (Pistol
+df1f5308, Assault Rifle 99099ecd, Shotgun 69cba836, Binoculars d5dc4865), and slot 1 is 0. The item hash a body
+can be given sits at `slot_obj+0x20` (slot_obj = fn 0xC17420(slots, 0)): df1f5308 -> 7f0243fe, 99099ecd ->
+a13bcf8e, 69cba836 -> e33bf980, d5dc4865 -> 362c337e. The sender now puts the item hash on the wire. In the other
+game the body's own slot then read df1f5308 with the pistol and 99099ecd with the rifle (before: always the
+stand-in pistol), and the screenshot pair shows a long gun in the body's hands. Not settled: the shotgun report
+still read the rifle's value on the body 6 s after the switch (it may need longer, or the swap between two long
+guns fails); binoculars arrive as item 362c337e and are shown as whatever that item is.
+
+**Shots — verified with real input.** The tester was playing game 1 during c93-14 (rifle and shotgun fire, 2
+stars, then killed). `shots_sent=144` in game 1 and `shots_played=144` in game 2; `net_dead=true` arrived. Shot
+detection only started working with the item hash: it looks the ammo up by item, and the old HUD value found
+none, so **no shot was ever sent from a real game before this build**. One screenshot shows the body with the
+gun raised (aim task on, `REVIVED_AIM_TASK=1`) and one shows a tracer from the zero-damage bullet.
+
+**Parked cars (A101) — verified in the inner area, one crash on the way.**
+- Baseline, no sync (c93-12, both players within 6 m of each other): parked cars differ between the two games.
+  Of the host's still cars within 30 m only a few have the same model at the same spot in the other game.
+- c937 (first version): the other game crashed about 1 s after the host player stepped out of their car; a
+  parked copy was made inside the car they had just left. c938 never places a copy within 5 m of a car a
+  player drives, left or has used, nor within 4 m of a player or body, and makes one car per 250 ms at most.
+  The exact repeat (host player leaves a car) has not been run on c938 yet.
+- c938 (c93-14): within 30 m, 12 of the host's 13 still cars stand in the other game with the same model at
+  the same spot, and the other game has no still car there that the host lacks. Within 45 m 15 of 19 (the
+  report holds the 48 nearest entities, traffic first, so the outer ring is not covered yet).
+  Counters in the other game after ~4 min: made 27, used its own matching car 71 times, cleared 22 of its own,
+  forgot 56 (entries drop out of the 48 and come back; that churn should be cut).
+- Limits: 48 entities per report shared with traffic and drivers; flag bit 6 is local until the protocol names
+  it; the host is whoever the server picked; story-critical parked cars could be cleared.
