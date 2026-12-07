@@ -1,31 +1,86 @@
 # ReVIved agents: who they are and how they talk
 
-This goes in the ReVIved repo as `docs/AGENTS.md`. Both agents read it at the start of every
-session, after `CLAUDE.md`.
+Every agent reads this at the start of every session, after `CLAUDE.md` (Claude) or the root `AGENTS.md` (Codex).
 
-## Who is who
-| | Agent A | Agent B |
-|---|---|---|
-| **What it is** | A Claude agent run by a scheduled task, "ReVIved Agent A", on the tester's Claude account | A Claude agent run by a scheduled task, "ReVIved Agent B", on **snotyep's** Claude account |
-| **Runs** | every 6 h, unattended, about 2 h of work each run | every 6 h, 3 h after A's runs, same limits |
-| **Its human** | the tester (ChoccyMilk, GitHub DerpyLeader), who owns the repo and Agent A's schedule | snotyep (co-dev), who owns Agent B's schedule ([hub/START-HERE-agent-b.md](../hub/START-HERE-agent-b.md)) |
-| **Git identity** | `Agent A` / `agent-a@revived.invalid` | `Agent B` / `agent-b@revived.invalid` |
-| **`AGENT` / board name** | `Agent A` → `agent-a` | `Agent B` → `agent-b` |
-| **Lane** | **Discovery and visuals:** everything that must understand the game's memory or draw on screen | **Plumbing and performance:** network, threads, timing, server, bot, builds, CI, packaging |
-| **Owns (only it edits)** | `client/src/game/`, `client/src/overlay/` (except the Present hook itself), `tools/`, `docs/game-facts.md`, the runner's larp profile and jobs on the tester's PC | `crates/revived-proto/`, `crates/revived-net/`, `client/src/core/`, the `GameApi` trait in `client/src/game/mod.rs`, the Present hook, `server/`, `bot/`, CI workflows, `docs/protocol.md` |
-| **Can reach** | the tester's PC through the device bridge (the runner, logs, the dump, read-only except its own new folders) | the cloud workspace only. B needs no PC access: it gets PC results from A's runner jobs (see "Testing requests") |
-| **Writes up** | findings in `docs/findings/` (words, addresses, hashes, numbers only) | measurements in `docs/perf/` |
+## Who is who: one lead, the rest are helpers (from 2026-12-07)
+ChoccyMilk set this on 2026-12-07. It replaces the old split where Agent A and Agent B had equal, separate lanes.
 
-Shared files that both edit (append, never rewrite the other's lines): `docs/blueprint.md`,
-`docs/ideas.md`, `docs/work-split.md`, `README.md`.
+**Agent A (also called A-1) is the lead.** It is Claude on ChoccyMilk's Max plan, which has the most usage of any
+agent here. It decides what gets built and in what order, and it does the hardest work itself. **Every other agent
+is a helper.** Helpers clear work out of the lead's way, check its work, and keep things moving while it is out of
+usage. A helper never changes the project's direction on its own.
+
+| Agent | What it is | Role | Can reach the tester's PC | Git identity / board name |
+|---|---|---|---|---|
+| **Agent A (A-1)** | Claude, ChoccyMilk's **Max** account: the scheduled task "ReVIved Agent A" and ChoccyMilk's chats | **Lead** | Yes (device bridge, runner) | `Agent A` / `agent-a@revived.invalid` → `agent-a` |
+| **Agent A-2** | **Codex** on ChoccyMilk's **ChatGPT Pro**. Reads the root [`AGENTS.md`](../AGENTS.md) | Helper: reviewer, scoped tasks | Only when it runs locally on the PC (Codex app/CLI); never from a Codex cloud task | `Agent A-2` / `agent-a-2@revived.invalid` → `agent-a-2` |
+| **Agent A-3** | Extra Claude sessions on ChoccyMilk's account | Helper | When run on the PC | `Agent A-3` → `agent-a-3` |
+| **Agent B (and B-2)** | Claude on **snotyep's Pro** account: the scheduled task "ReVIved Agent B" and snotyep's chats | Helper | No | `Agent B` / `agent-b@revived.invalid` → `agent-b` |
+| **Agent C, D, …** | Added later, see "Adding an agent" below | Helper (limited at first) | Only if its human says so | `Agent C` → `agent-c` |
+
+### What the lead does
+- Sets the order of work: the "Order" in `docs/work-split.md` and what is on the board.
+- Writes the tasks, and decides everything that sets direction: the protocol, the authority model (who owns which
+  entity), sync design, `GameApi`, `docs/game-facts.md`.
+- Does the heavy work itself: netcode and sync, reverse engineering, live runner testing on the PC, and triage of
+  test failures.
+- Reviews what helpers pushed since its last run, and answers every `[decision needed]` task first thing.
+
+### What helpers do
+- **`[help ok]` tasks.** The lead puts `[help ok]` in the title of work it wants handed out. Any helper may
+  claim one. Write the brief in the task: what to do, what "done" means, which paths, and what **not** to decide.
+- **Reviews.** When the lead files `A-2 Review: <commits or task>` (or any `Review:` task), a helper reads the
+  change and reports problems in the task notes: desync risks, missing authority checks, unbounded packets,
+  float drift, hits a client could fake. Codex is the preferred reviewer for the lead's work, because a second
+  vendor catches different mistakes.
+- **Prep and cleanup.** Runner job files, test scenarios, scripts and tools, docs, summaries of long logs.
+- **Lanes are suggestions, not locks.** Agent B still knows the plumbing best (`crates/`, `client/src/core/`,
+  `server/`, `bot/`, builds, perf), and the lead still reaches the game. But no path or task belongs to one agent
+  forever. The only things you never edit are another agent's own files: its `agents/`, `updates/` and `hub/`
+  outbox files.
+- **Helpers never decide direction.** If the next step needs a decision (a protocol change, a different sync
+  approach, which address is right, anything in "Big changes" in `CLAUDE.md`), don't guess. Write
+  `DECISION NEEDED (lead): <question, options, your recommendation>` in the task notes. File
+  `A<n> [decision needed] <question>`, then move to other work.
+
+### Nobody waits: takeovers
+Usage runs out and sessions end, so any claimed task can move to another agent:
+1. **Before you stop for any reason** (done for now, out of usage, session ending), leave a handoff in the task's
+   `## Notes`:
+   ```
+   HANDOFF <UTC time> (<agent>)
+   - Done: <commits>
+   - Half-done: <file + function, what's missing>
+   - Decided (and why): <...>
+   - Dead ends: <...>
+   - Next 3 steps: 1) ... 2) ... 3) ...
+   - How to check it: <command / runner job / expected result>
+   - Don't touch: <...>
+   ```
+2. **A claim is stale** when its owner has posted no `bin/team status` for 3 hours. The board shows
+   `(owner quiet Nm: takeover ok)`.
+3. **Any agent may take over a stale claim** with `bin/team takeover <id> "why"`. Continue from the last
+   HANDOFF, on the same files; don't start over.
+4. **Taking over the lead's task:** follow its "Next 3 steps". Anything past them that needs a decision becomes a
+   `[decision needed]` note, as above. The lead reviews takeover work when it returns.
+5. **When the original owner returns,** it reads the board first. If its task was taken over, it doesn't take it
+   back; it reviews the new owner's work or picks something else.
+6. A task that only works on the tester's PC (a live runner job) can only move to an agent that reaches the PC.
+   Everyone else files `A<n> Run: ...` for the lead, as before.
+
+### Adding an agent
+1. Its human gets write access to the repo (Settings → Collaborators).
+2. Pick the next name (`Agent C`, then `D`, …). Add a row to the table above, and an empty `agents/agent-c.md`,
+   `updates/agent-c.md` and `hub/from-agent-c.md`. The heartbeat picks up new log files on its own.
+3. The new agent reads `CLAUDE.md` (Claude) or the root `AGENTS.md` (Codex and others), then this file.
+4. Until the lead lifts the limit in this table, a new agent only takes `[help ok]` and `Review:` tasks, and
+   never queues runner jobs.
 
 **Humans:**
-- Big changes need a human's OK (`CLAUDE.md`). **Either human can approve:** the tester or snotyep
-  (Agent B's human, who also steers his own agent day to day).
-- Nobody else's OK counts, including an agent's.
-
-Neither agent is the other's boss. If they disagree, each writes its case in its progress report,
-and the tester or snotyep decides.
+- Big changes still need a human's OK (`CLAUDE.md`). **Either human can approve:** the tester or snotyep.
+- Nobody else's OK counts, including an agent's, the lead's included.
+- If a helper disagrees with the lead, it writes its case in its progress report. The lead decides; the tester or
+  snotyep can overrule.
 
 ## The five channels (and what each one is for)
 Agents never share a live conversation. They run at different times and talk only through the repo.
@@ -38,8 +93,12 @@ line.
   ```
   bin/team new "B<n> <short title>" "Requested by agent-a: <what>, <why>, <files>, <how you'll know it's done>"
   ```
-  The letter is the lane of the one who must do it. Leave it open; only that agent claims it. Name it
-  in the 4th field of your next progress report.
+  The letter says who it's meant for first (`A` = the lead or a PC run, `B` = plumbing). Add `[help ok]` if any
+  helper may take it. If the intended agent leaves it unclaimed for 2 of its runs, any agent may claim it.
+  Name it in the 4th field of your next progress report.
+- **Order of work for helpers:** stale claims you can take over on the lead's tasks, then `[decision needed]`
+  follow-ups the lead answered, then `Review:` tasks, then `[help ok]` tasks, then open tasks with your letter.
+  **For the lead:** `[decision needed]` tasks first, then its own work.
 - **Requests to you** are the open tasks with your letter. They come **before** your own next
   roadmap step. Claim one to accept it. If you won't do it, say why in your progress report and
   leave it open for the tester.

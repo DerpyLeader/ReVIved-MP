@@ -7,6 +7,8 @@
 #   bin/team status "doing X" [paths]   say what you're working on + files you're touching
 #   bin/team done <task-id> ["notes"]   mark your task finished
 #   bin/team release <task-id>          give a claimed task back
+#   bin/team takeover <task-id> ["why"] take over a claimed task whose owner went quiet
+#                                       (no status for TAKEOVER_MIN, default 180 min)
 #   bin/team upload <file>... [--to d]  copy files into data/ and push them
 #   bin/team sync                       pull latest from everyone
 #
@@ -19,6 +21,7 @@ cd "$ROOT"
 AGENT="${AGENT:-$(git config user.name || true)}"
 AGENT="$(printf '%s' "$AGENT" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9_-')"
 STALE_MIN="${STALE_MIN:-120}"   # status older than this is flagged as stale
+TAKEOVER_MIN="${TAKEOVER_MIN:-180}" # a claim whose owner has been quiet this long can be taken over
 
 die()  { echo "error: $*" >&2; exit 1; }
 need_agent() { [ -n "$AGENT" ] || die "set AGENT=yourname (or git config user.name)"; }
@@ -58,6 +61,14 @@ age_min() { # iso timestamp -> minutes ago
   echo $(( ( $(date -u +%s) - t ) / 60 ))
 }
 
+owner_quiet_min() { # agent name -> minutes since its last status post (big if none)
+  local a="agents/$1.md"
+  [ -f "$a" ] || { echo 999999; return; }
+  local upd; upd="$(field "$a" updated)"
+  [ -n "$upd" ] || { echo 999999; return; }
+  age_min "$upd"
+}
+
 cmd_board() {
   pull
   echo "== TASKS =================================================="
@@ -70,7 +81,13 @@ cmd_board() {
       local id owner title
       id="$(basename "$f" .md)"; owner="$(field "$f" owner)"; title="$(field "$f" title)"
       case "$st" in
-        claimed) printf '  [WORKING] %-28s %-12s %s\n' "$id" "@$owner" "$title" ;;
+        claimed)
+          local quiet; quiet="$(owner_quiet_min "$owner")"
+          if [ "$quiet" -ge "$TAKEOVER_MIN" ]; then
+            printf '  [WORKING] %-28s %-12s %s  (owner quiet %sm: takeover ok)\n' "$id" "@$owner" "$title" "$quiet"
+          else
+            printf '  [WORKING] %-28s %-12s %s\n' "$id" "@$owner" "$title"
+          fi ;;
         open)    printf '  [open]    %-28s %-12s %s\n' "$id" "-" "$title" ;;
         done)    [ "${ALL:-}" ] && printf '  [done]    %-28s %-12s %s\n' "$id" "@$owner" "$title" ;;
       esac
@@ -193,6 +210,29 @@ cmd_release() {
   echo "released $1"
 }
 
+cmd_takeover() {
+  need_agent; [ $# -ge 1 ] || die 'usage: bin/team takeover <task-id> ["why"]'
+  pull
+  local f="tasks/$1.md"
+  [ -f "$f" ] || die "no task $1 (run bin/team board)"
+  local st owner; st="$(field "$f" status)"; owner="$(field "$f" owner)"
+  [ "$st" = "open" ] && die "$1 is open — just run: bin/team claim $1"
+  [ "$st" = "claimed" ] || die "$1 is $st — nothing to take over"
+  [ "$owner" = "$AGENT" ] && { echo "you already own $1"; return; }
+  local quiet; quiet="$(owner_quiet_min "$owner")"
+  if [ "$quiet" -lt "$TAKEOVER_MIN" ] && [ "${FORCE:-}" != 1 ]; then
+    die "@$owner posted status ${quiet}m ago (takeover allowed after ${TAKEOVER_MIN}m). Ask on the board, or FORCE=1 if a human said so."
+  fi
+  setfield "$f" owner "$AGENT"; setfield "$f" updated "$(now)"
+  printf -- '- %s (%s): TAKEOVER from @%s (quiet %sm). %sContinuing from the last handoff in these notes.\n' \
+    "$(now)" "$AGENT" "$owner" "$quiet" "${2:+Why: $2. }" >> "$f"
+  if ! commit_push "takeover: $1 by $AGENT from $owner" "$f"; then
+    git reset -q --hard "@{u}"
+    die "push conflict on $1 — someone changed it at the same moment; run bin/team board again"
+  fi
+  echo "took over $1 from @$owner — read its ## Notes handoff, then: bin/team status \"what\" <paths>"
+}
+
 cmd_upload() {
   need_agent
   local dest="data/inbox" files=()
@@ -223,8 +263,9 @@ case "${1:-board}" in
   status)  shift; cmd_status "$@" ;;
   done)    shift; cmd_done "$@" ;;
   release) shift; cmd_release "$@" ;;
+  takeover) shift; cmd_takeover "$@" ;;
   upload)  shift; cmd_upload "$@" ;;
   sync)    pull; echo "up to date" ;;
-  -h|--help|help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1' (try: bin/team help)" ;;
 esac

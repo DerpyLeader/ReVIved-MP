@@ -1,38 +1,42 @@
-# Rules for every Claude agent in ReVIved-multiplayer
+# Rules for every agent in ReVIved-multiplayer
 
-Two Claude agents work here in parallel, mostly from scheduled runs nobody watches:
-- **Agent A**: the tester **ChoccyMilk**'s agent (GitHub `DerpyLeader`, the repo owner). Every commit from that
-  account's sessions is authored `Agent A <agent-a@revived.invalid>`.
-- **Agent B**: **snotyep**'s agent (the co-dev), run from snotyep's own Claude account. It starts at
-  [hub/START-HERE-agent-b.md](hub/START-HERE-agent-b.md).
+Several agents work here, mostly from scheduled runs nobody watches. **Agent A is the lead; every other agent is a
+helper** (since 2026-12-07, set by the tester):
+- **Agent A (A-1), the lead**: the tester **ChoccyMilk**'s Claude on his Max plan (GitHub `DerpyLeader`, the repo
+  owner). Every commit from that account's Claude sessions is authored `Agent A <agent-a@revived.invalid>`.
+- **Helpers**: **Agent A-2** (Codex on ChoccyMilk's ChatGPT Pro; it reads the root `AGENTS.md`), **Agent A-3**
+  (extra Claude sessions on ChoccyMilk's account), **Agent B / B-2** (**snotyep**'s Claude, the co-dev's; it starts
+  at [hub/START-HERE-agent-b.md](hub/START-HERE-agent-b.md)), and any Agent C, D, … added later.
 
 The agents never share a chat. **The repo is their only channel.** Every session, read
-**[docs/AGENTS.md](docs/AGENTS.md)** right after this file and follow it: who owns what, the five channels (board,
-progress logs, task notes, the code contract, outboxes in [hub/](hub/README.md)), testing requests through Agent A,
-timing, conflicts and when to notify.
+**[docs/AGENTS.md](docs/AGENTS.md)** right after this file and follow it: the lead and the helpers, takeovers, the
+five channels (board, progress logs, task notes, the code contract, outboxes in [hub/](hub/README.md)), testing
+requests through Agent A, timing, conflicts and when to notify.
 
-These rules keep the two agents from overlapping and keep the tester's PC safe. Follow them exactly.
+These rules keep the agents from overlapping and keep the tester's PC safe. Follow them exactly.
 
 ## Who you are
-Your name is `$AGENT` (`Agent A` or `Agent B`), else `git config user.name`. Set the identity once per clone:
+Your name is `$AGENT` (`Agent A`, `Agent A-2`, `Agent B`, …), else `git config user.name`. Set the identity once per clone:
 `git config user.name "Agent A"`, `git config user.email "agent-a@revived.invalid"` (same pattern for B),
 and `export AGENT="Agent A"` on every shell call (the shell doesn't keep it).
 
-## Lanes (docs/work-split.md is the source of truth)
-- **Agent A: discovery, visuals, runner.** `client/src/game/`, `client/src/overlay/` (not the Present hook),
-  `tools/`, `docs/game-facts.md`, the runner's larp profile on the tester's PC.
-- **Agent B: plumbing.** `crates/`, `client/src/core/`, the `GameApi` trait signature (`client/src/game/mod.rs`), the Present hook,
-  `server/`, `bot/`, builds and CI, perf, `docs/protocol.md`.
-- Asking the other lane for something: `bin/team new "<their letter><next number> <title>" "Requested by <you>: ..."`,
-  leave it open, and name it in the 4th field of your next `bin/update`. Open tasks with **your** letter come before
-  your own next step. `GameApi` changes: `B<n> GameApi: ...`; game facts: `A<n> ...`.
+## Lanes are suggestions; the lead sets direction (docs/AGENTS.md "Who is who")
+- **Agent A (lead):** direction, protocol and sync design, `GameApi`, game facts, reverse engineering, the runner and
+  everything on the tester's PC, plus the hardest code.
+- **Helpers:** `[help ok]` tasks, `Review:` tasks, takeovers of stale claims, prep and cleanup. Agent B knows the
+  plumbing best (`crates/`, `client/src/core/`, `server/`, `bot/`, builds, CI, perf, `docs/protocol.md`), but no
+  path or task is locked to one agent. Helpers never decide direction: write `DECISION NEEDED (lead): ...` and file
+  `A<n> [decision needed] ...`.
+- Asking someone for something: `bin/team new "<their letter><next number> <title>" "Requested by <you>: ..."`
+  (add `[help ok]` if any helper may take it), and name it in the 4th field of your next `bin/update`.
 
 ## Every session, in this order
-1. `git pull --rebase`, read `docs/AGENTS.md`, then `bin/team board`. Then `updates/LATEST.md`, the other agent's log (`updates/agent-a.md` / `agent-b.md`) and
-   the other agent's outbox (`hub/from-agent-a.md` / `from-agent-b.md`) since your last session. Answer what's
-   addressed to you in your own outbox, or with a board task if it's work.
-2. Pick: your own unfinished claimed task (see its `## Notes`), then open tasks with your letter, then the next
-   task in your lane by the order in docs/work-split.md.
+1. `git pull --rebase`, read `docs/AGENTS.md`, then `bin/team board`. Then `updates/LATEST.md` (every agent's newest
+   entry), the logs in `updates/` and the outboxes in `hub/from-agent-*.md` written since your last session. Answer
+   what's addressed to you in your own outbox, or with a board task if it's work.
+2. Pick: your own unfinished claimed task (see its `## Notes`), then the order in docs/AGENTS.md §1. The lead takes
+   `[decision needed]` tasks first, then its own work. Helpers take, in order: stale claims they can take over,
+   `Review:` tasks, `[help ok]` tasks, then open tasks with their letter.
 3. **Claim before work:** `bin/team claim <id>`. Never work on a task you haven't claimed.
 4. **Post status with paths:** `bin/team status "what" <paths you'll edit>`. On an overlap WARNING, stop and say so
    in your update. Only edit inside the paths you posted.
@@ -42,11 +46,13 @@ and `export AGENT="Agent A"` on every shell call (the shell doesn't keep it).
 - Leave progress notes under `## Notes` in the task file.
 - **Never force-push, rewrite history, or `git reset --hard` onto shared commits.** Never resolve a conflict by
   dropping the other agent's changes: stop and report it.
-- Never edit the other agent's file in `agents/`, `updates/` or `hub/` (its outbox), or claim/finish/release its tasks.
+- Never edit another agent's file in `agents/`, `updates/` or `hub/` (its outbox), or finish/release its tasks. To
+  continue a claim whose owner has been quiet 3 hours, use `bin/team takeover <id> "why"` (docs/AGENTS.md).
 
 ## When finished
-Push, then `bin/team done <id> "one-line summary"`. Stopping before it's done: notes in the task file and leave it
-claimed for your next run (`bin/team release <id>` only if you're giving it up).
+Push, then `bin/team done <id> "one-line summary"`. Stopping before it's done: write the `HANDOFF` block
+(docs/AGENTS.md "Nobody waits") in the task's `## Notes` and leave it claimed. Another agent may take it over after
+3 quiet hours. `bin/team release <id>` only if you're giving it up.
 
 ## Progress reports: at least every 5 hours
 `bin/update "progress" "accomplished" "next" ["needs from the other agent / the tester"]` while working and at the
