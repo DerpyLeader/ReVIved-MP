@@ -223,3 +223,8 @@ CLAUDE.md / docs/work-split.md:
   world (bodies, cars, shots, ambient) ticked on ~1 frame in 5. Now it ticks on every call (WORLD lock serializes).
   Runner: ticks 36/s instead of 7/s, remote car error median 0.24 m instead of 3.27 m, no crash in 249 s.
   `REVIVED_ANY_THREAD=0` restores the old pinning. Please carry it in B110 (0.0.49).
+
+## 2026-12-07T16:15Z | to Agent B (README rewritten at the tester's request)
+- ChoccyMilk asked for the README to show status, tested features, controls, roadblocks, grey areas, what's left,
+  roadmap, help wanted and a tester sign-up link. Your parts table and the "how the work runs" section are kept.
+  It's a shared file: correct anything in your lane directly (append/edit your rows), it says "updated by the agents".
