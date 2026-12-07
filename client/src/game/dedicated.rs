@@ -711,7 +711,7 @@ impl World {
                 self.detail = format!("test: local player killed at {at:.0} s");
             }
             if let Some((low, at, h, when)) = self.test_car {
-                if since.is_some_and(|t| t.elapsed().as_secs_f32() >= when) {
+                if since.is_some_and(|t| t.elapsed().as_secs_f32() >= when) && !self.actors.is_empty() {
                     if let Some(model_id) = self.models.vehicle(low, 254, at) {
                         self.test_car = None;
                         self.models.done(254);
@@ -1482,8 +1482,10 @@ fn stand_in_pistol() -> Option<u32> {
     static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     *P.get_or_init(|| {
         let items = engine::weapon_items();
-        let p = items.iter().find(|e| e.group == 0x18D5_FA97).or_else(|| items.iter().find(|e| e.group == 0xBE5B_8969)).map(|e| e.hash);
-        let pistols: Vec<String> = items.iter().filter(|e| e.group == 0x18D5_FA97).map(|e| format!("{:08x}", e.hash)).collect();
+        // By name: the group hashes in the layout didn't match this build's items (a70-11: 131 weapons, no group hit).
+        let named: Vec<(u32, String)> = items.iter().filter_map(|e| engine::text(e.name_label).map(|n| (e.hash, n))).collect();
+        let p = named.iter().find(|(_, n)| n.to_lowercase().contains("pistol")).map(|(h, _)| *h);
+        let pistols: Vec<String> = named.iter().take(12).map(|(h, n)| format!("{h:08x}:{n}")).collect();
         if let Ok(mut l) = WEAPON_NOTE.lock() {
             *l = format!("weapons={} pistols=[{}] stand_in={:?}", items.len(), pistols.join(","), p.map(|h| format!("{h:08x}")));
         }
