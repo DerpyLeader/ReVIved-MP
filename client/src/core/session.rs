@@ -98,6 +98,8 @@ fn side_of(cam: &Camera, world: [f64; 3]) -> f32 {
 }
 
 pub struct Session {
+    /// B105: local shots thrown away (not joined, out of the world, or over the per-tick cap).
+    pub shots_dropped: u64,
     outfit_sent: Vec<[u32; 2]>,
     outfit_sent_us: Option<u64>,
     pub phase: Phase,
@@ -134,6 +136,7 @@ impl Default for Session {
 impl Session {
     pub fn new() -> Self {
         Self {
+            shots_dropped: 0,
             phase: Phase::Connecting,
             player_id: None,
             refused: None,
@@ -255,25 +258,26 @@ impl Session {
             self.puppet_retry_us.remove(&id);
         }
         self.in_world = game.in_world();
+        // B103/B105: take the game's shots every tick, so none pile up before the join or during loading
+        // and go out later as a burst from old positions. Sent below only when joined.
+        let shots: Vec<([f64; 3], [f32; 3], u32)> =
+            crate::game::LOCAL_SHOTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
         // The death camera isn't the gameplay camera, so in_world is false while the local player is
         // dead. Keep sending (others must see the death for as long as it lasts) and keep the
         // others' bodies (A74).
         let local = game.local_state();
         let dead = local.is_some_and(|s| s.has(revived_proto::flags::DEAD));
         if !self.in_world && !dead {
+            self.shots_dropped += shots.len() as u64;
             self.views.clear();
             return out;
         }
         self.local = local;
         self.camera = game.camera();
+        let joined = self.phase == Phase::Joined && self.local.is_some();
+        self.shots_dropped += queue_shots(shots, joined, &mut out);
         if self.phase == Phase::Joined {
             if let Some(s) = self.local {
-                // B103: shots the game saw us fire since the last tick.
-                if let Ok(mut q) = crate::game::LOCAL_SHOTS.lock() {
-                    for (origin, dir, weapon) in q.drain(..).take(16) {
-                        out.push(ToNet::Shot { origin, dir, weapon });
-                    }
-                }
                 // A77: our outfit, when it changes and every 10 s (late joiners get it within 10 s).
                 let outfit = crate::game::LOCAL_OUTFIT.lock().map(|o| o.clone()).unwrap_or_default();
                 if !outfit.is_empty()
@@ -368,6 +372,9 @@ impl Session {
         if let Some(l) = &self.local {
             let _ = write!(s, ", me at ({:.1}, {:.1}, {:.1}) heading {:.0} deg", l.pos[0], l.pos[1], l.pos[2], l.heading.to_degrees());
         }
+        if self.shots_dropped > 0 {
+            let _ = write!(s, ", local shots dropped {}", self.shots_dropped);
+        }
         for v in &self.views {
             let _ = write!(
                 s,
@@ -454,6 +461,21 @@ fn esc(s: &str) -> String {
         }
     }
     o
+}
+
+/// Most local shots sent per tick (B103); a tick is 16-50 ms, so this only bites on a backlog.
+pub const MAX_SHOTS_PER_TICK: usize = 16;
+
+/// B105: queues `shots` as `ToNet::Shot` when `send`, at most [`MAX_SHOTS_PER_TICK`]. Returns how many
+/// were dropped.
+fn queue_shots(shots: Vec<([f64; 3], [f32; 3], u32)>, send: bool, out: &mut Vec<ToNet>) -> u64 {
+    let n = shots.len();
+    if !send {
+        return n as u64;
+    }
+    let keep = n.min(MAX_SHOTS_PER_TICK);
+    out.extend(shots.into_iter().take(keep).map(|(origin, dir, weapon)| ToNet::Shot { origin, dir, weapon }));
+    (n - keep) as u64
 }
 
 #[cfg(test)]
@@ -583,5 +605,19 @@ mod tests {
     #[test]
     fn json_escapes() {
         assert_eq!(esc("a\"b\\c\n"), "a\\\"b\\\\c\\u000a");
+    }
+
+    #[test]
+    fn local_shots_go_out_only_when_joined_and_capped() {
+        let shot = ([1.0, 2.0, 3.0], [0.0, 1.0, 0.0], 7u32);
+        let mut out = Vec::new();
+        assert_eq!(queue_shots(vec![shot; 3], false, &mut out), 3, "not joined: all dropped");
+        assert!(out.is_empty());
+        assert_eq!(queue_shots(vec![shot; 2], true, &mut out), 0);
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], ToNet::Shot { weapon: 7, .. }));
+        out.clear();
+        assert_eq!(queue_shots(vec![shot; MAX_SHOTS_PER_TICK + 4], true, &mut out), 4, "backlog over the cap");
+        assert_eq!(out.len(), MAX_SHOTS_PER_TICK);
     }
 }
