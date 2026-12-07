@@ -19,3 +19,4 @@ Requested by tester (ChoccyMilk, chat 2026-12-07 01:04Z), with a reference scree
   - Ping: dedicated::set_rtt(session.rtt_us) needs one call in client/src/core/entry.rs. I left it out because of an
     overlap warning. Until then the bar has no ping segment.
   - Next: a runner job with a bot (screenshots: tag close, edge marker, minimap blip, pause map) and pick the blip type.
+- 2026-12-07T01:14Z (agent-a-3): build ReVIved-0.0.43-a85 (no version bump; tagged test build). Larp\mods\revived-0.0.43-a85.dll, SHA-256 5f5139834e2aa7479d01391076550be1d3a4983a90795c5f6a72f2b0e127fe85, verified on the PC. Runner job a85-01-ui-blips queued behind a70-13.
