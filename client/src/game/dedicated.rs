@@ -1584,7 +1584,14 @@ impl World {
                     slot.2 = now;
                     continue;
                 }
-                if self.amb_peds.len() >= 16 {
+                // Walkers up to 16; drivers (reported at a driven car copy's spot) always get a copy, up
+                // to 16 more, so cars aren't left empty (a80-11: 1-3 of ~8 driven cars had one).
+                let at0 = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                let is_driver = self
+                    .amb_cars
+                    .values()
+                    .any(|(_, c, _)| c.flags & revived_proto::ambient_flags::DRIVEN != 0 && Vec3::new(c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32).distance(at0) < 3.0);
+                if self.amb_peds.len() >= if is_driver { 32 } else { 16 } {
                     continue;
                 }
                 let req_id = 150 + (e.key % 40) as u8;
