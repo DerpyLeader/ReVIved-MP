@@ -25,6 +25,15 @@ pub static LOCAL_LIFE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU
 pub const LIFE_DEAD: u16 = 1 << 8;
 /// The local player's 64-bit model hash (A77), written by `dedicated`, sent as its low 32 bits.
 pub static LOCAL_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The local player's held weapon hash (0 = none) and aiming bit (A78), written by `dedicated`,
+/// sent in PlayerState.weapon / flags::AIMING: bits 0..32 weapon, bit 32 aiming, bit 63 valid.
+pub static LOCAL_WEAPON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A78/B103: shots the local player fired (origin, direction, weapon), filled by the game, sent as
+/// Event::Shot by the session.
+pub static LOCAL_SHOTS: std::sync::Mutex<Vec<([f64; 3], [f32; 3], u32)>> = std::sync::Mutex::new(Vec::new());
+/// A78/B103: shots other players fired (shooter id, origin, direction, weapon), filled by the
+/// session from Event::Shot, played by the game on the shooter's body.
+pub static REMOTE_SHOTS: std::sync::Mutex<Vec<(u8, [f64; 3], [f32; 3], u32)>> = std::sync::Mutex::new(Vec::new());
 /// The local player's outfit items `[hash, variant]` (A77), refreshed by `dedicated`; the session
 /// sends it when it changes and every 10 s.
 pub static LOCAL_OUTFIT: std::sync::Mutex<Vec<[u32; 2]>> = std::sync::Mutex::new(Vec::new());

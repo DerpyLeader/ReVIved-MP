@@ -33,6 +33,10 @@ struct Peer {
     dead: bool,
     /// Low 32 bits of the remote player's model hash (0 = unknown: use the local model).
     model: u32,
+    /// Held weapon hash (0 = none) and aiming (A78).
+    weapon: u32,
+    #[allow(dead_code)] // A78: used once B103 brings shots (aim pose)
+    aiming: bool,
     /// The vehicle the remote player is in, if any (A70).
     vehicle: Option<revived_proto::VehicleState>,
 }
@@ -79,6 +83,8 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     dead: v.state.has(revived_proto::flags::DEAD),
                     model: v.state.model,
                     vehicle: v.state.vehicle,
+                    weapon: v.state.weapon,
+                    aiming: v.state.has(revived_proto::flags::AIMING),
                     tag: None,
                     behind_x: None,
                     dist: f32::NAN,
@@ -109,6 +115,16 @@ pub fn install(base: usize) -> Result<(), String> {
         g::MODEL_REQUEST,
         g::MODEL_REQUEST_LOADED,
         g::MODEL_REQUEST_RELEASE,
+        g::INVENTORY_GET,
+        g::INV_ADD_WEAPON,
+        g::INV_FIND_ITEM_BY_DEF,
+        g::PED_SET_WEAPONS_ENABLED,
+        g::EQUIP_COMPONENT,
+        g::EQUIP_REQUEST,
+        g::EQUIP_INVENTORY_WEAPON,
+        g::EQUIP_SLOTS_GET_WEAPON_HASH,
+        g::PED_WEAPON_MGR_COMPONENT,
+        g::WEAPON_INFO_FIND,
         g::OUTFIT_LOOKUP,
         g::PED_COMPONENT_71,
         g::PED_INTO_VEHICLE,
@@ -162,6 +178,8 @@ pub fn install(base: usize) -> Result<(), String> {
         g::OUTFIT_RELEASE,
         g::OUTFIT_ADD_ITEM,
         g::TASK_LEAVE_VEHICLE,
+        g::IS_AIM_CAM_ACTIVE,
+        g::SET_CURRENT_PED_WEAPON,
     ];
     for site in sites
         .into_iter()
@@ -255,6 +273,9 @@ struct Actor {
     killed: Option<Instant>,
     /// Wearing its player's own outfit (A77) rather than a copy of ours.
     own_outfit: bool,
+    /// A78: the weapon this body shows, and one being given (hash, since).
+    weapon_shown: u32,
+    arming: Option<(u32, Instant)>,
 }
 
 impl Actor {
@@ -359,6 +380,9 @@ struct World {
     /// Remote players' vehicles (A70), by the id of the player who brought them.
     cars: BTreeMap<u8, Car>,
     cars_made: u64,
+    /// A78: weapons drawn on bodies, and weapon hashes this game doesn't know as items.
+    weapons_drawn: u64,
+    weapons_unknown: u64,
     /// Remote players' cars that already existed on this PC and were used instead of a spawn.
     cars_adopted: u64,
     /// Occupancy transitions observed (ped_vehicle == the car), and seat calls made (A70).
@@ -550,6 +574,10 @@ impl World {
             }
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);
+            // A78: what we hold (HUD's hash) and whether we aim.
+            let held = unsafe { engine::held_weapon(local) };
+            let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
+            super::LOCAL_WEAPON.store(1u64 << 63 | (aiming as u64) << 32 | held as u64, Relaxed);
             if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 self.outfit_read = Some(Instant::now());
                 if let Some(items) = unsafe { read_outfit(local) } {
@@ -681,6 +709,8 @@ impl World {
                             dressed: false,
                             killed: None,
                             own_outfit: false,
+                            weapon_shown: 0,
+                            arming: None,
                         };
                         if !own_model {
                             self.remote_models += 1;
@@ -715,6 +745,13 @@ impl World {
                 }
                 // Dressing runs in and out of vehicles.
                 actor.dress();
+                if actor.live() && actor.dressed && p.vehicle.is_none() {
+                    match unsafe { arm(actor, p.weapon) } {
+                        Arm::Drawn => self.weapons_drawn += 1,
+                        Arm::Unknown => self.weapons_unknown += 1,
+                        Arm::Waiting | Arm::Same => {}
+                    }
+                }
                 if p.dead && actor.killed.is_none() && actor.live() {
                     // The game's own death: health to 0 (ragdoll and death animation included).
                     unsafe { set_health(actor.ptr, 0.0) };
@@ -962,8 +999,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1279,4 +1316,72 @@ unsafe fn leave_vehicle(ped: usize, veh: usize, warp: bool) {
             .i32(0),
         0,
     );
+}
+
+/// A78: outcome of one [`arm`] step.
+enum Arm {
+    Same,
+    Waiting,
+    Drawn,
+    Unknown,
+}
+
+/// Unarmed (WEAPON_UNARMED).
+const UNARMED: u32 = 0xA271_9263;
+
+/// A78: makes `actor` show `want` (0 = put it away): gives the weapon into the body's inventory,
+/// then (once the item is there, as VIper's own give_weapon does) enables weapons and draws it.
+///
+/// # Safety
+/// `actor` must be a live body; inside the hook.
+unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
+    let want = if want == UNARMED { 0 } else { want };
+    if want == actor.weapon_shown && actor.arming.is_none() {
+        return Arm::Same;
+    }
+    if want == 0 {
+        cmd::call(
+            &g::SET_CURRENT_PED_WEAPON,
+            Args::new().handle(Handle(engine::script_handle(actor.ptr))).u32(UNARMED).bool(true),
+            0,
+        );
+        actor.weapon_shown = 0;
+        actor.arming = None;
+        return Arm::Drawn;
+    }
+    if !engine::weapon_exists(want) {
+        actor.weapon_shown = want; // don't retry every frame
+        return Arm::Unknown;
+    }
+    let inv = engine::inventory(actor.ptr);
+    if inv == 0 {
+        return Arm::Waiting;
+    }
+    match actor.arming {
+        Some((w, since)) if w == want => {
+            let item = engine::find_item(inv, want);
+            if item == 0 {
+                if since.elapsed() > Duration::from_secs(5) {
+                    actor.arming = None;
+                    actor.weapon_shown = want;
+                    return Arm::Unknown;
+                }
+                return Arm::Waiting;
+            }
+            if engine::weapons_enabled(actor.ptr) == Some(false) {
+                engine::enable_weapons(actor.ptr);
+            }
+            engine::draw_item(actor.ptr, item);
+            actor.arming = None;
+            actor.weapon_shown = want;
+            Arm::Drawn
+        }
+        _ => {
+            if engine::find_item(inv, want) == 0 {
+                engine::add_weapon_item(inv, want, 120);
+            }
+            actor.arming = Some((want, Instant::now()));
+            Arm::Waiting
+        }
+    }
 }

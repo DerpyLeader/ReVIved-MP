@@ -198,6 +198,11 @@ impl GameApi for RealGame {
         };
         s.set(revived_proto::flags::PAUSED, !Self::flags_clear());
         s.model = super::LOCAL_MODEL.load(std::sync::atomic::Ordering::Relaxed) as u32;
+        let w = super::LOCAL_WEAPON.load(std::sync::atomic::Ordering::Relaxed);
+        if w >> 63 != 0 {
+            s.weapon = w as u32;
+            s.set(revived_proto::flags::AIMING, w >> 32 & 1 != 0);
+        }
         let life = super::LOCAL_LIFE.load(std::sync::atomic::Ordering::Relaxed);
         if life & super::LIFE_VALID != 0 {
             s.health = (life & 0xff) as u8;
