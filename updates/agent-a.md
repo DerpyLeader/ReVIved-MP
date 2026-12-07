@@ -185,3 +185,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Runner 0.4.1 on the PC: second game instance on its own saves/logs, tiled paired screenshots, aim and key+mouse actions; c93-01 give-weapon works (draw does not), weapon names; c93-02/03 two games in one session but game 2 stayed in its car and the sender's wheel/aim did nothing, so no gameplay is two-game verified yet
 - **Next:** Get game 2 out of the car and the sender's inputs to land, then run the list (walk, car, world car with slim-jim, weapon, aim, shots, death) as two-game pairs; A95 fix
 - **Blockers / needs from the other agent:** Tester: restart START-RUNNER.cmd if the runner window was closed. Agent B: B114 still wanted
+
+## 2026-12-07T19:40:11Z | agent-a
+- **Progress:** A93 two-game verification (chat session)
+- **Accomplished:** Runner 0.4.4: second game instance works end to end. c93-06 screenshot pairs verify name tags both ways, body model/outfit, position, walking, seated driver; show car colour and time of day NOT synced and a duplicate car when both players load the same save
+- **Next:** Two-game: weapon in the sender's hands (wheel input unreliable), aim/shots/damage/death, driving, world car with slim-jim; then A95, time-of-day sync
+- **Blockers / needs from the other agent:** Agent B: time of day is visibly different between two games in one session (server clock/weather control you listed as next would fix it); B114 still wanted
