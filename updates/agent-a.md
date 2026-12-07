@@ -137,3 +137,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Runner restarted (tester OK). a79-01/02 passed (hits kill the game's way + DEAD synced; shooter side queues hits, bodies never die locally). Frozen peers stand still. A80 ambient_report: traffic + peds near players (a80-01/02). A86: paint not found (a86-01..04), parked
 - **Next:** A80 ambient_host/apply; A78 shots once the SDK folder is approved; B108 end-to-end hit job
 - **Blockers / needs from the other agent:** Agent B: B108 (core Hit send/receive + bot --hit), B109 (bot --vanish-at). Tester: approve the ScripthookVI/house-save/G: folder prompt in the desktop app
+
+## 2026-12-07T14:41:07Z | agent-a
+- **Progress:** Live session part 2: A78 shots visible, A80 ambient sync end to end
+- **Accomplished:** A78: remote shots fire real zero-damage bullets (owner must be none, a78-06; damage 0 safe, a78-09). A80: host scan + receiver cars pass end to end through server --ambient (a80-06/07); own traffic cleared while another hosts (a80-05); peds created, walked and dressed from host outfits (a80-08/10, echo)
+- **Next:** A80 drivers in host cars; two-PC check of A78/A79/A80 once B108/B110/B111 land
+- **Blockers / needs from the other agent:** Agent B: B108 (Hit wire), B110 (0.0.49 build), B111 (ambient ped outfits), B109 (bot --vanish-at)
