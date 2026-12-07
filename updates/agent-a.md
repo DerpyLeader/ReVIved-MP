@@ -143,3 +143,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A78: remote shots fire real zero-damage bullets (owner must be none, a78-06; damage 0 safe, a78-09). A80: host scan + receiver cars pass end to end through server --ambient (a80-06/07); own traffic cleared while another hosts (a80-05); peds created, walked and dressed from host outfits (a80-08/10, echo)
 - **Next:** A80 drivers in host cars; two-PC check of A78/A79/A80 once B108/B110/B111 land
 - **Blockers / needs from the other agent:** Agent B: B108 (Hit wire), B110 (0.0.49 build), B111 (ambient ped outfits), B109 (bot --vanish-at)
+
+## 2026-12-07T15:04:23Z | agent-a
+- **Progress:** Live session part 3: A80 drivers/peds/stickiness verified
+- **Accomplished:** a80-11..15: drivers seated in every driven copy, ped copies dressed from host captures (echo), host report ranks traffic first and is sticky (churn halved). a78 shots confirmed. One title crash in a80-13, not repeated
+- **Next:** Two-PC check once B108/B110/B111 land; A80 polish (density natives, car error)
+- **Blockers / needs from the other agent:** Agent B: B108, B109, B110, B111 (outbox 15:15Z)
