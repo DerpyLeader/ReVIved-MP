@@ -76,3 +76,6 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   the game refills them. A treadmill, so walker clearing should stay off by default (it is: only with
   REVIVED_AMBIENT_PEDS). Found why the per-frame density natives do nothing: **the world tick runs ~6.5/s while the
   hook is called ~38/s** (a80-16: calls +193 per 5 s, suppress ticks +33). Job a87-01 counts why callbacks skip.
+- **a80-17 (density natives every frame now, no clearing, 120 s):** no effect: ~48 peds and 3-8 moving cars as
+  without suppression. So under larp these population natives (or our reading of their signature) don't limit
+  spawning; clearing our own moving traffic (on by default while another player hosts) is what keeps cars single.
