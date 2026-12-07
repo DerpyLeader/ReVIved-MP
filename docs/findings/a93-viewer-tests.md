@@ -165,3 +165,22 @@ and `end` (runner 0.4.5). A whole batch takes seconds instead of a 7-minute relo
 ### Not covered yet
 Shots, damage, death and respawn between two games; world car with the slim-jim; a third vehicle type. The command
 driver needs `shoot` and `hurt` commands for those.
+
+### Third live session: c93-10 (DLL revived-0.0.49-c934, 20:13-20:17Z)
+| Thing | Sender (game 1) | Other game | Verdict |
+|---|---|---|---|
+| Pistol drawn while standing | held df1f5308 at 72887.35 | `net_weapon=0xdf1f5308`, `body_shown=0x7f0243fe` at 72892.59 | verified (within 5 s; no finer sample) |
+| **Switch to another gun** (`weapon a13bcf8e`, Assault Rifle) | held value 99099ecd | `net_weapon=0x99099ecd` arrives, but the body keeps the **pistol** (`body_weapon=0xdf1f5308`, `body_shown=0x7f0243fe`) | **gun type not shown**: the sender sends the held-object value, which the receiver can't map to a weapon, so every gun becomes the stand-in pistol (A98) |
+| Death | `kill` at 72988.06 | `net_dead=true` at 72992.89, body's weapon dropped | **verified** |
+| Respawn | at -1277.9,-1802.3 (clock +1 h) | body at -1277.9,-1802.3 | **verified** |
+| Body position while the sender wandered and aimed | -983.5,-1870.8 | body 10-14 m away for 20 s (-982.0,-1861.2) | **wrong** (same family as problem 4) |
+
+**A96 (standing player sends late) was not reproduced here.** With the old rule switched on (`strict on`) the
+sender's `in_world` stayed true for 45 s of standing, and the pistol arrived normally. So the 5 s delay in c93-09
+is real, but its cause is not proven: the idle or parked-car camera did not start in this run, and `enter_car`
+from 7 m did not seat the player, so the parked-car case could not be forced. The code path exists
+(`core/session.rs` returns before sending when `in_world` is false) and the fix in `real.rs` is in the tree, but
+it stays **unverified** until a run shows `in_world=false` under `strict on` and a late update next to it.
+
+Command notes: `enter_car` (SET_PED_INTO_VEHICLE) seated the player from 8.7 m in c93-09 and not from 7.2 m here;
+`kill` works; `strict on|off` switches the old and new in_world rule at run time.
