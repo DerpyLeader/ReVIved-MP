@@ -68,8 +68,8 @@ announcer), `REVIVED_BLIPS=0` (no map blips).
 
 ## Roadblocks (what's stopping us right now)
 
-1. **No aim pose.** Other players' bodies hold the gun and turn toward where they shoot, but don't raise and point it:
-   GTA VI's "aim gun" command isn't known yet (no GTA V command code carries over). Task A91.
+1. **Aim pose not confirmed by eye.** The command is found (A92) and starts the body's gun task in the runner; it is
+   off by default (`REVIVED_AIM_TASK=1`) until someone has seen the pose in a two-player or viewer test. Task A91.
 2. **Car paint isn't synced.** GTA VI doesn't keep paint where GTA V did; four tests found nothing usable
    ([findings](docs/findings/a86-vehicle-paint.md)). Other players' cars show the right model in a random colour.
 3. **Traffic and pedestrians aren't fully synced yet.** Cars work; pedestrians need their outfits sent over the
@@ -83,17 +83,20 @@ announcer), `REVIVED_BLIPS=0` (no map blips).
 
 ## Grey areas (needs more research)
 
-| Area | What we don't know yet |
+Updated 2026-12-07 from reading the game's own native handlers (tool: `tools/analysis/natdis.py`) and eleven
+runner jobs. Details, addresses and numbers: [docs/findings/a92-grey-areas.md](docs/findings/a92-grey-areas.md).
+
+| Area | Where it stands |
 |---|---|
-| Aim task | The native or task that puts a ped in an aiming pose at a point (A91) |
-| Vehicle paint | Where a car's colours live in memory, or which native sets them (A86) |
-| Melee / fist fights | Whether punches between players register; nothing built or tested yet |
-| Police / wanted level | Where the wanted level lives, and how to show the other player's chase (cops, sirens) |
-| Population density natives | `SET_*_DENSITY_MULTIPLIER(_THIS_FRAME)` have no visible effect under larp: wrong signature or ignored? |
-| Vehicle damage, doors, lights, sirens, horns | Not read or sent yet |
-| Passengers, motorbikes, boats, planes, helicopters | Only cars as driver are tested |
-| Bullet owner | The game drops bullets "owned" by our bodies, so shots fire with no owner; the cause is unknown |
-| Breakpad crash reporter | On a crash the title prepares an upload to a crash service; whether larp blocks it needs checking |
+| Aim task | **Found.** GTA VI has no "aim gun at" command; the body gets "go to a point while aiming at a point" instead. In the runner the body's gun task starts and it walks while aiming. Nobody has *seen* the pose yet; it's in the client as an opt-in (`REVIVED_AIM_TASK=1`) (A91) |
+| Vehicle paint | **Still open.** Two more dead ends ruled out. The remaining lead is the game's vehicle "presets" (a whole look as one number per car) (A86) |
+| Population density natives | **Answered.** The commands are right, but the game wipes their values every frame before it uses them when called from our tick. Cars: keep using the road-population switch. Pedestrians: one clean test still to do |
+| Bullet owner | **Narrowed.** The bullet command accepts our bodies as owner; the game refuses the hit later, most likely because our bodies count as the local player's own group. One test left |
+| Police / wanted level | **Commands known and tested** (read, raise, clear). What's left is building: send the level, and let traffic sync carry police cars and officers |
+| Melee / fist fights | Commands found (is in melee, melee target, play a melee action). Nothing built or tested yet |
+| Vehicle damage, doors, lights, sirens, horns | Commands found for all of them. Not read or sent yet |
+| Passengers, motorbikes, boats, planes, helicopters | Seat commands found; only cars as driver are tested |
+| Breakpad crash reporter | larp v1.1.6 refuses the title's outside connections in its source; not watched during a real crash |
 | larp versions | Tested on larp v1.1.6; v1.2.0 not checked yet |
 
 ## What's left before it's complete

@@ -104,3 +104,17 @@ bytes for every one listed there.
 | Vehicle creation, transform/velocity setters, put-ped-in-seat | M3 | A70 |
 | Time of day and weather globals and setters | M5 | later |
 | Native table and dispatcher in the script VM | research track | later |
+
+### Native handlers and grey areas (A92, 2026-12-07; findings/a92-grey-areas.md)
+- **Handler ABI:** `void h(ctx*)`; `ctx+0x00` -> argument cells, `ctx+0x08` -> return cells; 8 bytes a cell; a GUID
+  or a Vec3 takes two. Resolvers: `0x526e340` GUID -> ped, `0xd35050` GUID -> vehicle, `0x350170` GUID -> entity.
+- **Aim:** no `TASK_AIM_GUN_AT_*` in this game. `TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` `0xC7A4753FEECEA54C`:
+  ped, go-to xyz, aim xyz, f32 move blend, f32, i32, i32 flags, u32, entity (13 cells). Starts gun task type `0x152`
+  (a92-07). `0xF3B516B4BECDC0B1` / `0xCE08AD99DBE913D0` only retarget a running gun task.
+- **Density multipliers (f32, reset to 1.0 every frame):** random vehicles `0xa4a7d14`, parked `0xa4a7d20`, peds
+  `0x6dd5880`, ambient peds `0x6dd5888` and scenario peds `0x6dd588c` (the last two have no reader). Resets:
+  `0x95c700` (vehicles), `0x62f310` (peds). Our tick's calls are wiped before the next tick (a92-10).
+- **Bullet native** `0xF485D0741C588BD1`: 16 cells, owner GUID in cells 7-8; the native accepts any ped owner.
+- **Not paint:** `0x9CD285459F2C40F9` (NativeDB "GET_VEHICLE_COLOURS") returns two Vec3 (bounds).
+  `_GET_VEHICLE_CUSTOMIZATION_VALUE_BY_KEY` `0x5F92584040AFFA8B` returns 0 for keys 0..119 (keys are hashes).
+- **Test fixture:** the cpt3 save needs brief W/S taps to leave its parking cinematic; the boat save needs none.

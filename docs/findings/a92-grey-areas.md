@@ -192,5 +192,71 @@ three as behaviour-verified. Weather: `GET_PREV_WEATHER_TYPE_HASH_NAME` `0x4358C
   crash was induced to watch it live.
 - larp v1.2.0: not checked. It needs a second larp folder on the PC, which is the tester's call.
 
-## Runner results
-(filled in below as jobs finish)
+## Runner results (2026-12-07, larp v1.1.6 Series S, probe `client/src/game/grey.rs`, `REVIVED_GREY=...`)
+Test builds on the PC, each verified by SHA-256 against the local build: `revived-0.0.49-a92grey.dll`
+(`474e471b…9c06`), `-a92grey2` (`8a8fff8c…5b4e`), `-a92grey3` (`04935de9…51f9`). Raw logs and screenshots
+stay on the PC.
+
+**Fixture lesson first.** The cpt3 save opens in a parking cinematic and the client's "interactive" time
+never starts there: a92-01..06 ran without one probe step. Mouse moves don't end it (a92-04/05); brief
+W/S taps do (a92-08..11). The boat save needs nothing. On cpt3 the first interactive frame comes ~27 s
+after the probe's `in_world`, so `world_seconds` must allow for it. Also: the client log takes one probe
+line per 5 s, so probes must sample no faster than that.
+
+### Aim: a92-07-aim-boat (boat save, gunner bot with the pistol stand-in `7f0243fe`)
+| Probe time | Call | `GET_IS_TASK_ACTIVE(body, 0x152)` | Distance to us |
+|---|---|---|---|
+| 0-14 s | nav task (today's behaviour) | false (8 samples) | 12-17 m |
+| 16 s | aim task, 2 calls | **true** | 12.8 m |
+| 18-30 s | aim task, 1 call/s | **true** (7 samples) | 8.8 -> 4.5 m |
+
+- **`TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` works as read:** the body's gun task (type `0x152`) starts
+  with the first call and stays on, and the body walks to the go-to point (3.5 m in front of us; it settled
+  at 4.5 m). No crash, no shots fired (`IS_PED_SHOOTING` false throughout), with cells 7-10 = 0.5, 0, 0, 0.
+- `GET_IS_TASK_ACTIVE(body, 0x54)` stays false: `0x54` is the script-task slot the worker passes, not a
+  task type. `IS_PED_WEAPON_READY_TO_SHOOT` and `IS_PED_ARMED(body, 4)` were already true before the call
+  (the body holds the pistol), so they don't tell aiming from not aiming.
+- **Not seen with eyes yet:** the game sat in its idle cinematic camera on the local player, so no
+  screenshot shows the body. The raised-gun pose still needs a look (two-PC session or A93's viewer job).
+- **In the client now, off by default:** `REVIVED_AIM_TASK=1` gives an aiming player's body this task
+  toward its normal goal, aimed 20 m along the player's heading (pitch isn't on the wire, so the aim is
+  level). Things to watch when someone looks: the task is re-issued once a second (may restart the aim
+  intro), and A78's heading-facing still runs beside it.
+
+### Density: a92-10-density (cpt3, parked car, 150 s)
+| Phase (probe time) | What we did | Multipliers at the start of our tick | Right after our calls | Cars in pool | Peds in pool |
+|---|---|---|---|---|---|
+| 0-30 s | nothing | all 1.0 | 1.0 | 450-452 | 139-143 |
+| 30-60 s | the four natives with 0.0, every tick | **all back to 1.0, every sample** | all 0.0 | 455 -> 446 | 146 -> 102 |
+| 60-90 s | wrote the persistent override (1, 0.0, 0.0) | 1.0 | 1.0 | 438-457 | 89 -> 70 |
+| 90-120 s | restored | 1.0 | 1.0 | 446-455 | 74 -> 52 |
+
+- **Confirmed: the natives write and the game wipes the values before our next tick.** All five addresses
+  read 0.0 right after the calls and 1.0 again at the start of the next tick, every time.
+- **Cars: no effect** in 30 s (450 -> 446, inside the baseline's noise). Even when it lands, a multiplier
+  only slows new spawns; it removes nothing. `DISABLE_AMBIENT_ROAD_POPULATION` stays the working lever.
+- **Peds: not proven either way.** The pool fell from ~145 to ~100 near the end of the natives phase, but
+  kept falling to ~50 after we stopped, so the natives can't be credited. The W/S taps that keep the
+  fixture interactive lurch the car, which may have scared peds off. A clean run needs the boat save.
+- **The persistent override is not a plain flag.** The write returned ok but every later sample read
+  `(0, 1.0, 1.0)`: the title recomputes those three values itself. A dead end as a simple memory write.
+
+### Paint: a92-11-paint
+`_GET_VEHICLE_CUSTOMIZATION_VALUE_BY_KEY` returned **0 for every key 0..119 on all three cars** (the test
+car `bc7992d1`, a parked `916c3935`, another `bc7992d1`), where -1 is its "no vehicle" value. So the keys
+are not small indices; they are almost certainly hashes, and guessing them is pointless. Paint stays open.
+The lead that remains is the preset pair (section 2): read a car's possible presets, apply one, look.
+That needs the script-array layout for the out argument and eyes on the car, so it belongs with A93's
+viewer jobs.
+
+## What changed in the README's grey list
+| Area | Before | Now |
+|---|---|---|
+| Aim task | unknown native | **Found and working by task state** (`0xC7A4753FEECEA54C`, full cell layout); pose to be seen; opt-in `REVIVED_AIM_TASK=1` |
+| Density natives | wrong signature or ignored? | **Answered:** signature right, values wiped every frame before the game uses them; two of the ped ones have no reader; not worth pursuing for cars |
+| Bullet owner | cause unknown | Native accepts any ped owner; the drop is later. Lead: the bodies' relationship group (untested) |
+| Vehicle paint | unknown | Still open. Ruled out: `GET_VEHICLE_COLOURS` (misnamed), customization-by-small-key. Lead: vehicle presets, one u32 per car |
+| Police / wanted | unknown | Natives known and tested (A-2); what's left is design + ambient sync of police units |
+| Melee; vehicle damage/doors/lights/sirens; passengers and other vehicle types; time | not looked at | Natives listed with layouts; what's left is building and testing, not research |
+| Breakpad | needs checking | Blocked at source level in larp v1.1.6 (A-2); not watched live |
+| larp v1.2.0 | not checked | Still not checked (needs a second larp folder: tester's call) |
