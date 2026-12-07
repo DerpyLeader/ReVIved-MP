@@ -195,6 +195,8 @@ pub fn install(base: usize) -> Result<(), String> {
             return Err(format!("mapped title differs at {}", site.name));
         }
     }
+    // A85: map blips are optional; a mismatch only turns them off (see blips.rs).
+    let _ = super::blips::validate(base);
     // Only the SDK's engine, command and UI routines are used. Those access
     // the title base directly. Rust allocations use the host DLL's allocator.
     let link = LINK.get_or_init(|| Link {
@@ -442,6 +444,10 @@ struct World {
     detail: String,
     menu: super::menu::Menu,
     menu_text: String,
+    /// A85: remote players' blips on the minimap and pause map.
+    blips: super::blips::Blips,
+    /// A85: the session bar's last text (sent to the movie when it changes).
+    session_shown: String,
 }
 
 impl World {
@@ -1015,12 +1021,24 @@ impl World {
             },
             &stats,
         );
+        let marks: Vec<super::blips::BlipPeer<'_>> = peers
+            .iter()
+            .map(|p| super::blips::BlipPeer {
+                id: p.id,
+                name: &p.name,
+                at: p.vehicle.as_ref().map_or(p.at, |v| Vec3::new(v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32)),
+                dead: p.dead,
+                in_vehicle: p.vehicle.is_some(),
+            })
+            .collect();
+        self.blips.sync(&marks);
         self.tags(peers);
     }
 
     fn tags(&mut self, peers: &[Peer]) {
         if self.movie.is_none()
             && (self.menu.open
+                || !peers.is_empty()
                 || peers.iter().any(|p| p.tag.is_some())
                 || ALERTS.try_lock().is_ok_and(|q| !q.is_empty()))
             && self
@@ -1078,6 +1096,14 @@ impl World {
             && m.invoke("root.debugMenu", &[Arg::Str(&self.menu.text)]) == Some(true)
         {
             self.menu_text.clone_from(&self.menu.text);
+        }
+        // A85: the top session bar (players and ping), sent only when it changes.
+        let bar = session_bar(peers);
+        if self.session_shown != bar.join("\n") {
+            let args: Vec<Arg<'_>> = bar.iter().map(|s| Arg::Str(s)).collect();
+            if m.invoke("root.sessionBar", &args) == Some(true) {
+                self.session_shown = bar.join("\n");
+            }
         }
         let extent = self.extent.unwrap_or([1920.0, 1080.0]);
         let mut marks: Vec<(u8, Mark)> = peers
@@ -1139,8 +1165,39 @@ pub fn report() -> String {
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
+    let blips = w.blips.report();
     format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default())
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips
+}
+
+/// A85: round-trip time to the server in ms (u32::MAX = unknown), set by the core with [`set_rtt`].
+static RTT_MS: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Lets the session bar show the ping. Call from the tick with the session's `rtt_us`.
+#[allow(dead_code)] // wired from client/src/core/entry.rs by the core's owner (A85 handoff)
+pub fn set_rtt(rtt_us: Option<u64>) {
+    RTT_MS.store(rtt_us.map_or(u32::MAX, |r| ((r + 500) / 1000).min(9999) as u32), Relaxed);
+}
+
+/// The session bar's four texts: title, count, players, ping. Empty title = hidden (no one else here).
+fn session_bar(peers: &[Peer]) -> [String; 4] {
+    if peers.is_empty() {
+        return Default::default();
+    }
+    let mut names: Vec<&str> = peers.iter().map(|p| p.name.as_str()).collect();
+    names.sort_unstable();
+    let shown = names.len().min(3);
+    let mut list = std::iter::once("You").chain(names[..shown].iter().copied()).collect::<Vec<_>>().join(", ");
+    if names.len() > shown {
+        list.push_str(&format!(" +{}", names.len() - shown));
+    }
+    let rtt = RTT_MS.load(Relaxed);
+    [
+        "REVIVED".into(),
+        format!("{}/16", peers.len() + 1),
+        list,
+        if rtt == u32::MAX { String::new() } else { format!("{rtt} ms") },
+    ]
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1203,7 +1260,7 @@ fn mark(p: &Peer) -> Option<Mark> {
     }
 }
 
-fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2], depth: f32) -> [Arg<'a>; 10] {
+fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2], depth: f32) -> [Arg<'a>; 11] {
     [
         Arg::Int(id as i32),
         Arg::Str(name),
@@ -1216,13 +1273,16 @@ fn tag_args<'a>(id: u8, name: &'a str, dist: &'a str, mk: &Mark, extent: [f32; 2
         Arg::Num(mk.alpha as f64),
         // Nearer = larger depth = drawn on top.
         Arg::Num(if depth.is_finite() { depth as f64 } else { 0.0 }),
+        // A85: the player's colour (tag icon, name, edge arrow), the same as in the session bar.
+        Arg::Int(super::blips::tint(id) as i32),
     ]
 }
 
 /// Rough on-screen size of a tag pill, normalised (16:9, 1.0 = picture width/height), for overlap.
 fn pill_size(name: &str, dist: &str, scale: f32) -> [f32; 2] {
     let chars = name.chars().count().max(dist.chars().count()) as f32;
-    [(chars * 0.0082 + 0.016) * scale, 0.052 * scale]
+    // A85: the pill also holds a 28 px icon.
+    [(chars * 0.0082 + 0.034) * scale, 0.052 * scale]
 }
 
 /// Stacks overlapping tags: the nearest player keeps its place, others move up just enough to

@@ -16,3 +16,5 @@
 *.sav
 /dump/
 /captures/
+# Exception (A85): the tester's own original icon pack ("ReVIved / Online play"), not game art.
+!client/src/overlay/nametags/icons/*.png
