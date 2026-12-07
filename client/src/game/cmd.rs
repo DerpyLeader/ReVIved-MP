@@ -3,7 +3,8 @@
 //! fake keyboard and mouse input in tests (focus, the weapon wheel and cutscenes made those unreliable).
 //!
 //! Lines (one command each; the file is re-read whole, lines already run are skipped by count):
-//!   leave_car                 out of the vehicle at once (CLEAR_PED_TASKS_IMMEDIATELY)
+//!   wait SECONDS              no further command for that long
+//!   leave_car [FLAGS|warp]    TASK_LEAVE_VEHICLE (flags, default 16 = warp out); `warp` moves the ped beside the car
 //!   enter_car                 into the driver's seat of the nearest vehicle (SET_PED_INTO_VEHICLE)
 //!   drive SPEED SECONDS       forward speed on our vehicle for that long
 //!   walk METRES               walk that far straight ahead (the nav task bodies use)
@@ -17,6 +18,7 @@
 use super::*;
 
 const N_CLEAR_PED_TASKS_IMMEDIATELY: u64 = 0x8A09_47B3_918C_D635;
+const N_TASK_LEAVE_VEHICLE: u64 = 0x5B6F_41FD_2C24_319E;
 const N_SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
 const N_SET_PLAYER_SIMULATE_AIMING: u64 = 0x7E33_202D_1FBB_8210;
 const N_SET_PLAYER_FORCED_AIM: u64 = 0x514D_02F0_2A03_3E99;
@@ -36,6 +38,8 @@ pub(super) struct Cmd {
     arming: Option<(u32, Instant)>,
     /// (speed, until): keep our vehicle at this forward speed.
     driving: Option<(f32, Instant)>,
+    /// `wait`: no command is read before this.
+    wait_until: Option<Instant>,
 }
 
 fn path() -> Option<&'static str> {
@@ -51,17 +55,16 @@ impl Cmd {
             return;
         }
         let Some(path) = path() else { return };
-        let started = *START.get_or_init(Instant::now);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{path}.log")) {
             use std::io::Write;
             for line in self.log.drain(..) {
-                let _ = writeln!(f, "[{:8.2}] {line}", started.elapsed().as_secs_f32());
+                // Wall clock (seconds of the day, UTC), so two games' logs line up.
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() % 86_400.0);
+                let _ = writeln!(f, "[{now:9.2}] {line}");
             }
         }
     }
 }
-
-static START: OnceLock<Instant> = OnceLock::new();
 
 impl World {
     pub(super) fn run_commands(&mut self, local: usize, peers: &[Peer]) {
@@ -93,7 +96,7 @@ impl World {
                 }
             }
         }
-        if self.cmd.last_read.is_some_and(|l| l.elapsed() < Duration::from_millis(500)) {
+        if self.cmd.last_read.is_some_and(|l| l.elapsed() < Duration::from_millis(500)) || self.cmd.wait_until.is_some_and(|u| Instant::now() < u) {
             return;
         }
         self.cmd.last_read = Some(Instant::now());
@@ -109,13 +112,35 @@ impl World {
         let me = Handle(unsafe { engine::script_handle(local) });
         let result = unsafe {
             match verb {
-                "leave_car" => match (engine::ped_vehicle(local), self.native(N_CLEAR_PED_TASKS_IMMEDIATELY)) {
-                    (None, _) => "not in a vehicle".to_string(),
-                    (Some(_), Some(n)) => {
-                        cmd::invoke(n, Args::new().handle(me), 0);
-                        "sent".into()
+                "wait" => {
+                    let secs: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(1.0);
+                    self.cmd.wait_until = Some(Instant::now() + Duration::from_secs_f32(secs));
+                    format!("{secs} s")
+                }
+                // c93-07: CLEAR_PED_TASKS_IMMEDIATELY left the player in the seat. TASK_LEAVE_VEHICLE with the
+                // warp-out flag (16) first; `leave_car warp` moves the ped 2.5 m to the car's side instead.
+                "leave_car" => match engine::ped_vehicle(local) {
+                    None => "not in a vehicle".to_string(),
+                    Some(veh) if a == Some("warp") => {
+                        let at = engine::position(veh);
+                        let (fx, fy): (f32, f32) = (crate::game::mem::read(veh + 0x50), crate::game::mem::read(veh + 0x54));
+                        engine::set_ped_position(local, Vec3::new(at.x - fy * 2.5, at.y + fx * 2.5, at.z + 0.3), true);
+                        "warped 2.5 m to the side".into()
                     }
-                    _ => "native missing".into(),
+                    Some(veh) => match self.native(N_TASK_LEAVE_VEHICLE) {
+                        Some(n) => {
+                            let flags: i32 = a.and_then(|v| v.parse().ok()).unwrap_or(16);
+                            cmd::invoke(n, Args::new().handle(me).handle(Handle(engine::script_handle(veh))).i32(flags).handle(Handle([0, 0])).u64(0).i32(0), 0);
+                            format!("TASK_LEAVE_VEHICLE flags {flags}")
+                        }
+                        None => match self.native(N_CLEAR_PED_TASKS_IMMEDIATELY) {
+                            Some(n) => {
+                                cmd::invoke(n, Args::new().handle(me), 0);
+                                "CLEAR_PED_TASKS_IMMEDIATELY".into()
+                            }
+                            None => "native missing".into(),
+                        },
+                    },
                 },
                 "enter_car" => {
                     let here = engine::position(local);
