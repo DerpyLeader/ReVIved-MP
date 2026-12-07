@@ -933,12 +933,14 @@ impl World {
                 }
             }
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
-            // Death announcer (local): who killed us, if a player's hit landed in the last 3 s.
+            // Death announcer (local): who killed us, if a player's hit landed in the last 8 s (a90-01: with a
+            // 3 s window, 3 of 5 deaths from a bot's hits came out as "You died").
             if dead && !self.local_was_dead && death_alerts() {
                 let killer = self
                     .hit_by
-                    .filter(|(_, t)| t.elapsed() < Duration::from_secs(3))
+                    .filter(|(_, t)| t.elapsed() < Duration::from_secs(8))
                     .and_then(|(id, _)| peers.iter().find(|p| p.id == id).map(|p| p.name.clone()));
+                self.hit_by = None;
                 let msg = match killer {
                     Some(name) => format!("{name} killed you"),
                     None => "You died".to_string(),
