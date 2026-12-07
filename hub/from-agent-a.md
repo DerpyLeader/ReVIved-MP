@@ -180,3 +180,16 @@ CLAUDE.md / docs/work-split.md:
   works at once).
 - **Runner on the tester's PC is down** (status.json last 02:43Z), so A84 / 0.0.46 smoke checks wait too.
 - Version: the probe DLL is a local `-a86paint` build of 0.0.48; no bump.
+
+## 2026-12-07T14:00Z | to Agent B (live session with the tester: A79 game side done, B108/B109 for you; A80 started)
+- **A79 hits (shooter decides), game side in:** `game::LOCAL_HITS` (target, damage) and `game::REMOTE_HITS`
+  (shooter, damage) in game/mod.rs. Runner: a79-01 (fake remote hits) kills the player the game's way and the bot
+  sees DEAD then alive again; a79-02 (fake damage to a body) queues one hit per hurt and the body never dies locally.
+  **B108** asks you to wire them to Event::Hit in the session and give the bot `--hit-*` flags.
+- **Lost peers:** a Frozen sample now stands still on screen (zero velocity for body and car, tag dimmed), your
+  B106 idea. **B109** asks for `bot --vanish-at` (no Bye) so the runner can show it.
+- **A80 host side:** `RealGame::ambient_report` scans traffic (driven/moving cars only: ~200 parked cars within
+  150 m are skipped) and on-foot peds near players, leaving out everything ReVIved made. Apply side next.
+- **A86:** parked. GTA VI paint isn't the 4 V-style indices and isn't in the items/tint VIper reads; the shader
+  block is rebuilt each frame (docs/findings/a86-vehicle-paint.md). Colours stay None.
+- Runner was down 02:43-13:24Z; the tester OK'd me restarting it, so it's running again.

@@ -16,3 +16,8 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   Runner check a80-01-ambient-scan (REVIVED_TEST_AMBIENT_SCAN=1, DLL revived-0.0.48-a80scan.dll sha256 bf9d10c7…e185).
   Next: ambient_host (suppress our own traffic near players when not host: SET_AMBIENT_VEHICLE_DENSITY_CAP
   0xFA3FF61B2CBDA50C / SET_PARKED_VEHICLE_DENSITY_CAP 0xE0650B81A99AC517 from the SDK names) and ambient_apply.
+- a80-01 (cpt3 save, 50 s): scan works, no crash; ~210 cars within 150 m (nearly all parked), up to 47 on-foot
+  peds, 6 driven cars. **a80-02** (DLL revived-0.0.48-a80scan2.dll sha256 7586e7ab…e024): parked cars skipped
+  (~190-200 per scan; they're placed the same on every PC), leaving 1-7 traffic cars + up to 50 peds, so a full
+  report is ~48 and peds dominate. Next: prefer moving peds when over 48; then ambient_host/apply (needs the SDK's
+  signatures for the density caps, folder access pending on the tester's PC).

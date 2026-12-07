@@ -1341,6 +1341,7 @@ impl World {
         let yaw_quat = |h: f32| [0.0, 0.0, (h * 0.5).sin(), (h * 0.5).cos()];
         let mut found: Vec<(f32, AmbientEntity)> = Vec::new();
         let mut driven: Vec<usize> = Vec::new();
+        let mut parked_skipped = 0u32;
         for ped in engine::Pool::Peds.live() {
             if ours.contains(&ped) || !super::puppet::human_ped(ped) {
                 continue;
@@ -1380,6 +1381,13 @@ impl World {
                 continue;
             }
             let vel = unsafe { engine::velocity(car) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            // Parked cars are placed the same on every PC (a70-08) and there are ~200 of them within
+            // 150 m (a80-01): report only traffic, i.e. driven or moving cars.
+            let is_driven = driven.contains(&car);
+            if !is_driven && vel.x * vel.x + vel.y * vel.y + vel.z * vel.z < 0.25 {
+                parked_skipped += 1;
+                continue;
+            }
             found.push((
                 d,
                 AmbientEntity {
@@ -1389,14 +1397,14 @@ impl World {
                     pos: [at.x as f64, at.y as f64, at.z as f64],
                     rot: yaw_quat(unsafe { engine::heading(car) }),
                     vel: [vel.x, vel.y, vel.z],
-                    flags: if driven.contains(&car) { af::DRIVEN } else { 0 },
+                    flags: if is_driven { af::DRIVEN } else { 0 },
                 },
             ));
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (cars, peds) = found.iter().fold((0, 0), |(c, p), (_, e)| if e.kind == AmbientKind::Vehicle { (c + 1, p) } else { (c, p + 1) });
         let moving = found.iter().filter(|(_, e)| e.vel.iter().map(|v| v * v).sum::<f32>() > 1.0).count();
-        self.ambient_seen = format!("cars={cars} peds={peds} moving={moving} driven={}", driven.len());
+        self.ambient_seen = format!("cars={cars} peds={peds} moving={moving} driven={} parked_skipped={parked_skipped}", driven.len());
         found.into_iter().take(max).map(|(_, e)| e).collect()
     }
 }
