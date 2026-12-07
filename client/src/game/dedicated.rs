@@ -841,7 +841,7 @@ impl World {
                     self.amb_parked.retain(|_, (c, _, _)| c.ptr != ptr);
                     // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
                     // velocity we set takes (a70-08: stop-start movement).
-                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
+                    self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
                     self.entry_wait.remove(&id);
                     self.cars_adopted += 1;
                     return;
@@ -886,7 +886,7 @@ impl World {
             };
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+            self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
             self.entry_wait.remove(&id);
             self.cars_made += 1;
         }
@@ -1268,7 +1268,7 @@ impl World {
                         self.models.done(254);
                         if let Some((ptr, params)) = engine::create_vehicle(model_id, at, h) {
                             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
-                            self.test_cars.push(Car { ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+                            self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
                             self.detail = format!("test: spawned car {low:08x} at ({:.1},{:.1})", at.x, at.y);
                         }
                     }
@@ -2456,7 +2456,7 @@ impl World {
                     .filter(|(d, _)| *d < 2.5)
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, ptr)) = same {
-                    let car = Car { ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_adopted += 1;
                     continue;
@@ -2476,7 +2476,7 @@ impl World {
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_made += 1;
                     self.park_made_last = Some(now);
@@ -2616,7 +2616,7 @@ impl World {
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_cars.insert(e.key, (car, e, now));
                     self.amb_made += 1;
                     self.amb_made_last = Some(now);
@@ -2965,6 +2965,8 @@ impl Models {
 
 /// A remote player's vehicle (A70).
 struct Car {
+    /// Pool slot and generation when the record was made.
+    slot: Option<u32>,
     ptr: usize,
     model: u32,
     params: Option<Box<engine::VehicleParams>>,
@@ -2982,8 +2984,10 @@ struct Car {
 }
 
 impl Car {
+    /// Still the very vehicle this record was made for (slot and generation), not a later one at the
+    /// same address: the title removes and makes vehicles all the time at a busy road.
     fn live(&self) -> bool {
-        engine::Pool::Vehicles.slot_of(self.ptr).is_some()
+        self.slot.is_some() && engine::Pool::Vehicles.slot_of(self.ptr) == self.slot
     }
     /// c93-21: a copy must not be deleted while the world is still setting it up from its create params
     /// (`KEEP_MS`): at a busy road copies came and went within 1.5-3 s and the title's main thread stopped,
@@ -3003,9 +3007,10 @@ impl Car {
         if self.live() && !self.adopted {
             if self.old_enough() {
                 unsafe { engine::delete_vehicle(self.ptr) };
-            } else if let Ok(mut g) = CAR_GRAVE.lock() {
-                // Too young to delete safely: the tick deletes it once it is old enough.
-                g.push((self.ptr, self.born));
+            } else if let (Some(slot), Ok(mut g)) = (engine::Pool::Vehicles.slot_of(self.ptr), CAR_GRAVE.lock()) {
+                // Too young to delete safely: the tick deletes it once it is old enough (if that slot still
+                // holds this very car: c93-22 went down at load with pointer-only bookkeeping).
+                g.push((self.ptr, slot, self.born));
             }
         }
         // Params freed only once the world is done with them.
@@ -3228,12 +3233,12 @@ pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
 
 /// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
-static CAR_GRAVE: Mutex<Vec<(usize, Instant)>> = Mutex::new(Vec::new());
+static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant)>> = Mutex::new(Vec::new());
 pub(super) static GRAVE_DELETED: AtomicU64 = AtomicU64::new(0);
 fn bury_cars() {
     let Ok(mut g) = CAR_GRAVE.lock() else { return };
-    g.retain(|(ptr, born)| {
-        if engine::Pool::Vehicles.slot_of(*ptr).is_none() {
+    g.retain(|(ptr, slot, born)| {
+        if engine::Pool::Vehicles.slot_of(*ptr) != Some(*slot) {
             return false;
         }
         if born.elapsed() < Duration::from_millis(g::vehicle_params::KEEP_MS + 2000) {
