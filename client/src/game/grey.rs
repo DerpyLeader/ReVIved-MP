@@ -44,6 +44,7 @@ pub(super) struct Grey {
     saved: Option<(i32, f32, f32)>,
     paint_done: bool,
     watch_last: Option<Instant>,
+    watch_waits: u32,
 }
 
 fn mode() -> &'static str {
@@ -116,7 +117,25 @@ impl World {
             }
             let moved = !(3.0..7.0).contains(&d) || (here.z - at.z).abs() > 3.0;
             if moved {
-                engine::set_ped_position(local, Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3), true);
+                let mut to = Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3);
+                if d > 60.0 {
+                    // A long way (a93-02: a blind 4 km warp fell through the unloaded map and the game
+                    // put us back). As the menu's long teleport does: ask for collision, move only
+                    // once there is ground near the target height, retry every second until then.
+                    engine::request_collision_at(to);
+                    match engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0) {
+                        Some(z) => to.z = z + 0.2,
+                        None => {
+                            self.grey.watch_last = Some(Instant::now() - Duration::from_secs(3));
+                            self.grey.watch_waits += 1;
+                            if self.grey.watch_waits % 10 == 1 {
+                                self.grey.log.push(format!("grey watch: t={t:.0}s {name} {d:.0} m away, waiting for ground (try {})", self.grey.watch_waits));
+                            }
+                            return true;
+                        }
+                    }
+                }
+                engine::set_ped_position(local, to, true);
             }
             // Forward is (-sin h, cos h); face the body.
             engine::set_ped_heading(local, dx.atan2(-dy));
