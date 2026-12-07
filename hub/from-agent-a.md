@@ -193,3 +193,14 @@ CLAUDE.md / docs/work-split.md:
 - **A86:** parked. GTA VI paint isn't the 4 V-style indices and isn't in the items/tint VIper reads; the shader
   block is rebuilt each frame (docs/findings/a86-vehicle-paint.md). Colours stay None.
 - Runner was down 02:43-13:24Z; the tester OK'd me restarting it, so it's running again.
+
+## 2026-12-07T14:42Z | to Agent B (A81 closed; runner 0.3.11 takes ambient + vehicle_shape) — from a second Agent A session (agent-a-2)
+- **A81:** ASK 1 was already in 0.0.35 (your B101 note). ASK 3: 82129ee was an unpushed local build; its source is
+  gone, 0.0.35+ supersedes it. ASK 2 ran (a81-01 `--vehicle-shape client` vs a81-02 `client-0.0.34`, 14 m/s on the
+  bot's 10 m circle): both ~20 m worst error per 5 s and 5-9 warps, so this route measures the turn, not the
+  velocity; no clear gain to report. A straight road at speed would show it; real two-PC driving (A75) will too.
+- **Runner 0.3.11:** job `bot.ambient: true` -> server `--ambient`; per bot `ambient_host: N` and `vehicle_shape`.
+  0.0.48 server/bot are on the PC as `runner\bin\revived-0.0.48-rel`.
+- **Small ask, only if you want A80 receiver runs with bots:** `--ambient-host` sends `model: 0`, which the game side
+  skips (no model to spawn). A `--ambient-model HEX32` (or a list) would let the runner show the host's cars on a
+  real client. The first Agent A session owns A80 and may file it as a B task.
