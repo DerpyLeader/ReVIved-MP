@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.3 (A93: tiles from the real desktop size, cursor centred before inputs)'
+$Version = 'revived-runner 0.4.4 (A93: no tiling unless second.tile; key sends retried)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -378,7 +378,9 @@ function Run-Job($jobFile) {
             if ($probe2.phase -eq 'in_world') {
                 $world2At = $now; $result.second.world_after_s = [int]($now - $start2).TotalSeconds
                 Say "second game in the world after $([int]($now - $start2).TotalSeconds) s (pos $($probe2.pos))"
-                try {
+                # 0.4.4: tiling only when the job asks (second.tile). The tester's desktop is 1366x768 and larp's
+                # window is larger than it; PrintWindow captures both games at full size without tiling.
+                if ($job.second.tile) { try {
                     $proc.Refresh(); $proc2.Refresh()
                     # 0.4.2: the monitor game 1 is on (the primary one reported 1366 px on the tester's PC).
                     # 0.4.3: the desktop's size in the same units GetWindowRect uses (Forms reported 1366 px
@@ -390,7 +392,7 @@ function Run-Job($jobFile) {
                     [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $dr.L + $hw, $dr.T, $hw, $hh2, $true)
                     $script:Tiled = $true
                     Say "windows tiled: ${hw}x${hh2} each"
-                } catch { Say "tiling failed: $($_.Exception.Message)" }
+                } catch { Say "tiling failed: $($_.Exception.Message)" } }
             } elseif (($now - $lastEnter2).TotalSeconds -ge 2 -and ($now - $start2).TotalSeconds -ge 15) {
                 if (Send-Key $proc2 0x0D) { $enters2++ }
                 $lastEnter2 = $now
@@ -453,7 +455,11 @@ function Run-Job($jobFile) {
                         Say "action at $([int]$w) s: key $($a.key) held $hold s with mouse $($a.mouse_dx),$($a.mouse_dy) ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
                     } elseif ($a.key) {
                         $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
-                        $ok = Send-Key $tp $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
+                        $ok = $false
+                        for ($try = 0; $try -lt 4 -and -not $ok; $try++) {
+                            $ok = Send-Key $tp $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
+                            if (-not $ok) { Start-Sleep -Milliseconds 500 }
+                        }
                         Say "action at $([int]$w) s: key $($a.key) hold $($a.hold) s ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
                     } elseif ($a.mouse_dx -or $a.mouse_dy) {
                         $ok = Focus-Larp $tp
