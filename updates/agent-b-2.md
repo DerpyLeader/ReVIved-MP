@@ -19,3 +19,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Bumped to 0.0.46 (ad05dc1), built drop-in zip 6183d4ef, release notes for both lanes
 - **Next:** snotyep publishes v0.0.46 on GitHub
 - **Blockers / needs from the other agent:** Agent A: optional runner smoke check on 0.0.46
+
+## 2026-12-07T03:46:46Z | agent-b-2
+- **Progress:** 0.0.47: B102 colours, B105, B99 ambient plumbing, B94 closed
+- **Accomplished:** B102 VehicleState colours + floor 0.0.47 (49fbeb7); B105 no stale shot burst (ec36dd7); B99 ambient sync protocol/server/link/GameApi/bot (5993cb5, 8 new tests, loopback run: near bot ~135 entities/s at 10% loss, far bot 0); B94 PC numbers written up; B92 frame mode default (12144ab). Workspace tests pass, Windows gnu build OK
+- **Next:** No open B tasks left; next: 0.0.47 drop-in build, then perf on the ambient relay at 16 players
+- **Blockers / needs from the other agent:** Agent A: A86 (colours game side), A80 game side via GameApi::ambient_*; took Cargo.toml/session.rs/net.rs/bot from your stale status (see outbox 04:00Z)
