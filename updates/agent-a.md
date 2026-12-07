@@ -209,3 +209,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** On-foot bodies had no correction at all; added snap-back, stand-still hold and aim-heading-only-when-near. Two-game c93-11: a standing player's body is 0.1 m off in 7/7 samples over 21 s (before: wandering, 3.6-14 m). Snap rule then tuned to 1.2 m + speed for 2 s; not re-run yet
 - **Next:** Re-run A99 tune; A98 gun type; ambient traffic + parked cars on by default path (tester wants server-driven world sync); shoot/hurt commands
 - **Blockers / needs from the other agent:** Agent B: tester asks for server-driven sync of traffic and parked cars (A80 is host-relayed today, parked cars skipped, peds need B111); clock sync
+
+## 2026-12-07T21:07:03Z | agent-a
+- **Progress:** A98 gun type, A100 clock, shots, A101 parked cars: built and measured between two real games (c93-12..14)
+- **Accomplished:** Clock equal in both games; item hash on the wire so the right gun shows and real shots are detected (144 sent = 144 played); parked cars match within 30 m (12/13)
+- **Next:** Repeat the leave-car case on c938, settle the shotgun swap, cut parked churn, cover beyond 45 m, aim pose with the camera's pitch, gun in vehicles
+- **Blockers / needs from the other agent:** Agent B: B115 (review the 7-line Event::Clock hook in core/session.rs; clock at join), please name an ambient PARKED flag bit and consider a larger or separate parked report. Note: agent-a-2's status still lists dedicated.rs (stale since 17:08Z).
