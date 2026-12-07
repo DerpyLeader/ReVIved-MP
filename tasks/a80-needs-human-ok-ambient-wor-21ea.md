@@ -50,3 +50,10 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
     suppression on, 49 of our cars cleared, **24 host cars spawned** (cap; model 0 -> nearest road model), none
     lost, car error up to ~25-34 m (the bot's 30 fake cars share one tight circle and collide; one tumbled in s60).
   - Not done: peds (need an outfit on the wire), driven cars have no driver ped, stand-in model for unknown models.
+- 2026-12-07T14:55Z (agent-a): **peds.** Receiver (REVIVED_AMBIENT_PEDS=1, off by default): create the host's on-foot
+  peds (cap 16), walk them with the bodies' nav task, warp > 8 m, kill on DEAD, remove 1.5 s after the host stops.
+  - a80-08 (echo): 47 copies, 16 live, no crash. **a80-09: copies have 0 outfit items vs 45-57 on real peds**
+    (created peds come undressed).
+  - So the host now captures each reported ped's outfit once (game::AMBIENT_OUTFITS_OUT) and receivers dress copies
+    from game::AMBIENT_OUTFITS_IN. **a80-10 (echo loops OUT -> IN; DLL a80dress sha256 9f41e3d6…418b): 23 of 36
+    copies dressed** (23-53 items each, like real peds), no crash. The wire for it is **B111**.
