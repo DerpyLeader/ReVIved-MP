@@ -233,6 +233,7 @@ pub fn install(base: usize) -> Result<(), String> {
                 Some((u32::from_str_radix(f.first()?.trim_start_matches("0x"), 16).ok()?, Vec3::new(n(1)?, n(2)?, n(3)?), n(4)?, n(5)?))
             }),
             paint: paint::PaintProbe::from_env(),
+            test_suppress: std::env::var("REVIVED_TEST_SUPPRESS").is_ok_and(|v| v == "1"),
             test_ambient_scan: std::env::var("REVIVED_TEST_AMBIENT_SCAN").is_ok_and(|v| v == "1"),
             test_damage_body: std::env::var("REVIVED_TEST_DAMAGE_BODY").ok().and_then(|v| {
                 let (d, e) = v.split_once(',')?;
@@ -433,6 +434,8 @@ struct World {
     /// A79: when the local player last fired (ammo drop), hits sent / received, damage taken.
     last_local_shot: Option<Instant>,
     hits_sent: u64,
+    /// A78: zero-damage bullets fired for remote shots.
+    shots_bullet: u64,
     hits_ignored: u64,
     hits_taken: u64,
     damage_taken: u64,
@@ -491,6 +494,12 @@ struct World {
     blips: super::blips::Blips,
     /// A85: the session bar's last text (sent to the movie when it changes).
     session_shown: String,
+    /// A80: suppressing our own population (another player hosts it), ticks spent so, and whether the
+    /// persistent multipliers are currently zeroed.
+    suppress_ticks: u64,
+    suppressed: bool,
+    /// REVIVED_TEST_SUPPRESS=1 (runner tests only): suppress as if another player hosted.
+    test_suppress: bool,
     /// A80: host reports made / entities in them, and what the last scan saw.
     ambient_reports: u64,
     ambient_reported: u64,
@@ -710,6 +719,37 @@ impl World {
                     .collect::<Vec<_>>()
                     .join(" ");
             }
+            // A80: when another player hosts ambient sync, our own traffic and pedestrians stop spawning
+            // (the host's arrive through ambient_apply). Back to normal when hosting ends.
+            let host = AMBIENT_HOST.load(Relaxed);
+            let suppress = self.test_suppress || (host & 0xff != 0 && host & 0x100 == 0);
+            let (n_veh_frame, n_ped_frame, n_ped, n_veh) = (
+                self.native(N_SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME),
+                self.native(N_SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME),
+                self.native(N_SET_PED_DENSITY_MULTIPLIER),
+                self.native(N_SET_VEHICLE_DENSITY_MULTIPLIER),
+            );
+            if suppress {
+                unsafe {
+                    for f in [n_veh_frame, n_ped_frame].into_iter().flatten() {
+                        cmd::invoke(f, Args::new().f32(0.0), 0);
+                    }
+                    if !self.suppressed {
+                        for f in [n_ped, n_veh].into_iter().flatten() {
+                            cmd::invoke(f, Args::new().f32(0.0), 0);
+                        }
+                    }
+                }
+                self.suppressed = true;
+                self.suppress_ticks += 1;
+            } else if self.suppressed {
+                unsafe {
+                    for f in [n_ped, n_veh].into_iter().flatten() {
+                        cmd::invoke(f, Args::new().f32(1.0), 0);
+                    }
+                }
+                self.suppressed = false;
+            }
             if self.test_ambient_scan && self.ambient_scan_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 self.ambient_scan_last = Some(Instant::now());
                 let n = self.ambient_scan(48).len();
@@ -868,6 +908,7 @@ impl World {
             false
         });
         // A78/B103: other players' shots, fired by their bodies (the game's muzzle flash and sound).
+        let n_bullet = if bullet_shots() { self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) } else { None };
         let shots: Vec<(u8, [f64; 3], [f32; 3], u32)> = super::REMOTE_SHOTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
         for (id, origin, dir, weapon) in shots {
             let Some(actor) = self.actors.get_mut(&id).filter(|a| a.live() && a.dressed) else { continue };
@@ -880,12 +921,38 @@ impl World {
                 (origin[1] + dir[1] as f64 * 40.0) as f32,
                 (origin[2] + dir[2] as f64 * 40.0) as f32,
             );
+            let body = Handle(unsafe { engine::script_handle(actor.ptr) });
             unsafe {
-                cmd::call(
-                    &g::SET_PED_SHOOTS_AT_COORD,
-                    Args::new().handle(Handle(engine::script_handle(actor.ptr))).vec3(target).bool(true),
-                    0,
-                );
+                cmd::call(&g::SET_PED_SHOOTS_AT_COORD, Args::new().handle(body).vec3(target).bool(true), 0);
+            }
+            // A78: the game ignores SET_PED_SHOOTS_AT_COORD for our bodies (a78-01: ammo never drops), so fire
+            // a real bullet from just in front of the body along their aim: tracer, sound and impacts play here.
+            // Damage 0: hits are the shooter's call (A79), not this bullet's.
+            if bullet_shots() {
+                if let Some(f) = n_bullet {
+                    let at = unsafe { engine::position(actor.ptr) };
+                    let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt().max(1e-3);
+                    let from = Vec3::new(at.x + dir[0] / len * 0.7, at.y + dir[1] / len * 0.7, at.z + 0.5);
+                    unsafe {
+                        cmd::invoke(
+                            f,
+                            Args::new()
+                                .vec3(from)
+                                .vec3(target)
+                                .i32(0)
+                                .bool(true)
+                                .u32(actor.weapon_shown)
+                                .handle(body)
+                                .bool(true)
+                                .f32(-1.0)
+                                .bool(false)
+                                .handle(body)
+                                .handle(Handle::NONE),
+                            0,
+                        );
+                    }
+                    self.shots_bullet += 1;
+                }
             }
             self.shots_played += 1;
             // Proof the game fired: the body's own ammo drops (checked against the last read).
@@ -1416,8 +1483,8 @@ pub fn report() -> String {
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -1880,3 +1947,26 @@ unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
 const N_SET_ENTITY_ANGULAR_VELOCITY: u64 = 0x6C02_4422_F1CA_C1EA;
 const N_SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
 const N_SET_VEHICLE_HANDBRAKE: u64 = 0x3B16_68EF_6E41_AE51;
+/// (Vec3 from, Vec3 to, i32 damage, bool, i32 weapon, ped owner, bool audible, f32 speed, bool invisible,
+/// entity ignore1, entity ignore2), per the SDK's natives.h.
+const N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY: u64 = 0xF485_D074_1C58_8BD1;
+
+/// Per-frame population natives (SDK natives.h; each takes one f32 multiplier, 0 = none this frame).
+const N_SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x6F1E_15F3_E06E_2BBB;
+const N_SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x5E3F_C767_85AA_9EBC;
+/// (f32) persistent, per natives.h.
+const N_SET_PED_DENSITY_MULTIPLIER: u64 = 0x20E1_0293_D13A_DD21;
+const N_SET_VEHICLE_DENSITY_MULTIPLIER: u64 = 0x03D8_4ECC_9F9C_8B14;
+
+/// A80: the ambient host (player id, 0 = none) and whether it's us, set by `RealGame::ambient_host`.
+static AMBIENT_HOST: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_ambient_host(host: u8, is_me: bool) {
+    AMBIENT_HOST.store(host as u32 | if is_me { 0x100 } else { 0 }, Relaxed);
+}
+
+/// A78: remote shots also fire a real (zero-damage) bullet; `REVIVED_SHOT_BULLET=0` turns it off.
+fn bullet_shots() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_SHOT_BULLET").map_or(true, |v| v != "0"))
+}

@@ -264,6 +264,12 @@ impl GameApi for RealGame {
 
     fn set_world(&mut self, _clock_minutes: Option<u32>, _weather: Option<u32>) {}
 
+    /// A80: who hosts ambient sync; when it's someone else, the dedicated world suppresses our own population.
+    #[cfg(windows)]
+    fn ambient_host(&mut self, host: u8, is_me: bool) {
+        super::dedicated::set_ambient_host(host, is_me);
+    }
+
     /// A80 host side: the dedicated world's scan (our own bodies and cars left out).
     #[cfg(windows)]
     fn ambient_report(&mut self) -> Vec<super::AmbientEntity> {
