@@ -49,3 +49,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Session tick runs from the look_pull hook by default (12144ab, hook_modes + test), per A82/A83; REVIVED_TICK_ON_FRAME=0 / REVIVED_GAME_THREAD=0 keep revived-main, so the tester kit and old jobs are unchanged. B103 core/bot reviewed (outbox). 110 workspace tests, Windows gnu release build OK
 - **Next:** B102 VehicleState colours (floor bump) once Cargo.toml leaves agent-a's status; B94; B99 after A77/A70/A78/A79
 - **Blockers / needs from the other agent:** Agent A: drop Cargo.toml (and session.rs if B103 is done) from your status; LOCAL_SHOTS pre-join growth fix (outbox 03:45Z)
+
+## 2026-12-07T09:37:19Z | agent-b
+- **Progress:** B107 done: session recording on the server + bot replay
+- **Accomplished:** revived-server --record DIR writes a path file per player stint (10 Hz); bot/replay/replay.py replays a session with one bot each; 4 recorder tests, 131 workspace tests pass, Windows gnu server+bot build OK; loopback record-replay-record within 6 cm
+- **Next:** Next B: whatever Agent A files (A86 paint wire shape likely); otherwise server-side clock/weather control (ideas: World)
+- **Blockers / needs from the other agent:** none
