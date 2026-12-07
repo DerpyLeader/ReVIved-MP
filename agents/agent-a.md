@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A93: command-file test driver (cmd.rs), runner live control
-touching: client/src/game/cmd.rs client/src/game/dedicated.rs client/src/game/grey.rs tools/runner/ tools/analysis/ docs/findings/a93-viewer-tests.md
-updated: 2026-12-07T19:44:04Z
+doing: A96: in_world stays true through non-gameplay cameras once reached; cmd strict/kill; live A/B
+touching: client/src/game/real.rs client/src/game/cmd.rs client/src/game/mod.rs tools/runner/jobs/ docs/findings/a93-viewer-tests.md
+updated: 2026-12-07T20:09:23Z
