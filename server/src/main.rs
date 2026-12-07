@@ -1,7 +1,7 @@
 //! revived-server: UDP relay and session owner. Owner: Agent B (B91).
 //!
 //! ```text
-//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW] [--ambient]
+//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR]
 //! ```
 //! With no `--config`, `revived-server.toml` next to the working directory is read if it exists.
 //! Logs go to stdout, one line each, prefixed with seconds since start.
@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use revived_net::Socket;
+use revived_server::record::{Rec, Recorder};
 use revived_server::{Config, LogLine, Server, TICK_US};
 
-const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient]";
+const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR]";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -38,7 +39,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
                 i += 1;
                 continue;
             }
-            "--port" | "--bind" | "--password" => over.push((flag, val()?)),
+            "--port" | "--bind" | "--password" | "--record" => over.push((flag, val()?)),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
@@ -59,6 +60,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
             "--port" => cfg.port = v.parse().map_err(|_| format!("--port: {v:?} is not a port"))?,
             "--bind" => cfg.bind = v.to_string(),
             "--password" => cfg.password = v.to_string(),
+            "--record" => cfg.record = v.to_string(),
             "--ambient" => cfg.ambient = true,
             _ => unreachable!(),
         }
@@ -96,6 +98,16 @@ fn main() -> ExitCode {
         if cfg.exe_sha256.is_some() { "on" } else { "off" },
     ));
     let _ = stdin_quit();
+    let mut rec = match Recording::start(&cfg.record, now_us()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(r) = &rec {
+        log(format!("recording every player's path into {} (B107)", r.dir.display()));
+    }
     let mut server = Server::new(cfg, version());
     let send = |sock: &Socket, out: Vec<(revived_net::proto::Packet, SocketAddr)>| {
         for (p, to) in out {
@@ -125,6 +137,13 @@ fn main() -> ExitCode {
         if t >= next_tick {
             let out = server.tick(t);
             send(&sock, out);
+            if let Some(r) = &mut rec {
+                let recs = r.rec.feed(server.states());
+                if let Err(e) = r.write(recs) {
+                    log(format!("recording stopped: {e}"));
+                    rec = None;
+                }
+            }
             next_tick += TICK_US;
             if next_tick < t {
                 next_tick = t + TICK_US; // fell behind (suspend): don't burst
@@ -153,6 +172,48 @@ fn main() -> ExitCode {
     send(&sock, server.shutdown());
     log("stopped".into());
     ExitCode::SUCCESS
+}
+
+/// B107: `--record DIR` / `record = "DIR"`: the recorder plus its open files.
+struct Recording {
+    dir: std::path::PathBuf,
+    rec: Recorder,
+    files: std::collections::HashMap<String, std::fs::File>,
+}
+
+impl Recording {
+    fn start(dir: &str, now_us: u64) -> Result<Option<Self>, String> {
+        if dir.is_empty() {
+            return Ok(None);
+        }
+        // A folder per run, so a restart never overwrites an earlier recording.
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let dir = std::path::Path::new(dir).join(format!("session-{stamp}"));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("can't create recording folder {}: {e}", dir.display()))?;
+        Ok(Some(Self { dir, rec: Recorder::new(now_us, env!("CARGO_PKG_VERSION")), files: Default::default() }))
+    }
+
+    fn write(&mut self, recs: Vec<Rec>) -> std::io::Result<()> {
+        use std::io::Write;
+        for r in recs {
+            match r {
+                Rec::Open { file, header } => {
+                    let mut f = std::fs::File::create(self.dir.join(&file))?;
+                    f.write_all(header.as_bytes())?;
+                    self.files.insert(file, f);
+                }
+                Rec::Line { file, line } => {
+                    if let Some(f) = self.files.get_mut(&file) {
+                        writeln!(f, "{line}")?;
+                    }
+                }
+                Rec::Close { file } => {
+                    self.files.remove(&file);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A stdin line "quit" stops the server cleanly (Bye to everyone). Ctrl+C or killing the process

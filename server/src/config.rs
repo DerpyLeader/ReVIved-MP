@@ -11,6 +11,7 @@
 //! seconds_per_minute = 2.0    # real seconds per game minute
 //! weather = 0                 # weather type hash sent to joiners; 0 = leave the weather alone
 //! ambient = false             # B99/A80: share one player's traffic and pedestrians with everyone
+//! record = ""                 # B107: folder to record every player's path into ("" = off)
 //! ```
 
 use std::fmt;
@@ -30,6 +31,8 @@ pub struct Config {
     pub weather: u32,
     /// B99/A80: ambient world sync on (host-authoritative traffic and peds). Off by default.
     pub ambient: bool,
+    /// B107: record each player's path into this folder (empty = off).
+    pub record: String,
 }
 
 impl Default for Config {
@@ -45,6 +48,7 @@ impl Default for Config {
             seconds_per_minute: 2.0,
             weather: 0,
             ambient: false,
+            record: String::new(),
         }
     }
 }
@@ -129,6 +133,7 @@ impl Config {
                     }
                 }
                 "motd" => c.motd = string()?,
+                "record" => c.record = string()?,
                 "exe_sha256" => {
                     let s = string()?;
                     c.exe_sha256 = if s.is_empty() {

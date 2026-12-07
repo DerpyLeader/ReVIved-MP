@@ -178,5 +178,7 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
   go forward.
 - Config file `revived-server.toml` (flat `key = value`): `port` (7777), `bind` ("0.0.0.0"),
   `password` (""), `max_players` (16, valid range 1–16), `motd`, `exe_sha256` (""),
-  `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none). Example:
+  `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none), `ambient` (false), `record` ("" = off;
+  B107: a folder; each run writes `session-<unix time>/<nn>-<name>.path`, one path file per player stint at
+  10 Hz, replayed with `bot/replay/replay.py`; also `--record DIR`). Example:
   `server/revived-server.example.toml`.

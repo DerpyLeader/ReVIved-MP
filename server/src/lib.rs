@@ -6,6 +6,7 @@
 pub mod ambient;
 pub mod combat;
 pub mod config;
+pub mod record;
 
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102). Applies once the server itself is at least this version.
@@ -119,6 +120,11 @@ impl Server {
 
     pub fn player_names(&self) -> Vec<(u8, String)> {
         self.players.values().map(|p| (p.id, p.name.clone())).collect()
+    }
+
+    /// B107: everyone with a state: (id, name, server time it arrived, newest state), for recording.
+    pub fn states(&self) -> Vec<(u8, &str, u64, PlayerState)> {
+        self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, p.name.as_str(), t, s))).collect()
     }
 
     /// Game-clock minutes since midnight at server time `now_us`.
