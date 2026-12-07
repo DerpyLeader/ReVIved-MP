@@ -1500,8 +1500,10 @@ impl World {
             ped_by_key.push(((unsafe { engine::entity_id(ped) } & 0xffff) as u16, ped));
             let vel = unsafe { engine::velocity(ped) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
             let dead = unsafe { engine::death_state(ped) } >= g::death_state::DYING;
+            // Traffic first (cars and their drivers), then walkers: 48 entries go to the most visible.
+            let rank = if in_car.is_some() { d } else { d + 1000.0 };
             found.push((
-                d,
+                rank,
                 AmbientEntity {
                     key: (unsafe { engine::entity_id(ped) } & 0xffff) as u16,
                     kind: AmbientKind::Ped,
