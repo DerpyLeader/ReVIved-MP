@@ -33,6 +33,7 @@
 # 0.3.10 (B103): bot "weapon" (hex) -> --weapon, "shoot_every" (s) -> --shoot-every (bots from 0.0.41 on).
 # 0.3.11 (A80): job bot "ambient": true -> revived-server --ambient; bot "ambient_host" (count) -> --ambient-host N
 # (both from 0.0.47 on). A81: bot "vehicle_shape": "bot"|"client"|"client-0.0.34" -> --vehicle-shape (0.0.35 on).
+# 0.3.12 (A90/B108): bot "hit_target" (name or id) -> --hit-target, "hit_every" (s), "hit_damage" (bots 0.0.49 on).
 # 0.3.9 (A84): job "close_gracefully": true -> at the end, CloseMainWindow() on larp, wait up to 15 s for it to exit
 # (result.json close_s / closed_by_itself), then the usual forced stop.
 #
@@ -46,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.11 (A80/A81: server ambient, bot ambient_host, vehicle_shape)'
+$Version = 'revived-runner 0.3.12 (A90/B108: bot hit_target, hit_every, hit_damage)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -291,9 +292,10 @@ function Run-Job($jobFile) {
             if ($null -ne $b.vehicle) { if ([string]$b.vehicle -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--vehicle', [string]$b.vehicle) } else { Say "bot '$n': vehicle '$($b.vehicle)' refused" } }
             if ($b.weapon) { if ([string]$b.weapon -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--weapon', [string]$b.weapon) } else { Say "bot '$n': weapon refused" } }
             if ($b.outfit) { if ([string]$b.outfit -match '^[0-9A-Fa-fx:,]+$') { $argv += @('--outfit', [string]$b.outfit) } else { Say "bot '$n': outfit refused" } }
+            if ($b.hit_target) { if ([string]$b.hit_target -match '^[A-Za-z0-9._-]+$') { $argv += @('--hit-target', [string]$b.hit_target) } else { Say "bot '$n': hit_target refused" } }
             if ($b.vehicle_shape) { if ([string]$b.vehicle_shape -match '^(bot|client|client-0\.0\.34)$') { $argv += @('--vehicle-shape', [string]$b.vehicle_shape) } else { Say "bot '$n': vehicle_shape refused" } }
             if ($b.model) { if ([string]$b.model -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--model', [string]$b.model) } else { Say "bot '$n': model '$($b.model)' refused" } }
-            foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'), @('die_at','--die-at'), @('respawn_after','--respawn-after'), @('speed','--speed'), @('drive_from','--drive-from'), @('drive_to','--drive-to'), @('shoot_every','--shoot-every'), @('ambient_host','--ambient-host'))) {
+            foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'), @('die_at','--die-at'), @('respawn_after','--respawn-after'), @('speed','--speed'), @('drive_from','--drive-from'), @('drive_to','--drive-to'), @('shoot_every','--shoot-every'), @('ambient_host','--ambient-host'), @('hit_every','--hit-every'), @('hit_damage','--hit-damage'))) {
                 $v = $b.($k[0])
                 if ($null -ne $v) {
                     $d = 0.0

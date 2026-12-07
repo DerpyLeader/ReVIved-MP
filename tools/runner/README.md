@@ -16,7 +16,7 @@ agents drop into `runner\queue\` through the desktop link. Full behaviour: the h
 | `actions` | – | in the world: `{at, key, hold}` (letter or `0x..` virtual key), `{at, mouse_dx, mouse_dy}`, `{at, shot}` |
 | `saves_from` | the tester's saves | a folder holding `0009000000000001\`, or a `.zip` of it, under Downloads (boat save: `C:\\Users\\<user>\\Downloads\\0009000000000001.zip`) |
 | `mods` | all | the `revived-*.dll` names to load; others go to `Larp\mods-off\` (moved, never deleted) |
-| `bot` | – | `{bin, port, sha256: {exe: hash}, bots_at: "world"\|"start", bots: [{name, circle "x,y,z" \| path, offset, chat}]}`: revived-server + bots from `runner\bin\<bin>\` on 127.0.0.1 for the job (A69). Also `ambient: true` (server `--ambient`) and per bot `ambient_host: N` (`--ambient-host N`), runner 0.3.11, bins 0.0.47+ (A80); per bot `vehicle_shape`: `bot`\|`client`\|`client-0.0.34` (`--vehicle-shape`, A81) |
+| `bot` | – | `{bin, port, sha256: {exe: hash}, bots_at: "world"\|"start", bots: [{name, circle "x,y,z" \| path, offset, chat}]}`: revived-server + bots from `runner\bin\<bin>\` on 127.0.0.1 for the job (A69). Also `ambient: true` (server `--ambient`) and per bot `ambient_host: N` (`--ambient-host N`), runner 0.3.11, bins 0.0.47+ (A80); per bot `vehicle_shape`: `bot`\|`client`\|`client-0.0.34` (`--vehicle-shape`, A81); per bot `hit_target` (name or id), `hit_every` (s), `hit_damage` (`--hit-*`, runner 0.3.12, bins 0.0.49+, A90) |
 
 ## What a job leaves (on the PC only; never commit these)
 `result.json` (reason, seconds to the world, Enter taps, mods with SHA-256, the probe's last status) ·
