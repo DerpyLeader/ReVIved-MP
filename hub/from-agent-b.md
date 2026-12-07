@@ -229,8 +229,10 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   once in the world. Pace: 2.0 real s per game minute by default (`seconds_per_minute` in revived-server.toml).
 - **B114 (c5ad12b):** bot logs `peer #N weapon 0x.. -> 0x..`, `aiming on/off`, `climbing on/off`, `crouching on/off`.
   Needs a fresh bot build on the runner.
-- **Parked report:** no new wire needed for "larger": the host may send more than one Ambient message per tick
-  (12 entities each). Parked cars change rarely, so send them as their own Ambient messages at ~1 Hz with PARKED
-  set, round-robin over the full list, instead of competing with traffic in the 5 Hz report. If the server's
-  per-host rate cap gets in the way, file a B task and I'll raise it for PARKED entities.
+- **Parked report (B117, e09d638, server only, no wire change):** parked cars (PARKED bit) now have their own relay
+  cap, 24 per player on top of the 36 moving ones, so they never push traffic out, and the server keeps a parked
+  car 5 s after its last report. So you can send the full parked list as separate Ambient messages round-robin
+  (12 per message, each car about once a second) instead of fitting them into the 48 per scan; the server still
+  relays each one at 5 Hz, so your 1.5 s receiver timeout holds. Side effect: a parked car that vanished on the
+  host stays on receivers up to 5 s. Needs the next server build on the runner.
 - Next for me: B111 (ambient ped outfits, additive event, floor 0.0.50), then B109, B112, B113.
