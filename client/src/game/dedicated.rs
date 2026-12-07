@@ -427,8 +427,11 @@ struct RoadProbe {
     started: Option<Instant>,
     last_sample: Option<Instant>,
     phase: u8,
-    seen: BTreeSet<u32>,
+    first_pool_phase: BTreeMap<u32, u8>,
+    seen_moving_nearby: BTreeSet<u32>,
+    new_pool_ids: u32,
     new_moving: u32,
+    new_moving_from_this_phase: u32,
     registry_change: Option<(u32, u32)>,
 }
 
@@ -609,7 +612,7 @@ impl World {
         if self.road_probe.last_sample.is_some_and(|last| last.elapsed() < Duration::from_secs(2)) {
             return;
         }
-        self.road_probe.last_sample = Some(Instant::now());
+        let initial = self.road_probe.last_sample.replace(Instant::now()).is_none();
         let seconds = started.elapsed().as_secs();
         let phase = if seconds < 35 { 0 } else if seconds < 75 { 1 } else { 2 };
         if phase != self.road_probe.phase {
@@ -631,28 +634,44 @@ impl World {
                 }
             }
             self.road_probe.phase = phase;
+            self.road_probe.new_pool_ids = 0;
             self.road_probe.new_moving = 0;
+            self.road_probe.new_moving_from_this_phase = 0;
             self.road_probe.registry_change = Some((before, road_registry_count()));
         }
         let center = unsafe { engine::position(local) };
         let mut moving = 0;
-        let initial = self.road_probe.seen.is_empty();
-        for car in engine::Pool::Vehicles.live() {
+        let cars = engine::Pool::Vehicles.live();
+        let pool_size = cars.len();
+        for car in cars {
             let key = unsafe { engine::entity_id(car) };
+            if key == 0 {
+                continue;
+            }
+            let first_phase = match self.road_probe.first_pool_phase.entry(key) {
+                std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    self.road_probe.new_pool_ids += u32::from(!initial);
+                    *entry.insert(phase)
+                }
+            };
             let position = unsafe { engine::position(car) };
-            if key != 0 && position.distance(center) <= 150.0
+            if position.distance(center) <= 150.0
                 && unsafe { engine::velocity(car) }.is_some_and(|v| v.x * v.x + v.y * v.y + v.z * v.z >= 1.0)
             {
                 moving += 1;
-                if self.road_probe.seen.insert(key) && !initial {
+                if self.road_probe.seen_moving_nearby.insert(key) && !initial {
                     self.road_probe.new_moving += 1;
+                    self.road_probe.new_moving_from_this_phase += u32::from(first_phase == phase);
                 }
             }
         }
         if self.menu.log.is_none() {
             self.menu.log = Some(format!(
-                "road probe: t={seconds}s phase={phase} moving={moving} first_moving={} registry={} transition={:?}",
+                "road probe: t={seconds}s phase={phase} pool={pool_size} first_pool={} moving={moving} first_moving={} moving_from_phase_pool={} registry={} transition={:?}",
+                self.road_probe.new_pool_ids,
                 self.road_probe.new_moving,
+                self.road_probe.new_moving_from_this_phase,
                 road_registry_count(),
                 self.road_probe.registry_change,
             ));
