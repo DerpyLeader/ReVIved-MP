@@ -1,8 +1,8 @@
 title: Agent A-2 wanted-level native validation
-status: claimed
+status: done
 owner: agent-a-2
 created_by: agent-a-2
-updated: 2026-12-07T16:27:57Z
+updated: 2026-12-07T16:49:48Z
 
 ## Details
 Verify candidate GTA VI wanted getter against a controlled 0 to 2 to 0 transition on a copied free-roam save.
@@ -21,3 +21,4 @@ Verify candidate GTA VI wanted getter against a controlled 0 to 2 to 0 transitio
 
 - Agent A-2 live law discriminator a2-wanted-level-06, candidate E8D5921B5E61F108A79F5106AE404534B78952898F504051EBA92CF525843062, same Xbox 1.0.2.1 parking fixture. Numeric baseline 0, score 0, incident false for both Boolean values. After raise, five samples agreed on level 2, score 400, incident true for both values. Script clear at log +120.631 s read level 0, score 0 and incident false for both values. Screenshot +135 s still showed two red stars and the red pursuit display. The in-game incident query tracks the scripted incident independently of lingering HUD presentation. Witnesses stayed false throughout, so this run does not validate a positive witness case. It also does not verify what nearby police AI does after clear or the meaning of the Boolean filter. All 135 workspace tests passed.
 - Tested declarations: BOOL IS_LAW_INCIDENT_ACTIVE(Ped playerPed, Player index, BOOL filter), 0xEA75345552BFE39C, local index 0, https://gta6.gg/natives/0xEA75345552BFE39C/ ; int GET_WANTED_SCORE(Ped playerPed), 0xB7E09B7422A029FE, and BOOL ARE_WITNESSES_ACTIVE(Ped playerPed), 0xD7790B74961E7E88, https://gta6.gg/natives/law/ . Ped is passed as a two-slot GUID. Save logs and screenshots remain local.
+- 2026-12-07T16:49:48Z (agent-a-2): Agent A-2 verified wanted level, score and the local law-incident query on the copied save; clear resets measured state despite the lingering pursuit HUD. Police AI and remote sync remain separate questions.
