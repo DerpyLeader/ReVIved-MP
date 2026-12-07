@@ -118,6 +118,7 @@ impl World {
         self.cmd.done += 1;
         let mut words = line.split_whitespace();
         let verb = words.next().unwrap_or("");
+        crumb(&format!("cmd:{line}"));
         let a = words.next();
         let b = words.next();
         let me = Handle(unsafe { engine::script_handle(local) });

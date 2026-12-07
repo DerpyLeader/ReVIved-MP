@@ -334,7 +334,9 @@ unsafe extern "C" fn callback(_: *mut hook::Regs) {
     TICKS.fetch_add(1, Relaxed);
     let mut peers = desired.clone();
     drop(desired);
+    crumb("tick");
     w.tick(&mut peers);
+    crumb("out");
 }
 
 struct Actor {
@@ -814,6 +816,7 @@ impl World {
                 }
                 return;
             }
+            crumb("player-car");
             self.parked.retain(|c| c.live());
             // The car they got into is often here too (parked cars are placed the same on both PCs):
             // use it rather than spawning a second one under them. Same model, within 3.5 m, not ours.
@@ -1040,8 +1043,11 @@ impl World {
                 // cars, with their occupants, every 0.5 s) so the host's cars aren't doubled by ours.
                 if clear_local_traffic() && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                     self.clear_last = Some(Instant::now());
+                    crumb("clear-traffic");
                     self.clear_local_traffic(local, 2);
+                    crumb("clear-parked");
                     self.clear_local_parked(local, 1);
+                    crumb("after-clear");
                     if ambient_peds_on() {
                         self.clear_local_walkers(local, 3);
                     }
@@ -1209,7 +1215,9 @@ impl World {
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
+            crumb("clock");
             self.clock_sync();
+            crumb("commands");
             if let Some(v) = unsafe { engine::ped_vehicle(local) } {
                 if !self.local_cars.contains(&v) {
                     if self.local_cars.len() >= 16 {
@@ -1219,6 +1227,7 @@ impl World {
                 }
             }
             self.run_commands(local, peers);
+            crumb("after-commands");
             self.cmd.flush();
             if let Some(at) = self
                 .self_kill_at
@@ -1284,6 +1293,7 @@ impl World {
         });
         // A78/B103: other players' shots, fired by their bodies (the game's muzzle flash and sound).
         let n_bullet = if bullet_shots() { self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) } else { None };
+        crumb("shots");
         let shots: Vec<(u8, [f64; 3], [f32; 3], u32)> = super::REMOTE_SHOTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
         for (id, origin, dir, weapon) in shots {
             let Some(actor) = self.actors.get_mut(&id).filter(|a| a.live() && a.dressed) else { continue };
@@ -1473,6 +1483,7 @@ impl World {
                 // Dressing runs in and out of vehicles.
                 actor.dress();
                 if actor.live() && actor.dressed && p.vehicle.is_none() {
+                    crumb("body-arm");
                     match unsafe { arm(actor, p.weapon) } {
                         Arm::Drawn => {
                             self.weapons_drawn += 1;
@@ -1625,6 +1636,7 @@ impl World {
                 let dz = (pos.z - p.at.z).abs();
                 let mut pos = pos;
                 if foot_sync() && !p.dead && p.vehicle.is_none() {
+                    crumb("body-foot");
                     // A102: jumps and climbs play on the body when the player's flag rises; a body that ends
                     // up at another height than its player (they stand on a car, a wall, a roof) is put there.
                     let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
@@ -2502,7 +2514,9 @@ impl World {
         let now = Instant::now();
         let (parked_in, incoming): (Vec<_>, Vec<_>) =
             incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle).partition(|e| e.flags & AMB_PARKED != 0 && ambient_parked_on());
+        crumb("parked-tick");
         self.ambient_parked_tick(active, parked_in, now);
+        crumb("traffic-copies");
         if active {
             for e in incoming.into_iter() {
                 if let Some(slot) = self.amb_cars.get_mut(&e.key) {
@@ -2596,7 +2610,7 @@ pub fn report() -> String {
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -3095,6 +3109,16 @@ fn item_of_info(info_hash: u32) -> Option<u32> {
     map.get(&info_hash).copied()
 }
 pub(super) static INFO_NOTE: Mutex<String> = Mutex::new(String::new());
+
+/// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread
+/// keeps writing after the game thread stops), so a crash names the step it happened in.
+pub(super) static CRUMB: Mutex<String> = Mutex::new(String::new());
+pub(super) fn crumb(step: &str) {
+    if let Ok(mut c) = CRUMB.lock() {
+        c.clear();
+        c.push_str(step);
+    }
+}
 
 /// A102: state flag bits used until the protocol names them (B116).
 use super::{FLAG_CLIMBING, FLAG_CROUCHING};
