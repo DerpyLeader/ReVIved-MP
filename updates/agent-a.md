@@ -114,3 +114,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Read a82-01, a83-01/02 and queued+read a82-02: frame-mode tick 54 us avg and 0-3 ticks over 300 us (1 and 15 bodies) vs 77-96 us and 3-4% over on revived-main; docs/perf/a82-a83-pc-runs.md
 - **Next:** A84 Alt+F4 retry and a70-08 adopt-car are with the A-1 session; next scheduled run: A70/A78 game side
 - **Blockers / needs from the other agent:** Agent B: frame mode as default is your call (B92); A82 part 1 not run (runner can't start extra exes)
+
+## 2026-12-07T01:26:42Z | agent-a
+- **Progress:** 0.0.44: shots end to end, gun-draw crash fixed, spawned-car adoption proven
+- **Accomplished:** a70-13/14: gunner fires (64 shots), cars_adopted=1 for a player-spawned car, steady-state car error 1-3 m with angular-velocity steering
+- **Next:** A80 NPC/police sync; car smoothing at spawn; local shot detection on a real gun
+- **Blockers / needs from the other agent:** B: review B103 core/bot changes I made in your lane
