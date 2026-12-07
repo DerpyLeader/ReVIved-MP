@@ -280,6 +280,12 @@ fn translated_lock(base: usize, site: viper_rt::layout::Site) -> bool {
         && thunk[16] == 0xc3
 }
 
+/// Death announcer on screen; `REVIVED_DEATH_ALERTS=0` turns it off.
+fn death_alerts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_DEATH_ALERTS").map_or(true, |v| v != "0"))
+}
+
 fn any_thread() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("REVIVED_ANY_THREAD").map_or(true, |v| v != "0"))
@@ -446,6 +452,14 @@ struct World {
     weapons_unknown: u64,
     /// B103/A78: shots we fired (sent) and other players' shots played on their bodies.
     shots_sent: u64,
+    /// Death announcer: last known DEAD state per player, who we last hit (and when), who last hit us,
+    /// whether we were dead last tick, and announcements made.
+    peer_dead: BTreeMap<u8, bool>,
+    hit_on: BTreeMap<u8, Instant>,
+    hit_by: Option<(u8, Instant)>,
+    local_was_dead: bool,
+    deaths_announced: u64,
+    last_death_msg: String,
     /// REVIVED_TEST_HIT_SELF "damage,every_s" (runner tests only): fake remote hits on us.
     test_hit_self: Option<(u16, f32)>,
     test_hit_last: Option<Instant>,
@@ -739,6 +753,25 @@ impl World {
     }
 
     fn tick(&mut self, peers: &mut [Peer]) {
+        // Death announcer (other players): "<name> died", or "You killed <name>" when our hit landed in the
+        // last 3 s (shooter decides, A79). Edges only; a player first seen dead isn't announced.
+        if death_alerts() {
+            let mut lines = Vec::new();
+            for p in peers.iter() {
+                let was = self.peer_dead.insert(p.id, p.dead);
+                if p.dead && was == Some(false) {
+                    let ours = self.hit_on.get(&p.id).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    lines.push(if ours { format!("You killed {}", p.name) } else { format!("{} died", p.name) });
+                }
+            }
+            self.peer_dead.retain(|id, _| peers.iter().any(|p| p.id == *id));
+            self.hit_on.retain(|_, t| t.elapsed() < Duration::from_secs(10));
+            if !lines.is_empty() {
+                self.deaths_announced += lines.len() as u64;
+                self.last_death_msg = lines.join(" / ");
+                announce(lines.into_iter());
+            }
+        }
         let local = engine::local_ped();
         let local_ok =
             engine::Pool::Peds.slot_of(local).is_some() && super::puppet::human_ped(local);
@@ -895,6 +928,21 @@ impl World {
                 }
             }
             super::LOCAL_LIFE.store(super::LIFE_VALID | pct | if dead { super::LIFE_DEAD } else { 0 }, Relaxed);
+            // Death announcer (local): who killed us, if a player's hit landed in the last 3 s.
+            if dead && !self.local_was_dead && death_alerts() {
+                let killer = self
+                    .hit_by
+                    .filter(|(_, t)| t.elapsed() < Duration::from_secs(3))
+                    .and_then(|(id, _)| peers.iter().find(|p| p.id == id).map(|p| p.name.clone()));
+                let msg = match killer {
+                    Some(name) => format!("{name} killed you"),
+                    None => "You died".to_string(),
+                };
+                self.last_death_msg.clone_from(&msg);
+                announce(std::iter::once(msg));
+                self.deaths_announced += 1;
+            }
+            self.local_was_dead = dead;
             // A79: hits other players' shots did to us (shooter decides): our own health drops the
             // game's way, so death, ragdoll and the death cam follow and DEAD goes out as usual.
             if let Some((dmg, every)) = self.test_hit_self {
@@ -909,6 +957,9 @@ impl World {
                 }
             }
             let hits: Vec<(u8, u16)> = super::REMOTE_HITS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+            if let Some((by, _)) = hits.iter().rev().find(|(by, _)| *by != 0) {
+                self.hit_by = Some((*by, Instant::now()));
+            }
             if !hits.is_empty() && !dead {
                 let total: u32 = hits.iter().map(|(_, d)| *d as u32).sum();
                 self.hits_taken += hits.len() as u64;
@@ -1189,6 +1240,7 @@ impl World {
                                         q.push((p.id, dmg));
                                     }
                                 }
+                                self.hit_on.insert(p.id, Instant::now());
                                 self.hits_sent += 1;
                             } else {
                                 self.hits_ignored += 1;
@@ -1926,8 +1978,8 @@ pub fn report() -> String {
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
