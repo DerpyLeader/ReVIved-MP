@@ -42,6 +42,12 @@ pub static LOCAL_HITS: std::sync::Mutex<Vec<(u8, u16)>> = std::sync::Mutex::new(
 /// A79: hits other players report on us (shooter id, damage), filled by the session from
 /// Event::Hit (B108), applied to the local player by the game.
 pub static REMOTE_HITS: std::sync::Mutex<Vec<(u8, u16)>> = std::sync::Mutex::new(Vec::new());
+/// A80/B111: outfits of ambient peds the host reported (key, items), each sent once by the host's
+/// game; the session sends them as an ambient-outfit event (B111).
+pub static AMBIENT_OUTFITS_OUT: std::sync::Mutex<Vec<(u16, Vec<[u32; 2]>)>> = std::sync::Mutex::new(Vec::new());
+/// A80/B111: the host's ambient ped outfits by key, filled by the session; cleared on a host change.
+pub static AMBIENT_OUTFITS_IN: std::sync::Mutex<std::collections::BTreeMap<u16, Vec<[u32; 2]>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 /// The local player's outfit items `[hash, variant]` (A77), refreshed by `dedicated`; the session
 /// sends it when it changes and every 10 s.
 pub static LOCAL_OUTFIT: std::sync::Mutex<Vec<[u32; 2]>> = std::sync::Mutex::new(Vec::new());
