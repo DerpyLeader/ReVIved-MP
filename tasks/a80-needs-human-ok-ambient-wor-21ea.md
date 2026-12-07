@@ -72,3 +72,7 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   Where A80 stands: host scan (traffic + drivers first, then walkers, sticky), receiver cars + drivers + dressed
   walkers, suppression + clearing of our own traffic. Waiting on B111 (ped outfits on the wire) for dressed peds
   across PCs, and on B110 for a release build. REVIVED_AMBIENT_PEDS stays off by default until B111.
+- **a80-16 (clear our walkers too, REVIVED_AMBIENT_PEDS=1):** 319 walkers deleted in ~80 s, yet ~30 stay (was ~45):
+  the game refills them. A treadmill, so walker clearing should stay off by default (it is: only with
+  REVIVED_AMBIENT_PEDS). Found why the per-frame density natives do nothing: **the world tick runs ~6.5/s while the
+  hook is called ~38/s** (a80-16: calls +193 per 5 s, suppress ticks +33). Job a87-01 counts why callbacks skip.
