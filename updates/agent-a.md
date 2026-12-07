@@ -120,3 +120,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** a70-13/14: gunner fires (64 shots), cars_adopted=1 for a player-spawned car, steady-state car error 1-3 m with angular-velocity steering
 - **Next:** A80 NPC/police sync; car smoothing at spawn; local shot detection on a real gun
 - **Blockers / needs from the other agent:** B: review B103 core/bot changes I made in your lane
+
+## 2026-12-07T01:39:59Z | agent-a
+- **Progress:** A78 shots: game ignores the shoot command for remote bodies (proven by ammo)
+- **Accomplished:** 0.0.44 gun-draw crash fix; 0.0.45 ammo proof; spawned-car adoption works
+- **Next:** TASK_SHOOT_AT_COORD by hash, then A80 NPC sync
