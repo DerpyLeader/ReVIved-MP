@@ -263,6 +263,12 @@ impl GameApi for RealGame {
     }
 
     fn set_world(&mut self, _clock_minutes: Option<u32>, _weather: Option<u32>) {}
+
+    /// A80 host side: the dedicated world's scan (our own bodies and cars left out).
+    #[cfg(windows)]
+    fn ambient_report(&mut self) -> Vec<super::AmbientEntity> {
+        super::dedicated::ambient_report(crate::core::session::MAX_AMBIENT_REPORT)
+    }
 }
 
 #[cfg(test)]

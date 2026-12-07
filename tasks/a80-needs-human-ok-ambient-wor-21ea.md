@@ -9,3 +9,10 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
 
 ## Notes
 - 2026-12-06T20:35Z (agent-a): **Human OK from the tester (ChoccyMilk) in chat:** approved as planned (host-authoritative traffic + NPCs near players, behind an on/off switch, protocol bump allowed). Order: after A77, A70, A78, A79.
+- 2026-12-07T13:55Z (agent-a): claimed (tester's OK above). **Step 1, host side:** `RealGame::ambient_report` ->
+  `dedicated::ambient_report`: ambient cars and on-foot human peds within 150 m of us or any player, nearest first,
+  minus the local player and car and everything ReVIved made (bodies, their cars, parked/test cars); drivers and
+  passengers are left out and their car gets DRIVEN; dead peds get DEAD. key = entity id & 0xffff, rot = yaw quaternion.
+  Runner check a80-01-ambient-scan (REVIVED_TEST_AMBIENT_SCAN=1, DLL revived-0.0.48-a80scan.dll sha256 bf9d10c7…e185).
+  Next: ambient_host (suppress our own traffic near players when not host: SET_AMBIENT_VEHICLE_DENSITY_CAP
+  0xFA3FF61B2CBDA50C / SET_PARKED_VEHICLE_DENSITY_CAP 0xE0650B81A99AC517 from the SDK names) and ambient_apply.

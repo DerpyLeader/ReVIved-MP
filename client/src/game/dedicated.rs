@@ -233,6 +233,7 @@ pub fn install(base: usize) -> Result<(), String> {
                 Some((u32::from_str_radix(f.first()?.trim_start_matches("0x"), 16).ok()?, Vec3::new(n(1)?, n(2)?, n(3)?), n(4)?, n(5)?))
             }),
             paint: paint::PaintProbe::from_env(),
+            test_ambient_scan: std::env::var("REVIVED_TEST_AMBIENT_SCAN").is_ok_and(|v| v == "1"),
             test_damage_body: std::env::var("REVIVED_TEST_DAMAGE_BODY").ok().and_then(|v| {
                 let (d, e) = v.split_once(',')?;
                 Some((d.trim().parse().ok()?, e.trim().parse().ok()?))
@@ -490,6 +491,13 @@ struct World {
     blips: super::blips::Blips,
     /// A85: the session bar's last text (sent to the movie when it changes).
     session_shown: String,
+    /// A80: host reports made / entities in them, and what the last scan saw.
+    ambient_reports: u64,
+    ambient_reported: u64,
+    ambient_seen: String,
+    /// REVIVED_TEST_AMBIENT_SCAN=1 (runner tests only): scan every 5 s without a session.
+    test_ambient_scan: bool,
+    ambient_scan_last: Option<Instant>,
     /// A86: paint discovery probe (REVIVED_PAINT_PROBE, off by default).
     paint: paint::PaintProbe,
 }
@@ -701,6 +709,12 @@ impl World {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+            }
+            if self.test_ambient_scan && self.ambient_scan_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                self.ambient_scan_last = Some(Instant::now());
+                let n = self.ambient_scan(48).len();
+                self.ambient_reports += 1;
+                self.ambient_reported += n as u64;
             }
             if self.paint.on() {
                 self.paint.tick(local);
@@ -1287,6 +1301,106 @@ pub fn take_menu_log() -> Option<String> {
     WORLD.get()?.try_lock().ok()?.menu.log.take()
 }
 
+/// A80 (host side): the ambient vehicles and peds near us and the players we know, nearest first, at
+/// most `max`. Leaves out the local player, our car, and everything ReVIved made (bodies, their cars,
+/// parked and test cars). `key` = the entity id's low 16 bits (stable while it exists).
+pub fn ambient_report(max: usize) -> Vec<revived_proto::AmbientEntity> {
+    let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) else { return Vec::new() };
+    let out = w.ambient_scan(max);
+    w.ambient_reported += out.len() as u64;
+    w.ambient_reports += 1;
+    out
+}
+
+impl World {
+    fn ambient_scan(&mut self, max: usize) -> Vec<revived_proto::AmbientEntity> {
+        use revived_proto::{ambient_flags as af, AmbientEntity, AmbientKind, AMBIENT_RADIUS_M};
+        let local = engine::local_ped();
+        if engine::Pool::Peds.slot_of(local).is_none() {
+            return Vec::new();
+        }
+        // SAFETY: live pool elements throughout; VIper's readers check what they dereference.
+        let me = unsafe { engine::position(local) };
+        let mut centres = vec![me];
+        if let Ok(d) = DESIRED.lock() {
+            centres.extend(d.iter().map(|p| p.at));
+        }
+        let near = |at: Vec3| centres.iter().map(|c| c.distance(at)).fold(f32::INFINITY, f32::min);
+        let mine_car = unsafe { engine::ped_vehicle(local) };
+        let ours: Vec<usize> = self
+            .actors
+            .values()
+            .map(|a| a.ptr)
+            .chain(self.cars.values().map(|c| c.ptr))
+            .chain(self.parked.iter().map(|c| c.ptr))
+            .chain(self.test_cars.iter().map(|c| c.ptr))
+            .chain(std::iter::once(local))
+            .chain(mine_car)
+            .collect();
+        let radius = AMBIENT_RADIUS_M as f32;
+        let yaw_quat = |h: f32| [0.0, 0.0, (h * 0.5).sin(), (h * 0.5).cos()];
+        let mut found: Vec<(f32, AmbientEntity)> = Vec::new();
+        let mut driven: Vec<usize> = Vec::new();
+        for ped in engine::Pool::Peds.live() {
+            if ours.contains(&ped) || !super::puppet::human_ped(ped) {
+                continue;
+            }
+            let in_car = unsafe { engine::ped_vehicle(ped) };
+            if let Some(car) = in_car {
+                driven.push(car);
+                continue; // a driver/passenger travels with its car
+            }
+            let at = unsafe { engine::position(ped) };
+            let d = near(at);
+            if d.is_nan() || d > radius {
+                continue;
+            }
+            let vel = unsafe { engine::velocity(ped) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            let dead = unsafe { engine::death_state(ped) } >= g::death_state::DYING;
+            found.push((
+                d,
+                AmbientEntity {
+                    key: (unsafe { engine::entity_id(ped) } & 0xffff) as u16,
+                    kind: AmbientKind::Ped,
+                    model: unsafe { engine::model_of(ped) } as u32,
+                    pos: [at.x as f64, at.y as f64, at.z as f64],
+                    rot: yaw_quat(unsafe { engine::heading(ped) }),
+                    vel: [vel.x, vel.y, vel.z],
+                    flags: if dead { af::DEAD } else { 0 },
+                },
+            ));
+        }
+        for car in engine::Pool::Vehicles.live() {
+            if ours.contains(&car) {
+                continue;
+            }
+            let at = unsafe { engine::position(car) };
+            let d = near(at);
+            if d.is_nan() || d > radius {
+                continue;
+            }
+            let vel = unsafe { engine::velocity(car) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            found.push((
+                d,
+                AmbientEntity {
+                    key: (unsafe { engine::entity_id(car) } & 0xffff) as u16,
+                    kind: AmbientKind::Vehicle,
+                    model: unsafe { engine::model_of(car) } as u32,
+                    pos: [at.x as f64, at.y as f64, at.z as f64],
+                    rot: yaw_quat(unsafe { engine::heading(car) }),
+                    vel: [vel.x, vel.y, vel.z],
+                    flags: if driven.contains(&car) { af::DRIVEN } else { 0 },
+                },
+            ));
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (cars, peds) = found.iter().fold((0, 0), |(c, p), (_, e)| if e.kind == AmbientKind::Vehicle { (c + 1, p) } else { (c, p + 1) });
+        let moving = found.iter().filter(|(_, e)| e.vel.iter().map(|v| v * v).sum::<f32>() > 1.0).count();
+        self.ambient_seen = format!("cars={cars} peds={peds} moving={moving} driven={}", driven.len());
+        found.into_iter().take(max).map(|(_, e)| e).collect()
+    }
+}
+
 pub fn report() -> String {
     let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) else {
         return "dedicated: busy".into();
@@ -1294,8 +1408,8 @@ pub fn report() -> String {
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
