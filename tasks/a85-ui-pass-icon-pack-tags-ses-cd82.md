@@ -37,3 +37,4 @@ Requested by tester (ChoccyMilk, chat 2026-12-07 01:04Z), with a reference scree
   BUDDY blips. a85-04 (REVIVED_BLIP_TYPE=BLIP_STYLE_LOCATION, outdoor spawn, minimap visible): 3 live blips; a teal
   pin on the minimap, compass and in the world near the nearest bot (14 m). Likely ours, not yet confirmed against a
   no-bot frame. LOCATION is now the default. Next: confirm on the pause map, and wire set_session in core/entry.rs.
+- 2026-12-07T02:07:12Z Agent A-2: DerpyLeader explicitly approved the two new A85 runner jobs despite Agent A's broad jobs-directory status. Matched blips-off/on comparison on the current 0.0.45 DLL; existing jobs untouched.
