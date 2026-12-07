@@ -102,7 +102,8 @@ Close larp. Host: Ctrl+C in the server window. To return to your normal setup, m
 - **Host never sees the join:** wrong address (must be the host's VPN address, not their home IP), the VPN network
   isn't Private, or the firewall blocked `revived-server.exe`. The joiner's client log says `refused` or nothing.
 - **"refused: WrongVersion"**: you're on different builds; both must use this exact ZIP (compare `SHA256SUMS.txt`).
-- **"refused: NameTaken"**: that name is still in the session (e.g. right after a crash). Wait ~10 s or pick another name.
+- **"refused: NameTaken"**: someone else in the session already uses that name; pick another. (Restarting after a crash under
+  your own name works at once with a 0.0.48 or newer server. With an older server, wait ~10 s or update the server.)
 - **"refused: Password"**: password mismatch.
 - **Joined but no body:** the other player must be in free roam too; bodies only appear once both are in the world.
   Press F9 in Diagnostics on both PCs and send the logs.
