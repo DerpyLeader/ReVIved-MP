@@ -1725,6 +1725,20 @@ impl World {
                     }
                 }
                 let holding = actor.held.is_some();
+                // A103 (after Cfx PR #4192, re-done here from the idea): while the player moves, the body's
+                // velocity is its player's velocity plus a bounded pull towards where the player is, every
+                // tick. The nav task still runs (it gives the walk), this keeps the body from trailing behind.
+                if foot_vel() && foot_sync() && !holding && !p.dead && p.vehicle.is_none() && !p.jumping && !p.climbing && !actor.pinned && speed > 0.3 {
+                    let (ex, ey) = (p.at.x - pos.x, p.at.y - pos.y);
+                    let e = ex.hypot(ey);
+                    if e < 8.0 {
+                        let pull = (e * 2.0).min(3.0);
+                        let (cx, cy) = if e > 0.05 { (ex / e * pull, ey / e * pull) } else { (0.0, 0.0) };
+                        let vz = unsafe { engine::velocity(actor.ptr) }.map_or(0.0, |v| v.z);
+                        unsafe { engine::set_velocity(actor.ptr, Vec3::new(p.velocity[0] + cx, p.velocity[1] + cy, vz)) };
+                        cmd_file::VEL_DRIVES.fetch_add(1, Relaxed);
+                    }
+                }
                 // A92 (runner only, REVIVED_GREY=aim): the aim task in place of the nav task.
                 let mut grey_aim = grey::AIM.lock().ok().and_then(|a| *a);
                 // A91 (opt-in, REVIVED_AIM_TASK=1): an aiming player's body walks to its goal while
@@ -3109,6 +3123,20 @@ fn item_of_info(info_hash: u32) -> Option<u32> {
     map.get(&info_hash).copied()
 }
 pub(super) static INFO_NOTE: Mutex<String> = Mutex::new(String::new());
+
+/// A103: velocity-driven following for on-foot bodies. `REVIVED_FOOT_VEL=1` turns it on at start; the test
+/// command `footvel on|off` switches it while running.
+pub(super) static FOOT_VEL: AtomicU32 = AtomicU32::new(2);
+fn foot_vel() -> bool {
+    match FOOT_VEL.load(Relaxed) {
+        2 => {
+            let on = std::env::var("REVIVED_FOOT_VEL").is_ok_and(|v| v == "1");
+            FOOT_VEL.store(on as u32, Relaxed);
+            on
+        }
+        v => v == 1,
+    }
+}
 
 /// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread
 /// keeps writing after the game thread stops), so a crash names the step it happened in.

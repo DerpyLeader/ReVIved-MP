@@ -36,6 +36,7 @@ pub(super) static FOOT_SNAPS: AtomicU64 = AtomicU64::new(0);
 pub(super) static FOOT_HOLDS: AtomicU64 = AtomicU64::new(0);
 /// A102/A98 counters.
 pub(super) static JUMPS: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEL_DRIVES: AtomicU64 = AtomicU64::new(0);
 pub(super) static CLIMBS: AtomicU64 = AtomicU64::new(0);
 pub(super) static HEIGHT_FIXES: AtomicU64 = AtomicU64::new(0);
 pub(super) static ARM_RETRIES: AtomicU64 = AtomicU64::new(0);
@@ -227,6 +228,24 @@ impl World {
                     }
                     _ => "bad time or native missing".into(),
                 },
+                "footvel" => {
+                    let on = a == Some("on");
+                    FOOT_VEL.store(on as u32, Relaxed);
+                    format!("velocity-driven following = {on}")
+                }
+                "track" => {
+                    // N samples, one per 0.5 s (each command slot), of how far each body is from its player.
+                    let line: Vec<String> = peers
+                        .iter()
+                        .filter_map(|p| {
+                            let a = self.actors.get(&p.id)?;
+                            let bp = engine::position(a.ptr);
+                            Some(format!("{}:err={:.2} speed={:.1}", p.name, (bp.x - p.at.x).hypot(bp.y - p.at.y), p.velocity[0].hypot(p.velocity[1])))
+                        })
+                        .collect();
+                    self.cmd.log.push(format!("track: label={} vel_drives={} {}", a.unwrap_or("-"), VEL_DRIVES.load(Relaxed), line.join(" ")));
+                    "logged".into()
+                }
                 "strict" => {
                     let on = a == Some("on");
                     crate::game::IN_WORLD_STRICT.store(on, Relaxed);
