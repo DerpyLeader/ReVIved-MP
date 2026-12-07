@@ -39,3 +39,14 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   cars carry `model: 0`, which `ambient_cars_tick` skips, so a receiver job shows suppression but no cars until the
   bot can send a real model (Agent B's lane; ask for e.g. `--ambient-model HEX`). Client as host + a plain bot (bot log
   "got N") needs nothing new.
+- 2026-12-07T14:40Z (agent-a): runner results, all on cpt3 save, no crashes:
+  - **a80-05-suppress-clear** (frame mode, DLL a80clear sha256 5aeb7fb6…30bd0): moving traffic near us held at 0-2
+    cars (4-9 without), 59 of our own cars cleared in 100 s. The game keeps spawning new ones (~0.6/s), so the
+    density natives still look ineffective; clearing does the work.
+  - **a80-06-host-e2e** (client hosts, server --ambient, runner 0.3.11 by agent-a-2; DLL a80e2e sha256
+    44921966…8b66): **passed.** The client became host (#1); the plain bot logged `got` growing ~160 entities/s
+    (7032 in 55 s); the client sent ~24 entities per report at 5 Hz.
+  - **a80-07-recv-e2e** (bot `traffic` joins first and hosts 30 fake cars, model 0): **passed.** Client: host #1,
+    suppression on, 49 of our cars cleared, **24 host cars spawned** (cap; model 0 -> nearest road model), none
+    lost, car error up to ~25-34 m (the bot's 30 fake cars share one tight circle and collide; one tumbled in s60).
+  - Not done: peds (need an outfit on the wire), driven cars have no driver ped, stand-in model for unknown models.

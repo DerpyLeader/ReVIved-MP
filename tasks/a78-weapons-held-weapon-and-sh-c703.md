@@ -21,3 +21,7 @@ From the two-PC test: drawing a gun isn't seen; shots aren't seen or heard. Send
   bullet's owner (likely why SET_PED_SHOOTS_AT_COORD did nothing too). Default is now no owner (DLL
   revived-0.0.48-a78shots.dll sha256 e62c47a1…6356); the bullet starts 0.7 m in front of the body, so it can't hit it.
   a78-09 checks damage 0 really does nothing.
+- a78-07 (variant 3) and a78-08 (variant 7) also hurt us (life -> dead): only the owner handle matters.
+  **a78-09-zero-damage (default build): passed**, 10 bullets at us with damage 0, life stayed 100%.
+  So in play: other players' shots now fire real zero-damage bullets (tracers, sound, impacts) from their bodies;
+  damage goes through A79 hits. Left: a two-PC look/listen check; SET_PED_SHOOTS_AT_COORD is kept for the aim pose.
