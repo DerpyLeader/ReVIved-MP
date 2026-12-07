@@ -574,6 +574,15 @@ struct World {
     amb_made: u64,
     amb_gone: u64,
     amb_warps: u64,
+    /// A101 receiver: the host's parked cars here, by key (car or our own matching car, newest state, last relayed).
+    amb_parked: BTreeMap<u16, (Car, revived_proto::AmbientEntity, Instant)>,
+    park_made: u64,
+    park_adopted: u64,
+    park_cleared: u64,
+    park_gone: u64,
+    park_clear_last: Option<Instant>,
+    /// A101: vehicles the local player has been in (never cleared as "our own parked cars").
+    local_cars: Vec<usize>,
     /// A80 receiver, peds (REVIVED_AMBIENT_PEDS=1, off by default: no outfit on the wire yet): by key
     /// (ped, pool generation, newest state, when last relayed, last nav order).
     amb_peds: BTreeMap<u16, (Actor, revived_proto::AmbientEntity, Instant, Option<Instant>)>,
@@ -803,6 +812,8 @@ impl World {
                     .filter(|(d, _)| *d < 3.5)
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, ptr)) = found {
+                    // A101: if that was the host's parked car here, it's this player's car from now on.
+                    self.amb_parked.retain(|_, (c, _, _)| c.ptr != ptr);
                     // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
                     // velocity we set takes (a70-08: stop-start movement).
                     self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
@@ -1013,6 +1024,7 @@ impl World {
                 if clear_local_traffic() && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                     self.clear_last = Some(Instant::now());
                     self.clear_local_traffic(local, 2);
+                    self.clear_local_parked(local, 4);
                     if ambient_peds_on() {
                         self.clear_local_walkers(local, 3);
                     }
@@ -1172,6 +1184,14 @@ impl World {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
             self.clock_sync();
+            if let Some(v) = unsafe { engine::ped_vehicle(local) } {
+                if !self.local_cars.contains(&v) {
+                    if self.local_cars.len() >= 16 {
+                        self.local_cars.remove(0);
+                    }
+                    self.local_cars.push(v);
+                }
+            }
             self.run_commands(local, peers);
             self.cmd.flush();
             if let Some(at) = self
@@ -1836,6 +1856,7 @@ impl World {
             .chain(self.parked.iter().map(|c| c.ptr))
             .chain(self.test_cars.iter().map(|c| c.ptr))
             .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(self.amb_parked.values().map(|(c, _, _)| c.ptr))
             .chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr))
             .chain(std::iter::once(local))
             .chain(mine_car)
@@ -1898,6 +1919,22 @@ impl World {
             let is_driven = driven.contains(&car);
             if !is_driven && vel.x * vel.x + vel.y * vel.y + vel.z * vel.z < 0.25 {
                 parked_skipped += 1;
+                // A101 (c93-12: parked cars differ between two games in model and place): the nearest ones
+                // go out too, after traffic and before walkers, flagged PARKED.
+                if ambient_parked_on() && d <= 90.0 {
+                    found.push((
+                        d + 300.0,
+                        AmbientEntity {
+                            key: (unsafe { engine::entity_id(car) } & 0xffff) as u16,
+                            kind: AmbientKind::Vehicle,
+                            model: unsafe { engine::model_of(car) } as u32,
+                            pos: [at.x as f64, at.y as f64, at.z as f64],
+                            rot: yaw_quat(unsafe { engine::heading(car) }),
+                            vel: [0.0, 0.0, 0.0],
+                            flags: AMB_PARKED,
+                        },
+                    ));
+                }
                 continue;
             }
             found.push((
@@ -2143,6 +2180,7 @@ impl World {
             .chain(self.parked.iter().map(|c| c.ptr))
             .chain(self.test_cars.iter().map(|c| c.ptr))
             .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(self.amb_parked.values().map(|(c, _, _)| c.ptr))
             .chain(mine)
             .collect();
         let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
@@ -2174,6 +2212,138 @@ impl World {
         }
     }
 
+    /// A101 receiver: the host's parked cars. For each one, use our own car if the same model stands within
+    /// 2.5 m, else make one there; gone 5 s after the host stops sending it (ours: just forgotten).
+    fn ambient_parked_tick(&mut self, active: bool, incoming: Vec<revived_proto::AmbientEntity>, now: Instant) {
+        if active {
+            let mine = unsafe { engine::ped_vehicle(engine::local_ped()) };
+            for e in incoming {
+                if let Some(slot) = self.amb_cars.get_mut(&e.key) {
+                    slot.1 = e; // traffic that parked: the traffic copy stays and settles there
+                    slot.2 = now;
+                    continue;
+                }
+                if let Some(slot) = self.amb_parked.get_mut(&e.key) {
+                    slot.1 = e;
+                    slot.2 = now;
+                    continue;
+                }
+                if self.amb_parked.len() >= 48 {
+                    continue;
+                }
+                let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                let ours: Vec<usize> = self
+                    .cars
+                    .values()
+                    .map(|c| c.ptr)
+                    .chain(self.parked.iter().map(|c| c.ptr))
+                    .chain(self.test_cars.iter().map(|c| c.ptr))
+                    .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+                    .chain(self.amb_parked.values().map(|(c, _, _)| c.ptr))
+                    .chain(mine)
+                    .collect();
+                let same = engine::Pool::Vehicles
+                    .live()
+                    .into_iter()
+                    .filter(|c| !ours.contains(c) && unsafe { engine::model_of(*c) } as u32 == e.model)
+                    .map(|c| (unsafe { engine::position(c) }.distance(at), c))
+                    .filter(|(d, _)| *d < 2.5)
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, ptr)) = same {
+                    let car = Car { ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
+                    self.amb_parked.insert(e.key, (car, e, now));
+                    self.park_adopted += 1;
+                    continue;
+                }
+                let req_id = 200 + (e.key % 50) as u8;
+                let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
+                if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
+                    let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
+                    self.models.done(req_id);
+                    let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    self.amb_parked.insert(e.key, (car, e, now));
+                    self.park_made += 1;
+                }
+            }
+        }
+        let stale: Vec<u16> = self
+            .amb_parked
+            .iter()
+            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_secs(5))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some((car, _, _)) = self.amb_parked.remove(&k) {
+                car.remove();
+                self.park_gone += 1;
+            }
+        }
+        for (car, _, _) in self.amb_parked.values_mut() {
+            car.params_cleanup();
+            if !car.awake {
+                car.awake = unsafe { engine::add_entity_to_world_and_wake(car.ptr) };
+            }
+        }
+    }
+
+    /// A101 receiver: delete up to `max` of our own parked cars that the host doesn't have, inside the
+    /// area the host's parked list covers around us (so both games end up with the same parked cars).
+    fn clear_local_parked(&mut self, local: usize, max: usize) {
+        if !ambient_parked_on() || self.amb_parked.len() < 4 {
+            return;
+        }
+        if self.park_clear_last.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+            return;
+        }
+        self.park_clear_last = Some(Instant::now());
+        let me = unsafe { engine::position(local) };
+        let others: Vec<Vec3> = DESIRED.lock().map(|d| d.iter().map(|p| p.at).collect()).unwrap_or_default();
+        let entries: Vec<(Vec3, u32)> =
+            self.amb_parked.values().map(|(_, e, _)| (Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32), e.model)).collect();
+        // Covered: as far as the furthest host entry that is nearer to us than to any other player.
+        let cover = entries
+            .iter()
+            .filter(|(at, _)| others.iter().all(|o| o.distance(*at) >= me.distance(*at)))
+            .map(|(at, _)| me.distance(*at))
+            .fold(0.0f32, f32::max)
+            .min(90.0)
+            - 3.0;
+        let mine = unsafe { engine::ped_vehicle(local) };
+        let ours: Vec<usize> = self
+            .cars
+            .values()
+            .map(|c| c.ptr)
+            .chain(self.parked.iter().map(|c| c.ptr))
+            .chain(self.test_cars.iter().map(|c| c.ptr))
+            .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(self.amb_parked.values().map(|(c, _, _)| c.ptr))
+            .chain(self.local_cars.iter().copied())
+            .chain(mine)
+            .collect();
+        let peds = engine::Pool::Peds.live();
+        let mut done = 0;
+        for car in engine::Pool::Vehicles.live() {
+            if done >= max || ours.contains(&car) {
+                continue;
+            }
+            let at = unsafe { engine::position(car) };
+            if at.distance(me) > cover {
+                continue;
+            }
+            let v = unsafe { engine::velocity(car) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            if v.x * v.x + v.y * v.y + v.z * v.z >= 0.25 || peds.iter().any(|p| unsafe { engine::ped_vehicle(*p) } == Some(car)) {
+                continue;
+            }
+            let model = unsafe { engine::model_of(car) } as u32;
+            if entries.iter().any(|(p, m)| *m == model && p.distance(at) < 2.5) {
+                continue; // the host has this one: it gets used as the copy
+            }
+            unsafe { engine::delete_vehicle(car) };
+            done += 1;
+            self.park_cleared += 1;
+        }
+    }
+
     /// A80 receiver, vehicles: spawn a car for each relayed traffic entry (at most 24), steer it to the
     /// host's transform with the host's velocity (as A70's drive_car), and remove it ~1.5 s after the
     /// host stops sending it. Only while another player hosts (or the echo test runs).
@@ -2185,11 +2355,19 @@ impl World {
             self.amb_ped_in.extend(incoming.iter().filter(|e| e.kind == AmbientKind::Ped).copied());
         }
         let now = Instant::now();
+        let (parked_in, incoming): (Vec<_>, Vec<_>) =
+            incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle).partition(|e| e.flags & AMB_PARKED != 0 && ambient_parked_on());
+        self.ambient_parked_tick(active, parked_in, now);
         if active {
-            for e in incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle) {
+            for e in incoming.into_iter() {
                 if let Some(slot) = self.amb_cars.get_mut(&e.key) {
                     slot.1 = e;
                     slot.2 = now;
+                    continue;
+                }
+                // A parked copy that drove off: it's traffic now, same car.
+                if let Some((car, _, _)) = self.amb_parked.remove(&e.key) {
+                    self.amb_cars.insert(e.key, (car, e, now));
                     continue;
                 }
                 if self.amb_cars.len() >= 24 {
@@ -2687,9 +2865,54 @@ pub(super) unsafe fn held_item(ped: usize) -> u32 {
     if hud == 0 || hud == UNARMED {
         return hud;
     }
-    let inv = engine::inventory(ped);
-    let has = |h: u32| h != 0 && h != UNARMED && engine::weapon_exists(h) && (inv == 0 || engine::find_item(inv, h) != 0);
-    [hud, a, b].into_iter().find(|&h| has(h)).unwrap_or(hud)
+    if engine::weapon_exists(hud) {
+        return hud;
+    }
+    // c93-12: slot 1 is 0 and slot 0 is the hash at +0x20 of the equipped weapon's info object (the slot
+    // getter reads [[slot+0x28]+0x20]), not the item's hash. Map it back through every weapon item's info.
+    let _ = (a, b);
+    item_of_info(hud).unwrap_or(hud)
+}
+
+/// A98: weapon-info hash (what the HUD/equip slot reads) -> inventory item hash, for every weapon item.
+fn item_of_info(info_hash: u32) -> Option<u32> {
+    static MAP: OnceLock<std::collections::HashMap<u32, u32>> = OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        // SAFETY: records the game's own lookup returned; read through the checked reader.
+        unsafe {
+            let find = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(viper_rt::link::game_addr(g::WEAPON_INFO_FIND.rva));
+            for e in engine::weapon_items() {
+                let info = find(e.hash);
+                if !super::mem::ptr_ok(info) {
+                    continue;
+                }
+                let data = super::mem::read::<usize>(info + g::WEAPON_INFO_DATA);
+                for obj in [info, data] {
+                    if super::mem::ptr_ok(obj) {
+                        let h = super::mem::read::<u32>(obj + 0x20);
+                        if h != 0 && h != e.hash {
+                            m.entry(h).or_insert(e.hash);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut l) = INFO_NOTE.lock() {
+            *l = format!("info_map={}", m.len());
+        }
+        m
+    });
+    map.get(&info_hash).copied()
+}
+pub(super) static INFO_NOTE: Mutex<String> = Mutex::new(String::new());
+
+/// A101: parked cars are part of ambient sync (`REVIVED_AMBIENT_PARKED=0` turns that off). The flag bit is
+/// ours until the protocol names it (B116).
+const AMB_PARKED: u8 = 1 << 6;
+fn ambient_parked_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_AMBIENT_PARKED").map_or(true, |v| v != "0"))
 }
 
 /// A100: follow the server's game clock (`REVIVED_CLOCK_SYNC=0` turns it off).
@@ -2730,7 +2953,7 @@ impl World {
                 _ => {}
             }
         }
-        if self.clock_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        if self.clock_checked.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
             return;
         }
         self.clock_checked = Some(Instant::now());
@@ -2746,7 +2969,7 @@ impl World {
             let have = cmd::invoke(get_h, &Args::new(), 1).i32() * 60 + cmd::invoke(get_m, &Args::new(), 1).i32();
             let want = want as i32;
             let off = (have - want).rem_euclid(1440);
-            if off.min(1440 - off) >= 2 {
+            if off.min(1440 - off) >= 1 {
                 cmd::invoke(set, Args::new().i32(want / 60).i32(want % 60).i32(0).bool(true), 0);
                 CLOCK_SETS.fetch_add(1, Relaxed);
             }

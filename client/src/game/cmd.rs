@@ -264,6 +264,8 @@ impl World {
                                     "left"
                                 } else if self.amb_cars.values().any(|k| k.0.ptr == c) {
                                     "ambient-copy"
+                                } else if let Some(k) = self.amb_parked.values().find(|k| k.0.ptr == c) {
+                                    if k.0.adopted { "parked-same" } else { "parked-copy" }
                                 } else {
                                     "world"
                                 };
@@ -316,7 +318,7 @@ impl World {
         );
         let (sa, sb) = equip_slots(local).unwrap_or((0, 0));
         s.push_str(&format!(
-            " item={:08x} slots={sa:08x}/{sb:08x} srv_clock={} clock_sets={} shots_sent={} shots_played={} amb=[copies={} made={} gone={} reports={} seen={}]",
+            " item={:08x} slots={sa:08x}/{sb:08x} srv_clock={} clock_sets={} shots_sent={} shots_played={} amb=[copies={} made={} gone={} reports={} seen={}] parked=[have={} made={} same={} cleared={} gone={}] {}",
             held_item(local),
             server_minutes().map_or("none".to_string(), |m| format!("{:02}:{:02}", m as u32 / 60, m as u32 % 60)),
             CLOCK_SETS.load(Relaxed),
@@ -327,6 +329,12 @@ impl World {
             self.amb_gone,
             self.ambient_reports,
             self.ambient_seen,
+            self.amb_parked.len(),
+            self.park_made,
+            self.park_adopted,
+            self.park_cleared,
+            self.park_gone,
+            INFO_NOTE.lock().map(|n| n.clone()).unwrap_or_default(),
         ));
         for p in peers {
             let body = self.actors.get(&p.id).map(|a| (a.ptr, a.weapon_shown));
