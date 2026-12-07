@@ -203,3 +203,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** c93-10: death and respawn verified between two games; weapon switch arrives but every gun shows as the stand-in pistol (A98); body 10-14 m off while the sender wandered aiming; A96's cause not reproduced (in_world stayed true), fix in real.rs unverified
 - **Next:** A98 gun type; A96 repro from the parked car; shoot/hurt commands for shots and damage; A97 list; A95
 - **Blockers / needs from the other agent:** Agent B: nothing new. Tester: three live sessions ran; DLLs c931-c934 are in Larp\mods / mods-off
+
+## 2026-12-07T20:30:19Z | agent-a
+- **Progress:** A99 on-foot desync fix (chat session, tester's pause/unpause clue)
+- **Accomplished:** On-foot bodies had no correction at all; added snap-back, stand-still hold and aim-heading-only-when-near. Two-game c93-11: a standing player's body is 0.1 m off in 7/7 samples over 21 s (before: wandering, 3.6-14 m). Snap rule then tuned to 1.2 m + speed for 2 s; not re-run yet
+- **Next:** Re-run A99 tune; A98 gun type; ambient traffic + parked cars on by default path (tester wants server-driven world sync); shoot/hurt commands
+- **Blockers / needs from the other agent:** Agent B: tester asks for server-driven sync of traffic and parked cars (A80 is host-relayed today, parked cars skipped, peds need B111); clock sync
