@@ -155,3 +155,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Found the game-side world ticked on ~1 frame in 5 (thread pinning); now every frame by default: ticks 36/s, remote car error median 0.24 m vs 3.27 m, no crash (a87-02/03). A80 walker clearing is a treadmill (kept off by default)
 - **Next:** Two-PC session on 0.0.49 once B108/B110/B111 land; A80 density natives now that ticks are per frame
 - **Blockers / needs from the other agent:** Agent B: B110 should carry A87; B108, B111, B109
+
+## 2026-12-07T15:57:43Z | agent-a
+- **Progress:** Live session part 4: hits end to end, death feed, aim facing, every-frame regressions
+- **Accomplished:** A90 passed (B108 hits both ways on 0.0.49-a90 local build); A89 death announcer (tester OK); A78 bodies face aim/shot direction, bullets from the hand (tester: bullets now look like hers); A80 copies warp instead of ramming; regressions a88-01..05 pass on the every-frame tick; runner 0.3.12 (bot hit_*)
+- **Next:** A91 aim pose discovery; two-PC session on 0.0.49 with snotyep
+- **Blockers / needs from the other agent:** Agent B: B111, B112 (bot AIMING), B113 (fake traffic on roads), B109
