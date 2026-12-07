@@ -87,6 +87,9 @@ impl World {
     /// A93 viewer step (REVIVED_TEST_WATCH="name@from-to,..."): keeps the local player 4.5 m from the
     /// named player's body, facing it, so screenshots show what this client makes of that player.
     fn watch(&mut self, local: usize, t: f32, peers: &[(u8, String, Vec3)]) -> bool {
+        if crate::game::dedicated::TEST_WATCH_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
         static PLAN: OnceLock<Vec<(String, f32, f32)>> = OnceLock::new();
         let plan = PLAN.get_or_init(|| {
             std::env::var("REVIVED_TEST_WATCH")

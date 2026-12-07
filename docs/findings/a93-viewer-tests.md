@@ -279,3 +279,21 @@ measured yet: a busy road, and how copies look while turning or braking.
 
 **Seen in a host screenshot:** a white parked car tipped on its side next to the other player's car copy: the
 copy of a player's car is still put on top of a host car there (A95).
+
+## 2026-12-07 evening 2: world-car entry, parked rotation, traffic error, the game-2 stop (c93-18, DLL c942 `8d00b7bb…46cb`)
+
+- **Host enters a world (parked) car — verified.** Host got into 504cb073, 5 m away. In the other game that
+  player's car is the parked copy already standing there (`adopted=true`), one car at the spot, and after a 20 m
+  drive the body's car was 0.3 m from the host's. No second car, nothing tipped.
+- **Parked cars, sent in rotation.** One minute into the session: within 30 m 8 of 8 host cars have the same
+  model at the same spot in the other game, 45 m 13/14, 60 m 21/24, 90 m 44/58 (still filling, one new car per
+  250 ms). Other game's extras: 0 / 2 / 2 / 6.
+- **Traffic copies at a busy road (first numbers).** Host at the hospital spawn saw 10-23 moving cars. The other
+  game's one sample: 4 copies, 0.9-2.9 m from where the host said they were at 13-19 m/s (about 0.15 s behind).
+- **New bug, fixed in c943:** a car a player left got a second, traffic copy on top once the host's scan saw
+  it move. Traffic copies are no longer made within 5 m of a player's car or left car.
+- **The game-2 stop is the title's own watchdog.** larp's image offsets are the game's RVAs: 0x2215C35 is
+  `mov dword ptr [0], 0` inside a thread loop (fn 0x2215A60) that sleeps 1000 ms and aborts when the main thread
+  stops answering. Our tick had returned (`crumb=out`), so the main thread hung in the title's code. Both times
+  (c93-15, c93-18) it was within seconds of the host dying and respawning 320 m away at a busy road, when the
+  other game warped its player there (test watch step) and got 9 traffic copies at once. c93-19 separates the two.

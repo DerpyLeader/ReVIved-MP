@@ -258,6 +258,11 @@ impl World {
                     ));
                     "logged".into()
                 }
+                "watch" | "ambient" => {
+                    let off = a == Some("off");
+                    if verb == "watch" { TEST_WATCH_OFF.store(off, Relaxed) } else { TEST_AMBIENT_OFF.store(off, Relaxed) }
+                    format!("{verb} off = {off}")
+                }
                 "footvel" => {
                     let on = a == Some("on");
                     FOOT_VEL.store(on as u32, Relaxed);

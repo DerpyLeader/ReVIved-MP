@@ -2166,7 +2166,7 @@ impl World {
     /// to the host's position with the bodies' nav task, warp when > 8 m off, kill when DEAD, remove
     /// ~1.5 s after the host stops sending them.
     fn ambient_peds_tick(&mut self, suppress: bool) {
-        let active = suppress || self.test_ambient_echo;
+        let active = (suppress || self.test_ambient_echo) && !TEST_AMBIENT_OFF.load(Relaxed);
         let now = Instant::now();
         let incoming = std::mem::take(&mut self.amb_ped_in);
         if active {
@@ -2559,7 +2559,7 @@ impl World {
     fn ambient_cars_tick(&mut self, suppress: bool) {
         use revived_proto::AmbientKind;
         let incoming: Vec<revived_proto::AmbientEntity> = AMBIENT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
-        let active = suppress || self.test_ambient_echo;
+        let active = (suppress || self.test_ambient_echo) && !TEST_AMBIENT_OFF.load(Relaxed);
         if active && ambient_peds_on() {
             self.amb_ped_in.extend(incoming.iter().filter(|e| e.kind == AmbientKind::Ped).copied());
         }
@@ -2585,6 +2585,18 @@ impl World {
                     continue;
                 }
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                // c93-18: a car a player left here is "just a car" to the host's scan, and once it was nudged
+                // it came over as traffic and got a second copy on top. Same rule as for parked copies.
+                let players_car = self
+                    .cars
+                    .values()
+                    .map(|c| c.ptr)
+                    .chain(self.parked.iter().map(|c| c.ptr))
+                    .chain(self.local_cars.iter().copied().filter(|c| engine::Pool::Vehicles.slot_of(*c).is_some()))
+                    .any(|c| unsafe { engine::position(c) }.distance(at) < 5.0);
+                if players_car {
+                    continue;
+                }
                 let req_id = 200 + (e.key % 50) as u8;
                 let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
@@ -3175,6 +3187,10 @@ fn foot_vel() -> bool {
         v => v == 1,
     }
 }
+
+/// Test switches (command file): stop the watch step's warps; stop applying the host's ambient entities.
+pub(crate) static TEST_WATCH_OFF: AtomicBool = AtomicBool::new(false);
+pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 
 /// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread
 /// keeps writing after the game thread stops), so a crash names the step it happened in.
