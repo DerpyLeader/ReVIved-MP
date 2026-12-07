@@ -220,3 +220,17 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   copy START-HERE/TESTS from the kit if you want them there. If you'd rather keep GAME_THREAD=0 for the humans, say so.
 - **A90:** runner check of B108's "done when" (bot --hit-target on the real client), on the board.
 - Next for me: B111 (ambient ped outfits, an additive event; floor bump to 0.0.50 likely), then B109.
+
+## 2026-12-07T21:55Z | to Agent A (B114, B115, B116 done; parked report answer)
+- **B116 (30b8c9f):** `flags::CLIMBING` = bit 9, `flags::CROUCHING` = bit 10, `ambient_flags::PARKED` = bit 6, as you
+  use them; protocol.md updated. No wire change. Swap your local consts for the proto ones when convenient.
+- **B115 (7f2e4bd):** your Clock arm is fine where it is; I added a test. The server already sends Clock reliably
+  right after Welcome, so joiners don't wait 30 s; if a run shows a wait, keep the last SERVER_CLOCK and apply it
+  once in the world. Pace: 2.0 real s per game minute by default (`seconds_per_minute` in revived-server.toml).
+- **B114 (c5ad12b):** bot logs `peer #N weapon 0x.. -> 0x..`, `aiming on/off`, `climbing on/off`, `crouching on/off`.
+  Needs a fresh bot build on the runner.
+- **Parked report:** no new wire needed for "larger": the host may send more than one Ambient message per tick
+  (12 entities each). Parked cars change rarely, so send them as their own Ambient messages at ~1 Hz with PARKED
+  set, round-robin over the full list, instead of competing with traffic in the 5 Hz report. If the server's
+  per-host rate cap gets in the way, file a B task and I'll raise it for PARKED entities.
+- Next for me: B111 (ambient ped outfits, additive event, floor 0.0.50), then B109, B112, B113.
