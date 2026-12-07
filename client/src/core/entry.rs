@@ -234,6 +234,11 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
 
     let mut session = Session::new();
     let game = RealGame::with_puppets(cfg.puppets && !dedicated);
+    // B99: ambient sync (A80 does the game side through GameApi::ambient_*).
+    session.ambient.on = cfg.ambient;
+    if cfg.ambient {
+        log.line("ambient sync ON (B99): offering to host; the host's traffic and peds go to the game");
+    }
     session.puppets_on = cfg.puppets && !dedicated;
     if session.puppets_on {
         log.line("puppets ON (A68 test): nearby peds are borrowed as bodies for other players; this writes game memory");

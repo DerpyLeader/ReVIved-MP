@@ -9,6 +9,9 @@
 //! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
 //! `--vehicle-colours P,S,PE,W` (B102): the car's paint indices (primary, secondary, pearlescent, wheel)
 //! sent with the vehicle part; without it the bot sends none and receivers keep the car's own colours.
+//! `--ambient-host N` (B99): offers to host ambient sync and, once the server picks it, reports N fake
+//! cars circling 20-140 m around it at 5 Hz. Every bot logs the ambient host and how many ambient
+//! entities it received (needs a server with `ambient = true` / `--ambient`).
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
 //! its heading every S seconds (Event::Shot from head height, slightly downward).
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
@@ -43,7 +46,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--vehicle-colours P,S,PE,W]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--vehicle-colours P,S,PE,W] [--ambient-host N]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -65,6 +68,7 @@ struct Args {
     weapon: u32,
     shoot_every: Option<f64>,
     colours: Option<[u8; 4]>,
+    ambient_host: u16,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -131,6 +135,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut outfit: Vec<[u32; 2]> = Vec::new();
     let (mut weapon, mut shoot_every) = (0u32, None);
     let mut colours = None;
+    let mut ambient_host = 0u16;
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -166,6 +171,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--weapon" => weapon = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--weapon: {v:?} is not hex"))?,
             "--shoot-every" => shoot_every = Some(v.parse::<f64>().map_err(|_| format!("--shoot-every: {v:?} is not a number"))?.max(0.1)),
             "--vehicle-colours" => colours = Some(parse_colours(&v)?),
+            "--ambient-host" => ambient_host = v.parse().map_err(|_| format!("--ambient-host: {v:?} is not a count"))?,
             "--outfit" => {
                 for item in v.split(',').filter(|x| !x.trim().is_empty()) {
                     let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
@@ -205,7 +211,30 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, colours })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, colours, ambient_host })
+}
+
+/// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s.
+fn fake_traffic(centre: [f64; 3], n: u16, t: f64) -> Vec<revived_net::proto::AmbientEntity> {
+    use revived_net::proto::{ambient_flags, AmbientEntity, AmbientKind};
+    (0..n)
+        .map(|i| {
+            let r = 20.0 + (i % 7) as f64 * 20.0;
+            let speed = 8.0 + (i % 8) as f64;
+            let a = i as f64 * 2.399 + t * speed / r;
+            let (sa, ca) = a.sin_cos();
+            let h = (a + std::f64::consts::FRAC_PI_2) as f32;
+            AmbientEntity {
+                key: i,
+                kind: AmbientKind::Vehicle,
+                model: 0,
+                pos: [centre[0] + r * ca, centre[1] + r * sa, centre[2]],
+                rot: [0.0, 0.0, (h / 2.0).sin(), (h / 2.0).cos()],
+                vel: [(-sa * speed) as f32, (ca * speed) as f32, 0.0],
+                flags: ambient_flags::DRIVEN,
+            }
+        })
+        .collect()
 }
 
 /// `--vehicle-colours P,S,PE,W`: four paint indices, 0..=255 each.
@@ -390,6 +419,8 @@ fn main() -> ExitCode {
     let mut next_status = 5_000_000u64;
     let mut next_outfit = 0u64;
     let (mut next_shot, mut shots) = (0u64, 0u64);
+    // B99: ambient host id (0 = nobody), our reports, and what we received.
+    let (mut ambient_host, mut next_ambient, mut ambient_sent, mut ambient_got) = (0u8, 0u64, 0u64, 0u64);
     let mut snaps = 0u64;
     // Distinct players heard from, by id -> last time seen (snapshots come in batches of 7).
     let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
@@ -448,6 +479,9 @@ fn main() -> ExitCode {
                     if let Some(text) = &args.chat {
                         link.send_event(Event::Chat { id: 0, text: text.clone() });
                     }
+                    if args.ambient_host > 0 {
+                        link.send_event(Event::AmbientOffer { on: true });
+                    }
                 }
                 LinkEvent::Refused { reason, text } => {
                     log(format!("refused: {reason:?}: {text}"));
@@ -465,7 +499,12 @@ fn main() -> ExitCode {
                         worst_age_ms = worst_age_ms.max(p.age_ms);
                     }
                 }
+                LinkEvent::Event(Event::AmbientHost { id }) => {
+                    ambient_host = id;
+                    log(format!("ambient host is #{id}{}", if Some(id) == link.player_id() { " (us)" } else { "" }));
+                }
                 LinkEvent::Event(ev) => log(format!("event: {ev:?}")),
+                LinkEvent::Ambient { entities, .. } => ambient_got += entities.len() as u64,
                 LinkEvent::Closed => {
                     log("server closed the session or went silent".into());
                     stop = Some(ExitCode::from(4));
@@ -514,6 +553,14 @@ fn main() -> ExitCode {
                 if let Some(p) = link.send_state(state, t) {
                     xmit!(p);
                 }
+                if args.ambient_host > 0 && ambient_host != 0 && Some(ambient_host) == link.player_id() && t >= next_ambient {
+                    next_ambient = t + 200_000;
+                    let cars = fake_traffic(state.pos, args.ambient_host, (t - j) as f64 / 1e6);
+                    ambient_sent += cars.len() as u64;
+                    for p in link.send_ambient(&cars, t) {
+                        xmit!(p);
+                    }
+                }
             }
             if !args.outfit.is_empty() && t >= next_outfit {
                 next_outfit = t + 10_000_000;
@@ -527,7 +574,7 @@ fn main() -> ExitCode {
                 let age = std::mem::take(&mut worst_age_ms);
                 let rtt = link.clock().best().map(|s| format!("{:.1} ms", s.rtt_us as f64 / 1000.0)).unwrap_or("-".into());
                 log(format!(
-                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent",
+                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent, ambient host #{ambient_host} sent {ambient_sent} got {ambient_got}",
                     s.pos[0],
                     s.pos[1],
                     s.pos[2],

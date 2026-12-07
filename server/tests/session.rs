@@ -577,3 +577,113 @@ fn restarted_client_gets_outfits_again_and_leavers_take_theirs() {
     assert_eq!(w.clients[d].link.player_id(), Some(3));
     assert_eq!(outfits(&w.clients[d]), vec![(1, vec![[9, 0]])]);
 }
+
+// ---- B99: ambient sync ----
+
+fn ambient_host_seen(c: &Client) -> Vec<u8> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::AmbientHost { id }) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ambient_keys(c: &Client) -> std::collections::BTreeSet<u16> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Ambient { entities, .. } => Some(entities.iter().map(|e| e.key)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// Cars at x = 0, 10, 20, ... 490 m on the host's side; walker() puts client i at x = i * 100.
+fn host_report(w: &mut World, host: usize) {
+    use revived_net::proto::AmbientEntity;
+    let cars: Vec<AmbientEntity> =
+        (0..50).map(|i| AmbientEntity { key: i, pos: [i as f64 * 10.0, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }).collect();
+    let a = w.clients[host].addr;
+    let now = w.now;
+    for p in w.clients[host].link.send_ambient(&cars, now) {
+        w.put(None, a, p);
+    }
+    w.deliver();
+}
+
+#[test]
+fn ambient_host_is_chosen_and_others_get_the_entities_near_them() {
+    let mut w = World::new(Config { ambient: true, ..Config::default() });
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("near", ""));
+    let c = w.add(cfg("far", ""));
+    w.run(10);
+    // Two offer; the first to offer hosts, everyone hears it.
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    w.run(3);
+    w.clients[b].link.send_event(Event::AmbientOffer { on: true });
+    w.run(3);
+    assert_eq!(w.server.ambient.host(), 1);
+    for ci in [a, b, c] {
+        assert_eq!(ambient_host_seen(&w.clients[ci]), vec![1], "client {ci}");
+    }
+    // Only the host's reports count.
+    host_report(&mut w, b);
+    assert_eq!(w.server.ambient.stored(), 0);
+    for _ in 0..10 {
+        host_report(&mut w, a);
+        w.run(1);
+    }
+    // b walks near x = 100, so it gets cars within 150 m of that.
+    let kb = ambient_keys(&w.clients[b]);
+    assert!(!kb.is_empty() && kb.iter().all(|&k| (k as f64 * 10.0 - 100.0).abs() <= 151.0), "{kb:?}");
+    assert!(ambient_keys(&w.clients[a]).is_empty(), "the host gets nothing back");
+    let s = w.server.ambient.stats;
+    assert!(s.entities_out > 0 && s.not_host == 5, "b's 50 cars were 5 messages, all dropped: {s:?}");
+    // The host leaves: b (still offering) takes over, and stale entities are gone.
+    w.clients[a].cut = true;
+    for _ in 0..(10_000_000 / TICK_US as usize + 2) {
+        w.step(|ci, t| Some(walker(ci, t)));
+    }
+    assert_eq!(w.server.ambient.host(), 2);
+    assert_eq!(ambient_host_seen(&w.clients[c]), vec![1, 2]);
+    assert_eq!(w.server.ambient.stored(), 0);
+}
+
+#[test]
+fn ambient_is_ignored_when_the_server_has_it_off() {
+    let mut w = World::new(Config::default());
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("other", ""));
+    w.run(10);
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    w.run(5);
+    host_report(&mut w, a);
+    w.run(10);
+    assert_eq!(w.server.ambient.host(), 0);
+    assert!(ambient_host_seen(&w.clients[b]).is_empty());
+    assert!(ambient_keys(&w.clients[b]).is_empty());
+}
+
+#[test]
+fn ambient_survives_loss_and_a_late_joiner_learns_the_host() {
+    let mut w = World::new(Config { ambient: true, ..Config::default() });
+    w.loss = 0.2;
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("other", ""));
+    w.run(40);
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    for _ in 0..40 {
+        host_report(&mut w, a);
+        w.run(1);
+    }
+    assert_eq!(ambient_host_seen(&w.clients[b]).last(), Some(&1), "reliable AmbientHost got through 20 % loss");
+    assert!(!ambient_keys(&w.clients[b]).is_empty());
+    w.loss = 0.0;
+    let late = w.add(cfg("late", ""));
+    w.run(10);
+    assert_eq!(ambient_host_seen(&w.clients[late]), vec![1], "told on join");
+}

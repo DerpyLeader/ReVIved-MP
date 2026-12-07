@@ -16,6 +16,8 @@ pub enum Call {
     PuppetApply { id: PuppetId, dt: f32 },
     PuppetRemove { id: PuppetId },
     SetWorld { clock_minutes: Option<u32>, weather: Option<u32> },
+    AmbientHost { host: u8, is_me: bool },
+    AmbientApply { server_time_us: u64, count: usize },
 }
 
 /// A puppet as the mock sees it.
@@ -41,6 +43,10 @@ pub struct MockGame {
     pub clock_minutes: Option<u32>,
     pub weather: Option<u32>,
     pub calls: Vec<Call>,
+    /// B99: what `ambient_report` hands out (as the host).
+    pub ambient: Vec<revived_proto::AmbientEntity>,
+    /// B99: every entity `ambient_apply` got, newest last.
+    pub ambient_seen: Vec<revived_proto::AmbientEntity>,
     next_id: u32,
 }
 
@@ -65,6 +71,8 @@ impl MockGame {
             clock_minutes: None,
             weather: None,
             calls: Vec::new(),
+            ambient: Vec::new(),
+            ambient_seen: Vec::new(),
             next_id: 1,
         }
     }
@@ -174,6 +182,19 @@ impl GameApi for MockGame {
             self.weather = weather;
         }
         self.calls.push(Call::SetWorld { clock_minutes, weather });
+    }
+
+    fn ambient_host(&mut self, host: u8, is_me: bool) {
+        self.calls.push(Call::AmbientHost { host, is_me });
+    }
+
+    fn ambient_report(&mut self) -> Vec<revived_proto::AmbientEntity> {
+        self.ambient.clone()
+    }
+
+    fn ambient_apply(&mut self, server_time_us: u64, entities: &[revived_proto::AmbientEntity]) {
+        self.calls.push(Call::AmbientApply { server_time_us, count: entities.len() });
+        self.ambient_seen.extend_from_slice(entities);
     }
 }
 

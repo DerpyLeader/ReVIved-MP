@@ -2,7 +2,7 @@
 //! events). No I/O and no clock: the caller passes times in µs and sends the packets it returns.
 //! Shared by revived-bot and the client DLL's net thread.
 
-use revived_proto::{password_hash, Event, Header, Message, Packet, PlayerState, RefuseReason, SnapshotEntry};
+use revived_proto::{password_hash, AmbientEntity, Event, Header, Message, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_AMBIENT_PER_MSG};
 
 use crate::{ClockSync, Connection};
 
@@ -44,6 +44,9 @@ pub enum LinkEvent {
     /// only go forward.
     Snapshot { server_time_us: u64, players: Vec<SnapshotEntry> },
     Event(Event),
+    /// B99: the ambient host's vehicles and peds near us, one message of a relay (a relay can take
+    /// several). Messages from an older relay than one already passed on are dropped.
+    Ambient { server_time_us: u64, entities: Vec<AmbientEntity> },
     Closed,
 }
 
@@ -59,6 +62,8 @@ pub struct ClientLink {
     started_us: Option<u64>,
     /// Per player id: `server_time_us` of the newest snapshot entry passed on (B97).
     peer_time: [Option<u64>; 256],
+    /// `time_us` of the newest Ambient relay passed on (B99).
+    ambient_time: Option<u64>,
 }
 
 impl ClientLink {
@@ -74,6 +79,7 @@ impl ClientLink {
             last_heard_us: None,
             started_us: None,
             peer_time: [None; 256],
+            ambient_time: None,
         }
     }
 
@@ -137,6 +143,18 @@ impl ClientLink {
     pub fn send_state(&mut self, state: PlayerState, now_us: u64) -> Option<Packet> {
         self.player_id()?;
         Some(self.conn.build(Message::State { client_time_us: now_us, state }))
+    }
+
+    /// B99: our ambient entities as host, split into messages of [`MAX_AMBIENT_PER_MSG`]. Empty until
+    /// joined.
+    pub fn send_ambient(&mut self, entities: &[AmbientEntity], now_us: u64) -> Vec<Packet> {
+        if self.player_id().is_none() {
+            return Vec::new();
+        }
+        entities
+            .chunks(MAX_AMBIENT_PER_MSG)
+            .map(|c| self.conn.build(Message::Ambient { time_us: now_us, entities: c.to_vec() }))
+            .collect()
     }
 
     /// Queues a reliable event (Chat, ...). It rides on the next packets until acked.
@@ -219,6 +237,12 @@ impl ClientLink {
                         // An empty snapshot (nobody else on) only from the newest packet, as before.
                         if !fresh.is_empty() || r.newest {
                             evs.push(LinkEvent::Snapshot { server_time_us, players: fresh });
+                        }
+                    }
+                    Message::Ambient { time_us, entities } => {
+                        if self.ambient_time.is_none_or(|t| time_us >= t) {
+                            self.ambient_time = Some(time_us);
+                            evs.push(LinkEvent::Ambient { server_time_us: time_us, entities });
                         }
                     }
                     Message::Bye { .. } => {

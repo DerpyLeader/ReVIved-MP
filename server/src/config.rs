@@ -10,6 +10,7 @@
 //! clock_start = 720           # game clock at server start, minutes since midnight
 //! seconds_per_minute = 2.0    # real seconds per game minute
 //! weather = 0                 # weather type hash sent to joiners; 0 = leave the weather alone
+//! ambient = false             # B99/A80: share one player's traffic and pedestrians with everyone
 //! ```
 
 use std::fmt;
@@ -27,6 +28,8 @@ pub struct Config {
     pub clock_start: u16,
     pub seconds_per_minute: f64,
     pub weather: u32,
+    /// B99/A80: ambient world sync on (host-authoritative traffic and peds). Off by default.
+    pub ambient: bool,
 }
 
 impl Default for Config {
@@ -41,6 +44,7 @@ impl Default for Config {
             clock_start: 720,
             seconds_per_minute: 2.0,
             weather: 0,
+            ambient: false,
         }
     }
 }
@@ -146,6 +150,13 @@ impl Config {
                     }
                 }
                 "weather" => c.weather = num(k, v, line)?,
+                "ambient" => {
+                    c.ambient = match v {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err(err(format!("ambient: expected true or false, got {v:?}"))),
+                    }
+                }
                 _ => return Err(err(format!("unknown key {k:?}"))),
             }
         }
@@ -172,6 +183,7 @@ mod tests {
             clock_start = 90
             seconds_per_minute = 0.5
             weather = 12345
+            ambient = true
             "#,
         )
         .unwrap();
@@ -181,6 +193,8 @@ mod tests {
         assert_eq!(c.max_players, 4);
         assert_eq!(c.exe_sha256.unwrap()[0], 0xba);
         assert_eq!((c.clock_start, c.seconds_per_minute, c.weather), (90, 0.5, 12345));
+        assert!(c.ambient);
+        assert!(Config::parse("ambient = yes").is_err());
     }
 
     #[test]

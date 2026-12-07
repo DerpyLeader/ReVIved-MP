@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use revived_net::proto::{Event, PlayerState, RefuseReason};
+use revived_net::proto::{AmbientEntity, Event, PlayerState, RefuseReason};
 use revived_net::{InterpBuffer, SampleKind};
 
 use crate::game::{Camera, GameApi, PuppetId};
@@ -30,6 +30,8 @@ pub enum FromNet {
     Event(Event),
     /// Server clock minus our clock (µs) and the round trip, from the net thread's ClockSync.
     Clock { offset_us: i64, rtt_us: u64 },
+    /// B99: one relay message of the ambient host's entities near us.
+    Ambient { server_time_us: u64, entities: Vec<AmbientEntity> },
     Closed,
 }
 
@@ -42,6 +44,33 @@ pub enum ToNet {
     Outfit(Vec<[u32; 2]>),
     /// A shot the local player fired (B103/A78).
     Shot { origin: [f64; 3], dir: [f32; 3], weapon: u32 },
+    /// B99: we can host ambient sync (sent once per join when the `ambient` switch is on).
+    AmbientOffer(bool),
+    /// B99: our ambient entities, as the host (5 Hz).
+    Ambient(Vec<AmbientEntity>),
+}
+
+/// B99: how often the host reports its ambient entities, and the most per report.
+pub const AMBIENT_REPORT_EVERY_US: u64 = 200_000;
+pub const MAX_AMBIENT_REPORT: usize = 48;
+/// B99: relay messages kept for the game between two ticks (36 entities per relay = 3 messages).
+const MAX_AMBIENT_INBOX: usize = 12;
+
+/// B99: ambient sync as the session sees it.
+#[derive(Debug, Default)]
+pub struct AmbientSync {
+    /// The `ambient` switch (revived.toml / REVIVED_AMBIENT).
+    pub on: bool,
+    /// The host's player id, 0 = nobody.
+    pub host: u8,
+    offered: bool,
+    /// The game hasn't heard about the newest host yet.
+    host_dirty: bool,
+    inbox: Vec<(u64, Vec<AmbientEntity>)>,
+    last_report_us: Option<u64>,
+    pub reports_sent: u64,
+    pub entities_sent: u64,
+    pub entities_received: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +154,8 @@ pub struct Session {
     last_tick_us: Option<u64>,
     /// Set by the entry from the game's own report (log + status file).
     pub puppet_lines: Vec<String>,
+    /// B99: ambient sync (off unless `ambient.on`).
+    pub ambient: AmbientSync,
 }
 
 impl Default for Session {
@@ -160,6 +191,7 @@ impl Session {
             puppet_retry_us: BTreeMap::new(),
             last_tick_us: None,
             puppet_lines: Vec::new(),
+            ambient: AmbientSync::default(),
         }
     }
 
@@ -173,6 +205,9 @@ impl Session {
                 self.buffers.clear();
                 self.join_alerts.clear();
                 self.join_alerts.push(format!("Connected  |  {}/16 players", self.names.len() + 1));
+                // B99: a new session: offer again; the server says who hosts (nobody until it does).
+                self.ambient.offered = false;
+                self.set_ambient_host(0);
                 Some(format!("joined as #{player_id}; already in: {players:?}"))
             }
             FromNet::Refused { reason, text } => {
@@ -227,6 +262,25 @@ impl Session {
                 }
                 Some(line)
             }
+            FromNet::Event(Event::AmbientHost { id }) => {
+                self.set_ambient_host(id);
+                Some(match id {
+                    0 => "ambient: no host (ambient sync off)".to_string(),
+                    id if Some(id) == self.player_id => "ambient: we are the host".to_string(),
+                    id => format!("ambient: host is #{id}"),
+                })
+            }
+            FromNet::Ambient { server_time_us, entities } => {
+                // Only while someone else hosts; a late relay after a host change is dropped.
+                if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) != self.player_id {
+                    self.ambient.entities_received += entities.len() as u64;
+                    if self.ambient.inbox.len() >= MAX_AMBIENT_INBOX {
+                        self.ambient.inbox.remove(0);
+                    }
+                    self.ambient.inbox.push((server_time_us, entities));
+                }
+                None
+            }
             FromNet::Event(e) => Some(format!("event: {e:?}")),
             FromNet::Clock { offset_us, rtt_us } => {
                 self.offset_us = Some(offset_us);
@@ -235,6 +289,7 @@ impl Session {
             }
             FromNet::Closed => {
                 self.phase = Phase::Closed;
+                self.set_ambient_host(0);
                 self.join_alerts.clear();
                 self.buffers.clear();
                 self.views.clear();
@@ -245,8 +300,48 @@ impl Session {
 
     /// The once-a-frame work. `now_us` is the shared client clock (the one the net thread uses).
     /// Returns messages for the net thread.
+    fn set_ambient_host(&mut self, id: u8) {
+        if self.ambient.host != id {
+            self.ambient.host = id;
+            self.ambient.host_dirty = true;
+            self.ambient.inbox.clear();
+        }
+    }
+
+    /// B99: offer once per join, tell the game about host changes, hand it the relays, and report
+    /// our entities at 5 Hz when we host.
+    fn ambient_tick<G: GameApi>(&mut self, game: &mut G, now_us: u64, out: &mut Vec<ToNet>) {
+        let a = &mut self.ambient;
+        if !a.on {
+            return;
+        }
+        if self.phase == Phase::Joined && !a.offered {
+            a.offered = true;
+            out.push(ToNet::AmbientOffer(true));
+        }
+        let me = self.player_id.is_some_and(|p| p == a.host);
+        if a.host_dirty {
+            a.host_dirty = false;
+            game.ambient_host(a.host, me);
+        }
+        for (t, entities) in a.inbox.drain(..) {
+            game.ambient_apply(t, &entities);
+        }
+        if me && self.phase == Phase::Joined && a.last_report_us.is_none_or(|t| now_us.saturating_sub(t) >= AMBIENT_REPORT_EVERY_US) {
+            a.last_report_us = Some(now_us);
+            let mut v = game.ambient_report();
+            v.truncate(MAX_AMBIENT_REPORT);
+            if !v.is_empty() {
+                a.reports_sent += 1;
+                a.entities_sent += v.len() as u64;
+                out.push(ToNet::Ambient(v));
+            }
+        }
+    }
+
     pub fn tick<G: GameApi>(&mut self, game: &mut G, now_us: u64) -> Vec<ToNet> {
         let mut out = Vec::new();
+        self.ambient_tick(game, now_us, &mut out);
         let dt = self.last_tick_us.map_or(0.0, |t| now_us.saturating_sub(t) as f32 / 1e6);
         self.last_tick_us = Some(now_us);
         // Players who left (or a closed session): hand their peds back.
@@ -374,6 +469,10 @@ impl Session {
         }
         if self.shots_dropped > 0 {
             let _ = write!(s, ", local shots dropped {}", self.shots_dropped);
+        }
+        if self.ambient.on {
+            let a = &self.ambient;
+            let _ = write!(s, ", ambient host #{} (sent {} in {} reports, received {})", a.host, a.entities_sent, a.reports_sent, a.entities_received);
         }
         for v in &self.views {
             let _ = write!(
@@ -619,5 +718,62 @@ mod tests {
         out.clear();
         assert_eq!(queue_shots(vec![shot; MAX_SHOTS_PER_TICK + 4], true, &mut out), 4, "backlog over the cap");
         assert_eq!(out.len(), MAX_SHOTS_PER_TICK);
+    }
+
+    fn car(key: u16) -> AmbientEntity {
+        AmbientEntity { key, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }
+    }
+
+    #[test]
+    fn ambient_host_offers_once_reports_at_5_hz_and_hears_handover() {
+        use crate::core::mock::Call;
+        let mut s = Session::new();
+        s.ambient.on = true;
+        let mut g = MockGame::new();
+        g.ambient = (0..60).map(car).collect();
+        assert!(!s.tick(&mut g, 0).iter().any(|m| matches!(m, ToNet::AmbientOffer(_))), "not joined yet");
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
+        let out = s.tick(&mut g, 10_000);
+        assert_eq!(out.iter().filter(|m| matches!(m, ToNet::AmbientOffer(true))).count(), 1);
+        assert!(!s.tick(&mut g, 20_000).iter().any(|m| matches!(m, ToNet::AmbientOffer(_))), "once per join");
+        // The server picks us.
+        s.on_net(FromNet::Event(Event::AmbientHost { id: 1 }));
+        let mut reports = 0;
+        for t in (100_000..1_100_000).step_by(16_000) {
+            for m in s.tick(&mut g, t) {
+                if let ToNet::Ambient(v) = m {
+                    assert_eq!(v.len(), MAX_AMBIENT_REPORT, "capped");
+                    reports += 1;
+                }
+            }
+        }
+        assert_eq!(reports, 5, "5 Hz over 1 s");
+        assert!(g.calls.contains(&Call::AmbientHost { host: 1, is_me: true }));
+        // Handover to #2: we stop reporting and pass #2's relays to the game.
+        s.on_net(FromNet::Event(Event::AmbientHost { id: 2 }));
+        s.on_net(FromNet::Ambient { server_time_us: 5, entities: vec![car(1), car(2)] });
+        let out = s.tick(&mut g, 2_000_000);
+        assert!(!out.iter().any(|m| matches!(m, ToNet::Ambient(_))));
+        assert!(g.calls.contains(&Call::AmbientHost { host: 2, is_me: false }));
+        assert_eq!(g.ambient_seen.len(), 2);
+        // A new session: offer again, host unknown until the server says.
+        s.on_net(FromNet::Joined { player_id: 3, players: vec![] });
+        let out = s.tick(&mut g, 2_100_000);
+        assert!(out.iter().any(|m| matches!(m, ToNet::AmbientOffer(true))));
+        assert!(g.calls.ends_with(&[Call::AmbientHost { host: 0, is_me: false }]));
+    }
+
+    #[test]
+    fn ambient_off_sends_nothing_and_ignores_relays() {
+        let mut s = Session::new();
+        let mut g = MockGame::new();
+        g.ambient = vec![car(1)];
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
+        s.on_net(FromNet::Event(Event::AmbientHost { id: 1 }));
+        s.on_net(FromNet::Ambient { server_time_us: 1, entities: vec![car(2)] });
+        for t in (0..1_000_000).step_by(16_000) {
+            assert!(!s.tick(&mut g, t).iter().any(|m| matches!(m, ToNet::Ambient(_) | ToNet::AmbientOffer(_))));
+        }
+        assert!(g.ambient_seen.is_empty());
     }
 }

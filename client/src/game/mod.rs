@@ -19,7 +19,7 @@ pub mod real;
 pub mod trace;
 pub mod vehicle;
 
-pub use revived_proto::PlayerState;
+pub use revived_proto::{AmbientEntity, PlayerState};
 
 /// The local player's life as the game-frame tick last read it (A74 death sync): bits 0..7 health
 /// in percent (0..=100), bit 8 dead/dying, bit 15 valid. Written by `dedicated`, read by `real`.
@@ -125,6 +125,22 @@ pub trait GameApi {
     /// Applies the server's world state. `None` leaves that part as it is.
     /// `clock_minutes` is minutes since midnight (0..1440); `weather` is a weather type hash.
     fn set_world(&mut self, clock_minutes: Option<u32>, weather: Option<u32>);
+
+    /// B99/A80: the ambient host changed. `host` is its player id (0 = nobody, ambient sync off);
+    /// `is_me` = we are the host now: keep our own traffic and report it. Otherwise, with a host,
+    /// hide our own ambient population near players and show the host's (`ambient_apply`).
+    fn ambient_host(&mut self, _host: u8, _is_me: bool) {}
+
+    /// B99/A80, host only, at 5 Hz: our ambient vehicles and peds near any player (nearest first;
+    /// the core sends at most `MAX_AMBIENT_REPORT`). `key` must be stable while the entity exists.
+    fn ambient_report(&mut self) -> Vec<AmbientEntity> {
+        Vec::new()
+    }
+
+    /// B99/A80, not the host: one relay message of the host's entities near us (up to 36 per relay,
+    /// in messages of 12, all with the same `server_time_us`). An entity no message has carried for
+    /// ~1 s is gone. Called on the tick thread, as the messages arrive.
+    fn ambient_apply(&mut self, _server_time_us: u64, _entities: &[AmbientEntity]) {}
 }
 
 #[cfg(test)]

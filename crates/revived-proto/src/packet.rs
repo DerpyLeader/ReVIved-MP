@@ -1,7 +1,7 @@
 //! Packet header, messages and events (docs/protocol.md).
 
 use crate::codec::{Error, Reader, Result, Writer};
-use crate::PlayerState;
+use crate::{AmbientEntity, PlayerState, MAX_AMBIENT_PER_MSG};
 
 /// 'RVV0' as the first four bytes on the wire.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"RVV0");
@@ -75,6 +75,10 @@ pub enum Message {
     /// No body: a packet that only carries reliable events and acks.
     Events,
     Bye { reason: u8 },
+    /// B99/A80, both ways: the ambient host's vehicles and peds (c→s, only from the host), or the ones
+    /// near the receiver (s→c). At most [`MAX_AMBIENT_PER_MSG`] per message; `time_us` is the sender's
+    /// clock. An entity missing from the reports for a while is gone (docs/protocol.md).
+    Ambient { time_us: u64, entities: Vec<AmbientEntity> },
 }
 
 impl Message {
@@ -90,6 +94,7 @@ impl Message {
             Message::Events => 8,
             Message::Bye { .. } => 9,
             Message::Pong { .. } => 10,
+            Message::Ambient { .. } => 11,
         }
     }
 
@@ -136,6 +141,12 @@ impl Message {
             }
             Message::Events => {}
             Message::Bye { reason } => w.u8(*reason),
+            Message::Ambient { time_us, entities } => {
+                w.u64(*time_us);
+                let n = entities.len().min(MAX_AMBIENT_PER_MSG);
+                w.u8(n as u8);
+                entities[..n].iter().for_each(|e| e.encode(w));
+            }
         }
     }
 
@@ -168,6 +179,15 @@ impl Message {
             8 => Message::Events,
             9 => Message::Bye { reason: r.u8()? },
             10 => Message::Pong { t0: r.u64()?, t1: r.u64()? },
+            11 => {
+                let time_us = r.u64()?;
+                let n = r.u8()? as usize;
+                if n > MAX_AMBIENT_PER_MSG {
+                    return Err(Error::BadValue("ambient count"));
+                }
+                let entities = (0..n).map(|_| AmbientEntity::decode(r)).collect::<Result<_>>()?;
+                Message::Ambient { time_us, entities }
+            }
             k => return Err(Error::UnknownKind(k)),
         })
     }
@@ -194,6 +214,11 @@ pub enum Event {
     /// A player's outfit (A77): clothing items `[hash, variant]`, at most [`MAX_OUTFIT`]. The server
     /// fills `id` with the sender's id and relays it.
     Outfit { id: u8, items: Vec<[u32; 2]> },
+    /// B99, c→s: this client can be the ambient host (`on`), or no longer (`off`, e.g. switched off).
+    AmbientOffer { on: bool },
+    /// B99, s→c: player `id` is now the ambient host; 0 = nobody (ambient sync off on the server, or no
+    /// player offered). Sent to everyone on a change and to a new player on join.
+    AmbientHost { id: u8 },
 }
 
 /// Most outfit items an [`Event::Outfit`] carries.
@@ -212,6 +237,8 @@ impl Event {
             Event::Weather { .. } => 8,
             Event::Clock { .. } => 9,
             Event::Outfit { .. } => 10,
+            Event::AmbientOffer { .. } => 11,
+            Event::AmbientHost { .. } => 12,
         }
     }
 
@@ -254,6 +281,8 @@ impl Event {
                     w.u32(*variant);
                 }
             }
+            Event::AmbientOffer { on } => w.u8(*on as u8),
+            Event::AmbientHost { id } => w.u8(*id),
         }
     }
 
@@ -277,6 +306,8 @@ impl Event {
                 }
                 Event::Outfit { id, items }
             }
+            11 => Event::AmbientOffer { on: r.u8()? != 0 },
+            12 => Event::AmbientHost { id: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -412,7 +443,26 @@ mod tests {
             Message::Pong { t0: 1, t1: 2 },
             Message::Events,
             Message::Bye { reason: 0 },
+            Message::Ambient { time_us: 5, entities: (0..12).map(ambient).collect() },
         ]
+    }
+
+    fn ambient(i: u16) -> crate::AmbientEntity {
+        crate::AmbientEntity { key: i, model: 7, pos: [i as f64, 2.0, 3.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }
+    }
+
+    #[test]
+    fn ambient_message_holds_twelve_and_refuses_more() {
+        let p = Packet { header: Header::default(), events: vec![], msg: Message::Ambient { time_us: 1, entities: (0..12).map(ambient).collect() } };
+        let bytes = p.encode().unwrap();
+        assert_eq!(bytes.len(), HEADER_LEN + 9 + 12 * crate::AMBIENT_ENTITY_LEN);
+        // More than 12 given: the encoder sends the first 12.
+        let more = Packet { msg: Message::Ambient { time_us: 1, entities: (0..20).map(ambient).collect() }, ..p.clone() };
+        assert_eq!(Packet::decode(&more.encode().unwrap()).unwrap(), p);
+        // A count over 12 on the wire is refused.
+        let mut bad = bytes.clone();
+        bad[HEADER_LEN + 8] = 13;
+        assert_eq!(Packet::decode(&bad), Err(Error::BadValue("ambient count")));
     }
 
     fn all_events() -> Vec<Event> {
@@ -427,6 +477,8 @@ mod tests {
             Event::Hit { id: 4, target: 2, damage: 25 },
             Event::Weather { hash: 0xABCD, blend: 0.5 },
             Event::Clock { minutes: 720 },
+            Event::AmbientOffer { on: true },
+            Event::AmbientHost { id: 3 },
         ]
     }
 

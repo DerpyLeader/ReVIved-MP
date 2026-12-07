@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -50,6 +50,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 8 | Events | both | no body; carries only the reliable part |
 | 9 | Bye | both | reason u8 |
 | 10 | Pong | s→c | t0 u64 (echoed), t1 u64 (server time at reply). Client takes t3 on receipt: rtt = t3 − t0, offset = t1 − (t0 + t3)/2; the lowest-rtt of the last 8 samples wins |
+| 11 | Ambient | both | time u64 µs (sender's clock), count u8 (≤ 12), count × AmbientEntity (60 bytes). c→s only from the ambient host; s→c the host's entities near the receiver (B99) |
 
 ### Events (reliable part)
 | type | name | body |
@@ -64,6 +65,8 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 8 | Weather | type hash u32, blend f32 (0..1) |
 | 9 | Clock | minutes since midnight u16 |
 | 10 | Outfit | id u8, count u8 (≤ 64), then count × (item hash u32, variant u32) |
+| 11 | AmbientOffer | on u8 (0/1), c→s: this client can host ambient sync (B99) |
+| 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -89,6 +92,33 @@ colours   u8×4   the game's paint indices: primary, secondary, pearlescent, whe
 ```
 The `in_vehicle` flag decides whether the vehicle part follows. A full Snapshot (8 players, all in
 vehicles with colours) is 1 117 bytes, under the 1200 limit. At 20 Hz that is about 22 KB/s down per client.
+
+## Ambient sync (B99, the plumbing for A80; off unless the server has `ambient = true`)
+Host-authoritative traffic and pedestrians, as the tester approved for A80 (20:35Z 2026-12-06).
+```
+AmbientEntity (60 bytes)
+key       u16    the host's handle, stable while the entity exists
+kind      u8     0 vehicle, 1 ped
+model     u32    model hash (low 32 bits)
+pos       f64×3  world metres
+rot       f32×4  quaternion (peds: yaw only)
+vel       f32×3  m/s
+flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 police
+```
+- **Host choice:** a client with `ambient = true` (revived.toml / `REVIVED_AMBIENT=1`) sends AmbientOffer{on}
+  once per join. The host keeps the role while it offers; when it stops or leaves, the lowest id still
+  offering takes over. The server sends AmbientHost to everyone on every change and to joiners.
+- **Host → server:** the host's client reports its entities near any player at 5 Hz (at most 48 per report,
+  nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too.
+- **Server → others:** at 5 Hz each other player gets the host's entities within **150 m** of their own
+  position, nearest first, at most 36 (3 messages of 12, about 11 KB/s). An entity not reported for 1 s is
+  dropped from the relay; receivers treat an entity missing from the relays for ~1 s as gone. A host change
+  clears everything (keys are per host).
+- **Client:** relays older than one already passed on are dropped (UDP reorder). The game side goes through
+  `GameApi::ambient_host / ambient_report / ambient_apply` (all default to nothing, so a game without A80's
+  code ignores ambient sync).
+- Test fixture: `revived-bot --ambient-host N` offers and reports N fake cars around itself; every bot logs
+  the host and the ambient entities it received. `revived-server --ambient` switches it on.
 
 ## Smoothing (revived-net `InterpBuffer`)
 Remote players are drawn 100 ms behind the synced server clock, interpolated between the two

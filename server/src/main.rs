@@ -1,7 +1,7 @@
 //! revived-server: UDP relay and session owner. Owner: Agent B (B91).
 //!
 //! ```text
-//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW]
+//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW] [--ambient]
 //! ```
 //! With no `--config`, `revived-server.toml` next to the working directory is read if it exists.
 //! Logs go to stdout, one line each, prefixed with seconds since start.
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use revived_net::Socket;
 use revived_server::{Config, LogLine, Server, TICK_US};
 
-const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW]";
+const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient]";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -32,6 +32,12 @@ fn load_config(args: &[String]) -> Result<Config, String> {
         let val = || args.get(i + 1).map(|s| s.as_str()).ok_or(format!("{flag} needs a value\n{USAGE}"));
         match flag {
             "--config" => path = Some(val()?.to_string()),
+            // B99: switch ambient sync on (takes no value).
+            "--ambient" => {
+                over.push((flag, "true"));
+                i += 1;
+                continue;
+            }
             "--port" | "--bind" | "--password" => over.push((flag, val()?)),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
@@ -53,6 +59,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
             "--port" => cfg.port = v.parse().map_err(|_| format!("--port: {v:?} is not a port"))?,
             "--bind" => cfg.bind = v.to_string(),
             "--password" => cfg.password = v.to_string(),
+            "--ambient" => cfg.ambient = true,
             _ => unreachable!(),
         }
     }

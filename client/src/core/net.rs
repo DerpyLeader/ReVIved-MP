@@ -94,6 +94,7 @@ pub fn run(
                         .collect(),
                 ),
                 LinkEvent::Event(ev) => FromNet::Event(ev),
+                LinkEvent::Ambient { server_time_us, entities } => FromNet::Ambient { server_time_us, entities },
                 LinkEvent::Closed => {
                     closed = true;
                     FromNet::Closed
@@ -139,6 +140,12 @@ pub fn run(
                 Ok(ToNet::Chat(text)) => link.send_event(Event::Chat { id: 0, text }),
                 Ok(ToNet::Outfit(items)) => link.send_event(Event::Outfit { id: 0, items }),
                 Ok(ToNet::Shot { origin, dir, weapon }) => link.send_event(Event::Shot { id: 0, origin, dir, weapon }),
+                Ok(ToNet::AmbientOffer(on)) => link.send_event(Event::AmbientOffer { on }),
+                Ok(ToNet::Ambient(entities)) => {
+                    for p in link.send_ambient(&entities, now()) {
+                        send(&sock, &p);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     leave(&sock, &mut link, armed);

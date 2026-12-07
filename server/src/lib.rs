@@ -3,6 +3,7 @@
 //! [`Server`] does no I/O and reads no clock: `handle` takes one packet, `tick` runs the 20 Hz
 //! relay, and both return the packets to send. `main.rs` wires it to a socket.
 
+pub mod ambient;
 pub mod combat;
 pub mod config;
 
@@ -15,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 
-use revived_net::proto::{password_hash, Event, Message, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_NAME};
+use revived_net::proto::{password_hash, Event, Message, MAX_AMBIENT_PER_MSG, Packet, PlayerState, RefuseReason, SnapshotEntry, MAX_NAME};
 use revived_net::{raw, Connection};
 
 pub use config::Config;
@@ -73,6 +74,8 @@ pub struct Server {
     pub dropped_events: u64,
     /// Shots and hits relayed or refused (B98).
     pub combat: combat::CombatStats,
+    /// B99: ambient sync (host choice, the host's entities, relay).
+    pub ambient: ambient::Ambient,
 }
 
 fn random_u64() -> u64 {
@@ -95,6 +98,7 @@ impl Server {
             log: Vec::new(),
             dropped_events: 0,
             combat: combat::CombatStats::default(),
+            ambient: ambient::Ambient::default(),
         }
     }
 
@@ -147,6 +151,13 @@ impl Server {
                 self.remove(id, "bye");
                 return out;
             }
+            Message::Ambient { entities, .. } => {
+                if self.cfg.ambient {
+                    self.ambient.report(id, &entities, now_us);
+                } else {
+                    self.ambient.stats.not_host += 1;
+                }
+            }
             _ => {}
         }
         for ev in r.events {
@@ -165,6 +176,12 @@ impl Server {
                 }
                 Event::Shot { origin, dir, weapon, .. } => self.shot(id, origin, dir, weapon, now_us),
                 Event::Hit { target, damage, .. } => self.hit(id, target, damage, now_us),
+                // B99: ignored (host stays 0) while ambient sync is off on this server.
+                Event::AmbientOffer { on } if self.cfg.ambient => {
+                    if let Some(host) = self.ambient.offer(id, on) {
+                        self.broadcast(Event::AmbientHost { id: host }, None);
+                    }
+                }
                 _ => self.dropped_events += 1,
             }
         }
@@ -285,6 +302,9 @@ impl Server {
             conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
         }
         self.queue_outfits(&mut conn, id);
+        if self.ambient.host() != 0 {
+            conn.send_event(Event::AmbientHost { id: self.ambient.host() });
+        }
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None });
         self.by_addr.insert(from, id);
@@ -378,6 +398,9 @@ impl Server {
             self.by_addr.remove(&p.addr);
             self.log.push(LogLine::Left { id, name: p.name, why });
             self.broadcast(Event::Leave { id }, None);
+            if let Some(host) = self.ambient.remove(id) {
+                self.broadcast(Event::AmbientHost { id: host }, None);
+            }
         }
     }
 
@@ -401,6 +424,17 @@ impl Server {
         let states: Vec<(u8, u64, PlayerState)> =
             self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, t, s))).collect();
         let mut out = Vec::with_capacity(self.players.len());
+        // B99: the host's ambient entities near each other player, at 5 Hz.
+        if self.cfg.ambient && self.ambient.relay_due(now_us) {
+            let host = self.ambient.host();
+            for p in self.players.values_mut().filter(|p| p.id != host) {
+                let Some((_, s)) = p.state else { continue };
+                let near = self.ambient.near(s.pos);
+                for chunk in near.chunks(MAX_AMBIENT_PER_MSG) {
+                    out.push((p.conn.build(Message::Ambient { time_us: now_us, entities: chunk.to_vec() }), p.addr));
+                }
+            }
+        }
         for p in self.players.values_mut() {
             let players: Vec<_> = states
                 .iter()
