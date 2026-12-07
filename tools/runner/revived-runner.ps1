@@ -30,6 +30,8 @@
 # 0.3.6 (A70): speed, drive_from, drive_to (numbers) and vehicle (hex) for --speed/--drive-from/--drive-to/--vehicle.
 # 0.3.7 (A77): outfit ("hash:variant,...") for --outfit (bots from 0.0.33-a1 on).
 # 0.3.8: job "larp": another larp folder beside Larp (name Larp*, e.g. "Larp-1.2") for that job only; default Larp.
+# 0.3.9 (A84): job "close_gracefully": true -> at the end, CloseMainWindow() on larp, wait up to 15 s for it to exit
+# (result.json close_s / closed_by_itself), then the usual forced stop.
 #
 # Stop it: close this window, or create a file named STOP in the runner folder. While the tester plays
 # (a larp.exe it didn't start is running), it waits. PAUSED.txt in the runner folder: it waits too.
@@ -41,7 +43,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.8 (larp folder per job)'
+$Version = 'revived-runner 0.3.9 (A84: close_gracefully)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -355,6 +357,14 @@ function Run-Job($jobFile) {
     }
     Say "stopping ${id} ($reason)"
     if (-not $proc.HasExited) { Save-Shot (Join-Path $out 'shot-last.jpg') $proc }
+    if ($job.close_gracefully -and -not $proc.HasExited) {
+        $c0 = Get-Date
+        try { [void]$proc.CloseMainWindow() } catch {}
+        $closed = $proc.WaitForExit(15000)
+        $result.close_s = [math]::Round(((Get-Date) - $c0).TotalSeconds, 2); $result.closed_by_itself = $closed
+        Say "graceful close: exited=$closed after $($result.close_s) s"
+        Start-Sleep -Seconds 2
+    }
     foreach ($p in Get-LarpProcs) { if ($p.Id -eq $proc.Id) { try { Stop-Process -Id $p.Id -Force } catch {} } }
     foreach ($p in @($script:bots)) { if ($p -and -not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} } }
     if ($server -and -not $server.HasExited) { try { Stop-Process -Id $server.Id -Force } catch {} }

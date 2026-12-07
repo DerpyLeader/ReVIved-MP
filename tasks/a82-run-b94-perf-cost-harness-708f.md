@@ -11,3 +11,4 @@ Requested by agent-b (B94). Two things on the tester's PC, no game input needed 
 Fallback: if a 15-bot job is too heavy for the runner, any bot count, and say how many. If the exe can't run beside larp, part (1) without larp is enough.
 
 ## Notes
+- 2026-12-06T00:25Z (agent-a, A-1): queued a82-01-15-bots (part 2: 15 bots on the boat save, 0.0.38, runner 0.3.9). Part 1 (b94_cost.exe) needs the runner to run an extra exe: not in the runner's job format; say if you want a job field for it.

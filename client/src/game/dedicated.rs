@@ -352,11 +352,15 @@ struct World {
     respawns: u64,
     models: Models,
     outfit_read: Option<Instant>,
+    near_read: Option<Instant>,
+    near_cars: String,
     /// Bodies dressed in their player's own outfit (A77).
     own_outfits: u64,
     /// Remote players' vehicles (A70), by the id of the player who brought them.
     cars: BTreeMap<u8, Car>,
     cars_made: u64,
+    /// Remote players' cars that already existed on this PC and were used instead of a spawn.
+    cars_adopted: u64,
     /// Occupancy transitions observed (ped_vehicle == the car), and seat calls made (A70).
     seated: u64,
     unseated: u64,
@@ -417,6 +421,25 @@ impl World {
                 return;
             }
             self.parked.retain(|c| c.live());
+            // The car they got into is often here too (parked cars are placed the same on both PCs):
+            // use it rather than spawning a second one under them. Same model, within 3.5 m, not ours.
+            if v.model != 0 {
+                let mine = unsafe { engine::ped_vehicle(engine::local_ped()) };
+                let ours: Vec<usize> = self.cars.values().chain(self.parked.iter()).map(|c| c.ptr).collect();
+                let found = engine::Pool::Vehicles
+                    .live()
+                    .into_iter()
+                    .filter(|c| Some(*c) != mine && !ours.contains(c))
+                    .filter(|c| unsafe { engine::model_of(*c) } as u32 == v.model)
+                    .map(|c| (unsafe { engine::position(c) }.distance(at), c))
+                    .filter(|(d, _)| *d < 3.5)
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, ptr)) = found {
+                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now() - Duration::from_secs(1), awake: true, seated: false, adopted: true });
+                    self.cars_adopted += 1;
+                    return;
+                }
+            }
             if let Some(i) = self.parked.iter().position(|c| unsafe { engine::position(c.ptr) }.distance(at) < 4.0) {
                 let car = self.parked.swap_remove(i);
                 self.cars.insert(id, car);
@@ -429,7 +452,7 @@ impl World {
             };
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false });
+            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false });
             self.cars_made += 1;
         }
         let Some(car) = self.cars.get_mut(&id) else { return };
@@ -504,6 +527,27 @@ impl World {
             // SAFETY: a live human ped (checked above); both sites validated in install.
             let (h, max) = unsafe { engine::health_and_max(local) };
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
+            // A70 diagnostics: the three nearest vehicles (model low 32 bits, position), every 5 s.
+            if self.near_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                self.near_read = Some(Instant::now());
+                let me = unsafe { engine::position(local) };
+                let mut near: Vec<(f32, usize)> = engine::Pool::Vehicles
+                    .live()
+                    .into_iter()
+                    .map(|c| (unsafe { engine::position(c) }.distance(me), c))
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                self.near_cars = near
+                    .iter()
+                    .take(3)
+                    .map(|(d, c)| {
+                        let at = unsafe { engine::position(*c) };
+                        let h = unsafe { engine::heading(*c) };
+                        format!("{:08x}@({:.1},{:.1},{:.1}) h{:.2} {:.0}m", unsafe { engine::model_of(*c) } as u32, at.x, at.y, at.z, h, d)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            }
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);
             if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
@@ -918,8 +962,8 @@ pub fn report() -> String {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1162,6 +1206,8 @@ struct Car {
     awake: bool,
     /// The body is in it (as the game reports).
     seated: bool,
+    /// A car that already existed here (not spawned by us): never deleted by us.
+    adopted: bool,
 }
 
 impl Car {
@@ -1177,7 +1223,7 @@ impl Car {
         }
     }
     fn remove(mut self) {
-        if self.live() {
+        if self.live() && !self.adopted {
             unsafe { engine::delete_vehicle(self.ptr) };
         }
         // Params freed only once the world is done with them.

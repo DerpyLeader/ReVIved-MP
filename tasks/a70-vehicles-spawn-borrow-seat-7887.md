@@ -65,3 +65,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   **Release candidate 0.0.37** (A-1 + B97/B98/B100/B101/B92 from main), a70-06 with the release DLL/server/bot:
   remote_models 2, own_outfits 2, driver seated first attempt through exit, unseated 0, warps 0, exits_clean 1, parked.
   **Proof level: one rendered client + bots. Next: two rendered clients** (tester + snotyep), TESTS.md session 2.
+- 2026-12-06T00:25Z (agent-a, A-1): two-PC 0.0.37: the observer got a ReVIved-spawned car under a driver who got into a parked car that exists on both PCs. **0.0.38:** adopt the existing car (same model low32, within 3.5 m, not the local player's or ours) instead of spawning; adopted cars are never deleted by us (cars_adopted counter). Status lists the 3 nearest vehicles (model/pos/heading) so a runner test can drive into a real parked car. Job a70-07 logs them on the Chapter 3 lot.
