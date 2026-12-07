@@ -581,6 +581,7 @@ struct World {
     park_cleared: u64,
     park_gone: u64,
     park_clear_last: Option<Instant>,
+    park_made_last: Option<Instant>,
     /// A101: vehicles the local player has been in (never cleared as "our own parked cars").
     local_cars: Vec<usize>,
     /// A80 receiver, peds (REVIVED_AMBIENT_PEDS=1, off by default: no outfit on the wire yet): by key
@@ -1024,7 +1025,7 @@ impl World {
                 if clear_local_traffic() && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                     self.clear_last = Some(Instant::now());
                     self.clear_local_traffic(local, 2);
-                    self.clear_local_parked(local, 4);
+                    self.clear_local_parked(local, 1);
                     if ambient_peds_on() {
                         self.clear_local_walkers(local, 3);
                     }
@@ -1954,7 +1955,7 @@ impl World {
         // the edge (a80-08..12: copies made and removed over and over).
         for (rank, e) in found.iter_mut() {
             if self.amb_last_keys.contains(&(e.kind as u8, e.key)) {
-                *rank -= 20.0;
+                *rank -= if e.flags & AMB_PARKED != 0 { 60.0 } else { 20.0 };
             }
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2232,6 +2233,20 @@ impl World {
                     continue;
                 }
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                // A car a player drives or left here (theirs on the host is "just a parked car" to the host's
+                // scan): it already stands here, never a second one inside it (c93-13: game 2 went down
+                // seconds after the host player stepped out of their car).
+                let players_car = self
+                    .cars
+                    .values()
+                    .map(|c| c.ptr)
+                    .chain(self.parked.iter().map(|c| c.ptr))
+                    .chain(self.local_cars.iter().copied().filter(|c| engine::Pool::Vehicles.slot_of(*c).is_some()))
+                    .chain(mine)
+                    .any(|c| unsafe { engine::position(c) }.distance(at) < 5.0);
+                if players_car {
+                    continue;
+                }
                 let ours: Vec<usize> = self
                     .cars
                     .values()
@@ -2255,6 +2270,16 @@ impl World {
                     self.park_adopted += 1;
                     continue;
                 }
+                // One new car per 250 ms at most, and never inside a player or a body.
+                if self.park_made_last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+                    continue;
+                }
+                let on_someone = std::iter::once(engine::local_ped())
+                    .chain(self.actors.values().map(|a| a.ptr))
+                    .any(|p| unsafe { engine::position(p) }.distance(at) < 4.0);
+                if on_someone {
+                    continue;
+                }
                 let req_id = 200 + (e.key % 50) as u8;
                 let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
@@ -2263,13 +2288,14 @@ impl World {
                     let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_made += 1;
+                    self.park_made_last = Some(now);
                 }
             }
         }
         let stale: Vec<u16> = self
             .amb_parked
             .iter()
-            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_secs(5))
+            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_secs(20))
             .map(|(k, _)| *k)
             .collect();
         for k in stale {
@@ -2871,7 +2897,51 @@ pub(super) unsafe fn held_item(ped: usize) -> u32 {
     // c93-12: slot 1 is 0 and slot 0 is the hash at +0x20 of the equipped weapon's info object (the slot
     // getter reads [[slot+0x28]+0x20]), not the item's hash. Map it back through every weapon item's info.
     let _ = (a, b);
-    item_of_info(hud).unwrap_or(hud)
+    if let Some(i) = item_of_info(hud) {
+        return i;
+    }
+    // c93-13: that map misses too (6 entries). Look in the equipped object itself and the info it points to
+    // (+0x28) for a hash that is a weapon item this ped carries; remembered per HUD value.
+    static SEEN: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
+    if let Some(i) = SEEN.lock().ok().and_then(|m| m.get(&hud).copied()) {
+        return if i == 0 { hud } else { i };
+    }
+    let mut found = 0u32;
+    let code = viper_rt::link::game_addr(0x00C1_7404);
+    // The slot getter's inner call (verified: `call +0x17` at 0xC17404 -> 0xC17420 returns the slot object).
+    if super::mem::read::<u8>(code) == 0xE8 && super::mem::read::<i32>(code + 1) == 0x17 {
+        let mgr = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(viper_rt::link::game_addr(g::PED_WEAPON_MGR_COMPONENT.rva));
+        let wm = mgr(engine::entity_id(ped));
+        let slot_obj = core::mem::transmute::<usize, extern "C" fn(usize, u32) -> usize>(viper_rt::link::game_addr(0x00C1_7420));
+        let obj = if wm == 0 { 0 } else { slot_obj(wm + g::WEAPON_MGR_EQUIP_SLOTS, 0) };
+        let inv = engine::inventory(ped);
+        let mut note = String::new();
+        if super::mem::ptr_ok(obj) && inv != 0 {
+            let info = super::mem::read::<usize>(obj + 0x28);
+            'scan: for (name, base) in [("info", info), ("slot", obj)] {
+                if !super::mem::ptr_ok(base) {
+                    continue;
+                }
+                for off in (0..0x120usize).step_by(4) {
+                    let v = super::mem::read::<u32>(base + off);
+                    if v != 0 && v != hud && v != UNARMED && engine::weapon_exists(v) && engine::find_item(inv, v) != 0 {
+                        found = v;
+                        note = format!("{hud:08x}->{v:08x}@{name}+{off:#x}");
+                        break 'scan;
+                    }
+                }
+            }
+        }
+        if let Ok(mut l) = INFO_NOTE.lock() {
+            if l.len() < 400 {
+                l.push_str(&format!(" {}", if note.is_empty() { format!("{hud:08x}->none") } else { note }));
+            }
+        }
+    }
+    if let Ok(mut m) = SEEN.lock() {
+        m.insert(hud, found);
+    }
+    if found == 0 { hud } else { found }
 }
 
 /// A98: weapon-info hash (what the HUD/equip slot reads) -> inventory item hash, for every weapon item.
