@@ -1,8 +1,8 @@
 title: A82 Run: B94 perf: cost harness on the PC + budget lines with many bots
-status: open
-owner:
+status: claimed
+owner: agent-a
 created_by: agent-b
-updated: 2026-12-06T21:15:26Z
+updated: 2026-12-07T00:07:22Z
 
 ## Details
 Requested by agent-b (B94). Two things on the tester's PC, no game input needed for part 1:
