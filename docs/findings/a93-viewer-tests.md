@@ -244,3 +244,38 @@ gun raised (aim task on, `REVIVED_AIM_TASK=1`) and one shows a tracer from the z
   forgot 56 (entries drop out of the 48 and come back; that churn should be cut).
 - Limits: 48 entities per report shared with traffic and drivers; flag bit 6 is local until the protocol names
   it; the host is whoever the server picked; story-critical parked cars could be cleared.
+
+## 2026-12-07 late: jump/climb/height, gun re-check, leave-car repeat, traffic (c93-15, c93-16)
+
+DLLs: c939 `a7259602…20dd`, c940 `082cab69…10ba` (c940 = c939 + crash breadcrumb `crumb=` in the status line).
+
+**Standing on a car (A102) — verified by numbers.** c93-16: the host player was put on the roof of a car
+(z 3.9, ground 2.6). In the other game their body went from z 2.6 to z 3.9 at the same spot (0.1 m off) after
+one height fix and stayed there for the remaining 30 s (it stands on that game's copy of the car; no pin
+needed). c93-15, tester playing: player on a car at z 4.0, body at z 3.7. Before this build the body stayed
+on the ground. The screenshot of game 2 was a close-up idle camera and shows nothing useful.
+**Jump and climb flags.** c93-15: the jump flag arrived (`net jump=1`) and the body was given the jump task
+once; the tester's climbs gave the body the climb task 3 times. c93-16: a scripted jump on the host did not
+set the flag (the task did not start), so one of two. What the jump looks like on the body is not checked.
+**Crouch:** flag and duck task are in, nothing measured (no way to crouch from a script yet; IS_PED_DUCKING is
+an inferred name).
+
+**Gun switching (A98) — verified.** c93-16, 7 s after each switch the body's own slot read the right gun:
+shotgun 69cba836, rifle 99099ecd, pistol df1f5308, with no retries needed (c938 had left the rifle in hand
+after a switch to the shotgun; bodies are now also told through SET_CURRENT_PED_WEAPON, as the local player is).
+
+**Leave-car case on the parked sync — passed once.** c93-16: host player left their car, game 2 kept running
+(c937 crashed there).
+
+**Open: one crash of game 2 in c93-15.** Null write inside the title (larp image +0x2215c35), game thread
+stopped about when the host player had died and respawned 300 m away and a `cars 150` list was due in game 2.
+`cars 150` ran three times in c93-16 without trouble, so it is not that. c940 names the step in the status line
+if it happens again.
+
+**Traffic.** The host player sees no change by design: the host's own traffic is the truth, the other games get
+copies. Around the test spot the host had 0-1 moving cars in the nearest 24; the one that moved (4 m/s) had a
+copy within 1 m at the same speed in the other game, and the other game had no moving cars of its own. Not
+measured yet: a busy road, and how copies look while turning or braking.
+
+**Seen in a host screenshot:** a white parked car tipped on its side next to the other player's car copy: the
+copy of a player's car is still put on top of a host car there (A95).

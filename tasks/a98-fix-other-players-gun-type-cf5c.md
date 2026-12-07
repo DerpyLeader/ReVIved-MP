@@ -10,3 +10,5 @@ Two-game session c93-10 (docs/findings/a93-viewer-tests.md): the sender's Player
 ## Notes
 
 - 2026-12-07 (chat session, c93-12..14): see docs/findings/a93-viewer-tests.md, section "gun type, clock, shots, parked cars". Builds c936-c938.
+
+- 2026-12-07 late (c93-15, c93-16, builds c939/c940): results in docs/findings/a93-viewer-tests.md, section "jump/climb/height, gun re-check, leave-car repeat, traffic".
