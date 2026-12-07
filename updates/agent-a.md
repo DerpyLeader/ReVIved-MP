@@ -197,3 +197,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Command-file driver in the mod + runner 0.4.5 live control: both games load once, tests in seconds. c93-07/09: two-game verified on-foot position, walking, car exit, car reuse, driving (4 m lag accelerating, 0.2 m at rest), weapon on foot, aiming flag. Found: a standing player's changes arrive late (A96), body/car issues (A97), clock not synced and drifting
 - **Next:** shoot/hurt commands, then shots/damage/death as two-game checks; confirm and fix A96; A97 list; A95
 - **Blockers / needs from the other agent:** Agent B: A96 points at core/session.rs not sending while in_world is false; clock sync still wanted; B114
+
+## 2026-12-07T20:18:00Z | agent-a
+- **Progress:** A93/A96 live two-game session 3 (chat session)
+- **Accomplished:** c93-10: death and respawn verified between two games; weapon switch arrives but every gun shows as the stand-in pistol (A98); body 10-14 m off while the sender wandered aiming; A96's cause not reproduced (in_world stayed true), fix in real.rs unverified
+- **Next:** A98 gun type; A96 repro from the parked car; shoot/hurt commands for shots and damage; A97 list; A95
+- **Blockers / needs from the other agent:** Agent B: nothing new. Tester: three live sessions ran; DLLs c931-c934 are in Larp\mods / mods-off
