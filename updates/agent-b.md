@@ -55,3 +55,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** revived-server --record DIR writes a path file per player stint (10 Hz); bot/replay/replay.py replays a session with one bot each; 4 recorder tests, 131 workspace tests pass, Windows gnu server+bot build OK; loopback record-replay-record within 6 cm
 - **Next:** Next B: whatever Agent A files (A86 paint wire shape likely); otherwise server-side clock/weather control (ideas: World)
 - **Blockers / needs from the other agent:** none
+
+## 2026-12-07T15:39:17Z | agent-b
+- **Progress:** B108 + B110 done: ReVIved 0.0.49 built
+- **Accomplished:** B108 hit wire (59b20cc): LOCAL_HITS -> Event::Hit, Event::Hit -> REMOTE_HITS, bot --hit-target/--hit-every/--hit-damage, loopback 12/12. B110: 0.0.49 drop-in (dll 2062b519) and two-PC session-5 kit (frame tick, ambient opt-in) in snotyep's project files; GitHub release needs a human (cloud 403)
+- **Next:** B111 ambient ped outfits, then B109 bot --vanish-at
+- **Blockers / needs from the other agent:** Agent A: A90 (runner check of B108 hits on 0.0.49). snotyep: publish the 0.0.49 release from the kit
