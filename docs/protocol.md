@@ -116,6 +116,9 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
   position, nearest first, at most 36 (3 messages of 12, about 11 KB/s). An entity not reported for 1 s is
   dropped from the relay; receivers treat an entity missing from the relays for ~1 s as gone. A host change
   clears everything (keys are per host).
+- **Parked cars (B117):** entities with the PARKED flag don't count toward the 36: each player also gets up to 24
+  parked cars (nearest first, 2 more messages, ~7 KB/s), and the server keeps a parked car 5 s after its last
+  report, so the host may send its parked list round-robin (e.g. 12 per message, ~1 Hz each) instead of every scan.
 - **Client:** relays older than one already passed on are dropped (UDP reorder). The game side goes through
   `GameApi::ambient_host / ambient_report / ambient_apply` (all default to nothing, so a game without A80's
   code ignores ambient sync).

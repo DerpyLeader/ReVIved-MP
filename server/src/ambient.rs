@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use revived_net::proto::{AmbientEntity, AMBIENT_RADIUS_M};
+use revived_net::proto::{ambient_flags, AmbientEntity, AMBIENT_RADIUS_M};
 
 /// Relay rate to the other players (5 Hz).
 pub const RELAY_EVERY_US: u64 = 200_000;
@@ -16,6 +16,12 @@ pub const RELAY_EVERY_US: u64 = 200_000;
 pub const ENTITY_TTL_US: u64 = 1_000_000;
 /// Most entities a player gets per relay (3 messages of 12, ~11 KB/s at 5 Hz).
 pub const MAX_PER_PLAYER: usize = 36;
+/// B117: parked cars (`ambient_flags::PARKED`) a player gets per relay on top of [`MAX_PER_PLAYER`], so they
+/// never push moving traffic out (2 more messages, ~7 KB/s at 5 Hz).
+pub const MAX_PARKED_PER_PLAYER: usize = 24;
+/// B117: a parked car lives this long without a report, so the host can send its parked list round-robin at
+/// a low rate instead of every scan.
+pub const PARKED_TTL_US: u64 = 5_000_000;
 /// Most entities the server keeps from the host at once.
 pub const MAX_STORED: usize = 512;
 
@@ -98,18 +104,19 @@ impl Ambient {
         true
     }
 
-    /// True once per [`RELAY_EVERY_US`]; also drops entities older than [`ENTITY_TTL_US`].
+    /// True once per [`RELAY_EVERY_US`]; also drops entities older than [`ENTITY_TTL_US`] ([`PARKED_TTL_US`]
+    /// for parked cars).
     pub fn relay_due(&mut self, now_us: u64) -> bool {
         if self.host == 0 || self.last_relay_us.is_some_and(|t| now_us.saturating_sub(t) < RELAY_EVERY_US) {
             return false;
         }
         self.last_relay_us = Some(now_us);
-        self.entities.retain(|_, (t, _)| now_us.saturating_sub(*t) <= ENTITY_TTL_US);
+        self.entities.retain(|_, (t, e)| now_us.saturating_sub(*t) <= if is_parked(e) { PARKED_TTL_US } else { ENTITY_TTL_US });
         true
     }
 
     /// The entities a player at `pos` should get: within [`AMBIENT_RADIUS_M`], nearest first, at most
-    /// [`MAX_PER_PLAYER`].
+    /// [`MAX_PER_PLAYER`] moving ones, then at most [`MAX_PARKED_PER_PLAYER`] parked cars.
     pub fn near(&mut self, pos: [f64; 3]) -> Vec<AmbientEntity> {
         let r2 = AMBIENT_RADIUS_M * AMBIENT_RADIUS_M;
         let mut v: Vec<(f64, AmbientEntity)> = self
@@ -122,14 +129,20 @@ impl Ambient {
             .filter(|(d2, _)| *d2 <= r2)
             .collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)));
-        v.truncate(MAX_PER_PLAYER);
-        self.stats.entities_out += v.len() as u64;
-        v.into_iter().map(|(_, e)| e).collect()
+        let (parked, moving): (Vec<_>, Vec<_>) = v.into_iter().map(|(_, e)| e).partition(is_parked);
+        let out: Vec<AmbientEntity> =
+            moving.into_iter().take(MAX_PER_PLAYER).chain(parked.into_iter().take(MAX_PARKED_PER_PLAYER)).collect();
+        self.stats.entities_out += out.len() as u64;
+        out
     }
 
     pub fn stored(&self) -> usize {
         self.entities.len()
     }
+}
+
+fn is_parked(e: &AmbientEntity) -> bool {
+    e.flags & ambient_flags::PARKED != 0
 }
 
 #[cfg(test)]
@@ -191,5 +204,27 @@ mod tests {
         let crowd: Vec<_> = (0..100).map(|i| car(1000 + i, 1.0)).collect();
         a.report(1, &crowd, 2_300_000);
         assert_eq!(a.near([0.0, 0.0, 0.0]).len(), MAX_PER_PLAYER);
+    }
+
+    #[test]
+    fn parked_cars_have_their_own_cap_and_live_longer() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        let parked = |key: u16, x: f64| AmbientEntity { flags: ambient_flags::PARKED, ..car(key, x) };
+        // 40 moving cars and 40 parked ones, the parked ones nearer.
+        let mut all: Vec<_> = (0..40).map(|i| car(i, 50.0 + i as f64)).collect();
+        all.extend((0..40).map(|i| parked(100 + i, i as f64)));
+        a.report(1, &all, 1_000_000);
+        assert!(a.relay_due(1_000_000));
+        let near = a.near([0.0, 0.0, 0.0]);
+        assert_eq!(near.len(), MAX_PER_PLAYER + MAX_PARKED_PER_PLAYER);
+        assert_eq!(near.iter().filter(|e| is_parked(e)).count(), MAX_PARKED_PER_PLAYER);
+        assert_eq!(near[0].key, 0, "moving traffic first, not pushed out by nearer parked cars");
+        assert_eq!(near[MAX_PER_PLAYER].key, 100, "then the nearest parked car");
+        // 3 s without a report: traffic is gone, parked cars stay; after 5 s they go too.
+        assert!(a.relay_due(4_000_000));
+        assert_eq!(a.stored(), 40);
+        assert!(a.relay_due(6_100_000));
+        assert_eq!(a.stored(), 0);
     }
 }
