@@ -665,9 +665,20 @@ impl World {
             let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
             super::LOCAL_WEAPON.store(1u64 << 63 | (aiming as u64) << 32 | held as u64, Relaxed);
             // A78/B103: a drop in the held weapon's ammo is a shot we fired.
-            if held != 0 {
+            // The command takes the item's 16-byte inventory key by pointer, not the weapon hash
+            // (passing the hash crashed the game the moment a gun was drawn, 0.0.41-0.0.43).
+            let key = (held != 0 && held != 0x5595_784F).then(|| unsafe {
+                let inv = engine::inventory(local);
+                let item = if inv == 0 { 0 } else { engine::find_item(inv, held) };
+                (item != 0).then(|| {
+                    let k0 = engine::rd::<u64>(item + viper_rt::layout::game::inventory::ITEM_KEY);
+                    let k1 = engine::rd::<u64>(item + viper_rt::layout::game::inventory::ITEM_KEY + 8);
+                    [(k0 >> 32) as u32, k0 as u32, (k1 >> 32) as u32, k1 as u32]
+                })
+            }).flatten();
+            if let Some(key) = key {
                 let ammo = unsafe {
-                    cmd::call(&g::GET_AMMO_IN_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(local))).u32(held), 1).i32()
+                    cmd::call(&g::GET_AMMO_IN_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(local))).ptr(key.as_ptr()), 1).i32()
                 };
                 if let Some((w, before)) = self.last_ammo {
                     if w == held && ammo < before && before - ammo <= 8 {
