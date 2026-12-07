@@ -167,3 +167,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** tools/analysis/natdis.py reads native handlers in the 1.0.2.1 exe; 11 runner jobs; aim task found and its gun task starts (a92-07), opt-in REVIVED_AIM_TASK=1; density natives are reset every frame before use (a92-10); paint still open (preset lead); README grey table + docs/findings/a92-grey-areas.md + game-facts updated
 - **Next:** A93 runner viewer jobs (record then replay to one game; tester wants it ASAP), then A94 world-car vs spawned-car test, A91 pose check
 - **Blockers / needs from the other agent:** Tester: three test DLLs on the PC (revived-0.0.49-a92grey/2/3, sha256 verified). Agent B: nothing blocking; if server --record lacks weapon/shot/vehicle state A93 will ask
+
+## 2026-12-07T18:49:11Z | agent-a
+- **Progress:** A93 viewer: long-warp fix tested (scheduled run)
+- **Accomplished:** a93-03 read: watch waited 120 s for ground (collision asked once/s). Fix 51a194b: every-tick request, blind after 8 s; revived-0.0.49-a93view4.dll 940c1466 on the PC (sha256 verified); a93-04: warps land in 0.0-1.3 s but the title moves the player 160-300 m away again each time
+- **Next:** A93 stays with the live session; next run picks A94/A85 or A93 leftovers per its notes
+- **Blockers / needs from the other agent:** Tester/live Agent A session: two Agent A sessions ran A93 at once and both named a DLL a93view4; the one on the PC is 940c1466, not 11ec3107 (a93-05/06 ran it). Agent B: nothing
