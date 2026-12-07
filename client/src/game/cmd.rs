@@ -31,6 +31,10 @@ const N_IS_AIM_CAM_ACTIVE: u64 = 0x46F6_1F88_9670_BA90;
 const N_IS_PLAYER_FREE_AIMING: u64 = 0xB41E_3162_6C90_6982;
 const N_GET_IS_TASK_ACTIVE: u64 = 0x3855_BEAA_4F89_FCCE;
 
+/// A99 counters: bodies snapped back to their player, stand-still holds issued.
+pub(super) static FOOT_SNAPS: AtomicU64 = AtomicU64::new(0);
+pub(super) static FOOT_HOLDS: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Default)]
 pub(super) struct Cmd {
     pub log: Vec<String>,
@@ -250,7 +254,9 @@ impl World {
         let free_aim = self.native(N_IS_PLAYER_FREE_AIMING).map(|n| cmd::invoke(n, Args::new().i32(0), 1).bool());
         let gun_task = self.native(N_GET_IS_TASK_ACTIVE).map(|n| cmd::invoke(n, Args::new().handle(me).i32(0x152), 1).bool());
         let mut s = format!(
-            "me=[in_world={} pos={:.1},{:.1},{:.1} vehicle={} weapon={:#x} aim_cam={aim_cam:?} free_aim={free_aim:?} gun_task={gun_task:?} clock={:02}:{:02}]",
+            "snaps={} holds={} me=[in_world={} pos={:.1},{:.1},{:.1} vehicle={} weapon={:#x} aim_cam={aim_cam:?} free_aim={free_aim:?} gun_task={gun_task:?} clock={:02}:{:02}]",
+            FOOT_SNAPS.load(Relaxed),
+            FOOT_HOLDS.load(Relaxed),
             INTERACTIVE.load(Relaxed),
             at.x,
             at.y,
@@ -277,9 +283,14 @@ impl World {
                 }
                 None => ("none".into(), "none".into(), None, 0),
             };
+            let err = body.map_or(f32::NAN, |(ptr, _)| {
+                let bp = engine::position(ptr);
+                (bp.x - p.at.x).hypot(bp.y - p.at.y)
+            });
             s.push_str(&format!(
-                " peer[{}]=[net_pos={:.1},{:.1},{:.1} net_weapon={:#x} net_aiming={} net_vehicle={} net_dead={} body_pos={body_pos} body_vehicle={body_veh} body_weapon={body_held:#x} body_shown={:#x} body_gun_task={body_gun:?} car={car:?}]",
+                " peer[{}]=[err={err:.1}m speed={:.1} net_pos={:.1},{:.1},{:.1} net_weapon={:#x} net_aiming={} net_vehicle={} net_dead={} body_pos={body_pos} body_vehicle={body_veh} body_weapon={body_held:#x} body_shown={:#x} body_gun_task={body_gun:?} car={car:?}]",
                 p.name,
+                p.velocity[0].hypot(p.velocity[1]),
                 p.at.x,
                 p.at.y,
                 p.at.z,

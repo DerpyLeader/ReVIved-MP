@@ -349,6 +349,9 @@ struct Actor {
     health_seen: Option<f32>,
     /// A78: face this heading until then (a shot just fired, or the player aims).
     aim: Option<(f32, Instant)>,
+    /// A99: since when the body has been too far from its player; when it was last told to stand still.
+    off_since: Option<Instant>,
+    held: Option<Instant>,
 }
 
 impl Actor {
@@ -1318,6 +1321,7 @@ impl World {
                 car.remove();
             }
         }
+        let n_stand_still = self.native(N_TASK_STAND_STILL);
         for p in peers.iter_mut() {
             p.tag = None;
             if !local_ok {
@@ -1365,6 +1369,8 @@ impl World {
                             outfit: None,
                             origin: p.at,
                             last_goal: None,
+                            off_since: None,
+                            held: None,
                             dressed: false,
                             killed: None,
                             own_outfit: false,
@@ -1523,6 +1529,50 @@ impl World {
                     goal.x += (p.velocity[0] * 0.45).clamp(-2.0, 2.0);
                     goal.y += (p.velocity[1] * 0.45).clamp(-2.0, 2.0);
                 }
+                // A99: keep the body on its player. Until now nothing corrected an on-foot body: a stuck nav
+                // task left it metres away for as long as it stayed stuck (two-game c93-10: 10-14 m for 20 s),
+                // and a body within reach of its goal had no task at all, so the game's own ped AI walked it
+                // about while its player stood still (tester: "pause and unpause resyncs"; that rebuilds bodies).
+                let speed = if p.velocity.iter().all(|v| v.is_finite()) { p.velocity[0].hypot(p.velocity[1]) } else { 0.0 };
+                let err = (pos.x - p.at.x).hypot(pos.y - p.at.y);
+                let dz = (pos.z - p.at.z).abs();
+                let mut pos = pos;
+                if foot_sync() && !p.dead && p.vehicle.is_none() {
+                    let standing = speed < 0.5;
+                    if err > if standing { 1.5 } else { 3.5 } || dz > 3.0 {
+                        actor.off_since.get_or_insert_with(Instant::now);
+                    } else {
+                        actor.off_since = None;
+                    }
+                    let overdue = actor.off_since.is_some_and(|s| s.elapsed() >= Duration::from_millis(if standing { 1200 } else { 2500 }));
+                    if err > 8.0 || overdue {
+                        unsafe {
+                            engine::set_ped_position(actor.ptr, p.at, true);
+                            engine::set_ped_heading(actor.ptr, p.heading);
+                        }
+                        pos = p.at;
+                        actor.last_goal = None;
+                        actor.off_since = None;
+                        actor.held = None;
+                        cmd_file::FOOT_SNAPS.fetch_add(1, Relaxed);
+                    }
+                    let err = (pos.x - p.at.x).hypot(pos.y - p.at.y);
+                    if speed < 0.3 && err <= 0.6 {
+                        if actor.held.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                            if let Some(n) = n_stand_still {
+                                let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
+                                unsafe { cmd::invoke(n, Args::new().handle(handle).i32(2600), 0) };
+                                cmd_file::FOOT_HOLDS.fetch_add(1, Relaxed);
+                            }
+                            unsafe { engine::set_ped_heading(actor.ptr, p.heading) };
+                            actor.held = Some(Instant::now());
+                            actor.last_goal = None;
+                        }
+                    } else {
+                        actor.held = None;
+                    }
+                }
+                let holding = actor.held.is_some();
                 // A92 (runner only, REVIVED_GREY=aim): the aim task in place of the nav task.
                 let mut grey_aim = grey::AIM.lock().ok().and_then(|a| *a);
                 // A91 (opt-in, REVIVED_AIM_TASK=1): an aiming player's body walks to its goal while
@@ -1539,7 +1589,8 @@ impl World {
                         actor.last_goal = Some((goal, Instant::now()));
                         grey::AIM_CALLS.fetch_add(1, Relaxed);
                     }
-                } else if pos.distance(goal) > 0.45
+                } else if !holding
+                    && pos.distance(goal) > 0.45
                     && actor.last_goal.is_none_or(|(last, time)| {
                         time.elapsed() >= Duration::from_millis(450)
                             && (last.distance(goal) > 0.65
@@ -1564,8 +1615,12 @@ impl World {
                 }
                 if let Some((h, until)) = actor.aim {
                     if Instant::now() < until {
-                        unsafe { engine::set_ped_heading(actor.ptr, h) };
-                        self.aim_faced += 1;
+                        // A99: only once the body is at its player; forcing the heading while the nav task
+                        // was still walking it there made it walk off along the aim direction.
+                        if (pos.x - p.at.x).hypot(pos.y - p.at.y) <= 1.0 {
+                            unsafe { engine::set_ped_heading(actor.ptr, h) };
+                            self.aim_faced += 1;
+                        }
                     } else {
                         actor.aim = None;
                     }
@@ -1924,6 +1979,8 @@ impl World {
                         outfit: None,
                         origin: at,
                         last_goal: None,
+                        off_since: None,
+                        held: None,
                         dressed: false,
                         killed: None,
                         own_outfit: false,
@@ -2573,6 +2630,14 @@ enum Arm {
     Drawn,
     Unknown,
 }
+
+/// A99: on-foot body correction (snap and stand hold); REVIVED_FOOT_SYNC=0 turns it off.
+fn foot_sync() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_FOOT_SYNC").as_deref() != Ok("0"))
+}
+
+const N_TASK_STAND_STILL: u64 = 0x126C_E6A6_6E64_1EC1;
 
 /// Unarmed (WEAPON_UNARMED).
 const UNARMED: u32 = 0xA271_9263;
