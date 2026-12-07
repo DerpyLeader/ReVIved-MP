@@ -13,3 +13,7 @@ Requested by Agent A (A78; two-PC 0.0.37: shots not seen or heard). Game side is
   Loopback: a watcher bot logged 6 relayed Shot events. Game side (A78) in 0.0.41: ammo-drop detection -> LOCAL_SHOTS,
   REMOTE_SHOTS fired on the shooter's body with SET_PED_SHOOTS_AT_COORD (gun drawn first). Runner 0.3.10 bot weapon/shoot_every.
   Job a70-10-combined-shots queued on the PC.
+- 2026-12-07 a70-13/a70-14 (0.0.44): gunner bot armed with the game's own pistol (stand-in 7f0243fe for the GTA V hash),
+  54-64 shots played on his body, no crash. 0.0.41-0.0.43 crashed when the local player drew a gun: GET_AMMO_IN_PED_WEAPON
+  takes the item's 16-byte inventory key by pointer, not the hash (fixed in 0.0.44). Adoption of a car the local player
+  spawned: cars_adopted=1, no second car (a70-14).
