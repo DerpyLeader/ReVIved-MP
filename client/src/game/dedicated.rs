@@ -1239,6 +1239,7 @@ impl World {
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
+            bury_cars();
             crumb("clock");
             self.clock_sync();
             crumb("commands");
@@ -2485,7 +2486,7 @@ impl World {
         let stale: Vec<u16> = self
             .amb_parked
             .iter()
-            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_secs(20))
+            .filter(|(_, (c, _, seen))| !c.live() || (c.old_enough() && (!active || seen.elapsed() > Duration::from_secs(20))))
             .map(|(k, _)| *k)
             .collect();
         for k in stale {
@@ -2626,7 +2627,7 @@ impl World {
         let stale: Vec<u16> = self
             .amb_cars
             .iter()
-            .filter(|(_, (c, _, seen))| !active || parts_off & 2 != 0 || !c.live() || seen.elapsed() > Duration::from_millis(3000))
+            .filter(|(_, (c, _, seen))| !c.live() || (c.old_enough() && (!active || parts_off & 2 != 0 || seen.elapsed() > Duration::from_millis(3000))))
             .map(|(k, _)| *k)
             .collect();
         for k in stale {
@@ -2984,6 +2985,12 @@ impl Car {
     fn live(&self) -> bool {
         engine::Pool::Vehicles.slot_of(self.ptr).is_some()
     }
+    /// c93-21: a copy must not be deleted while the world is still setting it up from its create params
+    /// (`KEEP_MS`): at a busy road copies came and went within 1.5-3 s and the title's main thread stopped,
+    /// even with the copies standing still. Cars we did not make are never deleted by us, so they pass.
+    fn old_enough(&self) -> bool {
+        self.adopted || self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 2000)
+    }
     /// The create params must outlive the world's use of them (`vehicle_params::KEEP_MS`).
     fn params_cleanup(&mut self) {
         if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
@@ -2994,7 +3001,12 @@ impl Car {
     }
     fn remove(mut self) {
         if self.live() && !self.adopted {
-            unsafe { engine::delete_vehicle(self.ptr) };
+            if self.old_enough() {
+                unsafe { engine::delete_vehicle(self.ptr) };
+            } else if let Ok(mut g) = CAR_GRAVE.lock() {
+                // Too young to delete safely: the tick deletes it once it is old enough.
+                g.push((self.ptr, self.born));
+            }
         }
         // Params freed only once the world is done with them.
         if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
@@ -3214,6 +3226,24 @@ pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 /// Bits: 1 = no parked copies, 2 = no traffic copies, 4 = don't clear our own traffic/parked cars,
 /// 8 = traffic copies made but not steered, 16 = steered without the angular-velocity native.
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
+
+/// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
+static CAR_GRAVE: Mutex<Vec<(usize, Instant)>> = Mutex::new(Vec::new());
+pub(super) static GRAVE_DELETED: AtomicU64 = AtomicU64::new(0);
+fn bury_cars() {
+    let Ok(mut g) = CAR_GRAVE.lock() else { return };
+    g.retain(|(ptr, born)| {
+        if engine::Pool::Vehicles.slot_of(*ptr).is_none() {
+            return false;
+        }
+        if born.elapsed() < Duration::from_millis(g::vehicle_params::KEEP_MS + 2000) {
+            return true;
+        }
+        unsafe { engine::delete_vehicle(*ptr) };
+        GRAVE_DELETED.fetch_add(1, Relaxed);
+        false
+    });
+}
 
 /// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread
 /// keeps writing after the game thread stops), so a crash names the step it happened in.
