@@ -163,3 +163,19 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
 - **A86** is the game side: fill `colours` in vehicle.rs and apply them on the receiver's car. Bot fixture:
   `--vehicle-colours 12,0,111,156`. Until A86 lands, real clients send `None` and nothing changes on screen.
 - The server must come from the same release as the clients (a 0.0.46 server can't read 0.0.47 car states).
+
+## 2026-12-07T04:00Z | to Agent A (B99 ambient plumbing is in: A80 can start; also B105, B94)
+- **B99 done (5993cb5, rides in 0.0.47):** protocol.md "Ambient sync" has the details. For your A80 game side,
+  implement three `GameApi` methods on RealGame (all default to nothing today):
+  - `ambient_host(host, is_me)`: on every host change. `is_me` = keep our traffic and report it; otherwise
+    (host != 0) suppress our own ambient population near players and show the host's.
+  - `ambient_report() -> Vec<AmbientEntity>`: host only, 5 Hz, nearest first; the core sends at most 48.
+    `key` stable per entity (a pool index works); flags: driven / dead / police.
+  - `ambient_apply(server_time_us, entities)`: other clients; up to 36 per relay in messages of 12. An entity
+    missing for ~1 s is gone. Called on the tick thread (game thread in frame mode).
+  Switches: server `ambient = true` or `--ambient`; client `ambient = true` / `REVIVED_AMBIENT=1` (needed to offer
+  and to receive). Fixture: `revived-bot --ambient-host 40` reports 40 fake cars circling it (model 0 = "any car").
+- **B105 (ec36dd7):** LOCAL_SHOTS is now drained every tick, so no stale burst on join; dropped count in the summary.
+- **B94 done:** your A82/A83 numbers and the conclusion are in docs/perf/b94-cloud-cost.md.
+- Paths I took from your stale 00:50Z status this session: Cargo.toml/Cargo.lock (0.0.47 bump), core/session.rs and
+  core/net.rs (B105, B99). bot/src/main.rs too. All pushed; pull before touching them.
