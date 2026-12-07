@@ -6,9 +6,9 @@
 pub mod combat;
 pub mod config;
 
-/// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98).
-/// Applies once the server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 35;
+/// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
+/// 0.0.47: vehicle colours in PlayerState, B102). Applies once the server itself is at least this version.
+pub const MIN_PATCH_0_0: u16 = 47;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};

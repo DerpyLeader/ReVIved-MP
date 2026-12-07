@@ -393,7 +393,7 @@ mod tests {
             ..Default::default()
         };
         s.set(flags::FIRING, true);
-        s.set_vehicle(Some(VehicleState { model: 9, rot: [0.0, 0.0, 0.7, 0.7], ..Default::default() }));
+        s.set_vehicle(Some(VehicleState { model: 9, rot: [0.0, 0.0, 0.7, 0.7], colours: Some([12, 0, 111, 156]), ..Default::default() }));
         s
     }
 
@@ -461,7 +461,7 @@ mod tests {
         let snap = all_messages().remove(5);
         let p = Packet { header: Header::default(), events: vec![], msg: snap };
         let n = p.encode().unwrap().len();
-        assert_eq!(n, 1085, "docs/protocol.md quotes this size");
+        assert_eq!(n, 1117, "docs/protocol.md quotes this size (8 cars with colours)");
     }
 
     #[test]

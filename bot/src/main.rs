@@ -7,6 +7,8 @@
 //!             [--die-at S] [--respawn-after S] [--model HEX32]
 //!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,H:V,...]
 //! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
+//! `--vehicle-colours P,S,PE,W` (B102): the car's paint indices (primary, secondary, pearlescent, wheel)
+//! sent with the vehicle part; without it the bot sends none and receivers keep the car's own colours.
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
 //! its heading every S seconds (Event::Shot from head height, slightly downward).
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
@@ -41,7 +43,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--vehicle-colours P,S,PE,W]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -62,6 +64,7 @@ struct Args {
     outfit: Vec<[u32; 2]>,
     weapon: u32,
     shoot_every: Option<f64>,
+    colours: Option<[u8; 4]>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -127,6 +130,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
     let (mut weapon, mut shoot_every) = (0u32, None);
+    let mut colours = None;
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -161,6 +165,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--weapon" => weapon = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--weapon: {v:?} is not hex"))?,
             "--shoot-every" => shoot_every = Some(v.parse::<f64>().map_err(|_| format!("--shoot-every: {v:?} is not a number"))?.max(0.1)),
+            "--vehicle-colours" => colours = Some(parse_colours(&v)?),
             "--outfit" => {
                 for item in v.split(',').filter(|x| !x.trim().is_empty()) {
                     let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
@@ -200,7 +205,20 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, colours })
+}
+
+/// `--vehicle-colours P,S,PE,W`: four paint indices, 0..=255 each.
+fn parse_colours(v: &str) -> Result<[u8; 4], String> {
+    let parts: Vec<&str> = v.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return Err(format!("--vehicle-colours: {v:?} needs 4 numbers (primary,secondary,pearl,wheel)"));
+    }
+    let mut c = [0u8; 4];
+    for (out, p) in c.iter_mut().zip(&parts) {
+        *out = p.parse().map_err(|_| format!("--vehicle-colours: {p:?} is not 0..255"))?;
+    }
+    Ok(c)
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -485,6 +503,7 @@ fn main() -> ExitCode {
                             pos: state.pos,
                             rot: [0.0, 0.0, sh, ch],
                             vel: state.vel,
+                            colours: args.colours,
                             ..Default::default()
                         }));
                     }
@@ -595,5 +614,14 @@ mod tests {
         assert_eq!(a(&["--vehicle-shape", "client"]).unwrap().shape, Shape::Client);
         assert_eq!(a(&["--vehicle-shape", "client-0.0.34"]).unwrap().shape, Shape::Client034);
         assert!(a(&["--vehicle-shape", "real"]).is_err());
+    }
+
+    #[test]
+    fn vehicle_colours_flag() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]).unwrap().colours, None);
+        assert_eq!(a(&["--vehicle-colours", "12, 0,111,156"]).unwrap().colours, Some([12, 0, 111, 156]));
+        assert!(a(&["--vehicle-colours", "1,2,3"]).is_err());
+        assert!(a(&["--vehicle-colours", "1,2,3,256"]).is_err());
     }
 }

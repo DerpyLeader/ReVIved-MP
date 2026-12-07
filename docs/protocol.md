@@ -9,7 +9,8 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit).
+Shot and Hit), 0.0.47 (vehicle colours, B102). A floor only protects a new server from old clients: run the
+server from the same release as the clients.
 
 ## Packet
 UDP, at most 1200 bytes, little-endian, hand-written encoding (no serde formats on the wire).
@@ -66,10 +67,10 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
-## PlayerState (53 bytes on foot, 129 in a vehicle)
+## PlayerState (53 bytes on foot, 129 in a vehicle, 133 with vehicle colours)
 ```
 flags     u16  bit0 in_vehicle, bit1 paused/menu, bit2 aiming, bit3 firing, bit4 dead,
-               bit5 jumping, bit6 ragdoll, bit7 in_interior
+               bit5 jumping, bit6 ragdoll, bit7 in_interior, bit8 veh_colours (wire only, B102)
 pos       f64×3  world metres (x + 32·sx, y + 32·sy, z)
 heading   f32    radians, 0 = facing +y (north), counter-clockwise seen from above (+90° = facing -x,
                  west): heading = atan2(-forward.x, forward.y) of the ped's forward row (A66, B95)
@@ -82,9 +83,12 @@ weapon    u32    hash, 0 = none
 veh_model u32, veh_type u8, seat u8
 veh_pos   f64×3, veh_rot f32×4 (quaternion), veh_vel f32×3, veh_angvel f32×3
 steer f32, throttle u8, brake u8
+-- if in_vehicle and veh_colours (0.0.47+) --
+colours   u8×4   the game's paint indices: primary, secondary, pearlescent, wheel. Absent = unknown,
+                 the receiver keeps the car's own colours. bit8 without in_vehicle is ignored.
 ```
 The `in_vehicle` flag decides whether the vehicle part follows. A full Snapshot (8 players, all in
-vehicles) is 1 085 bytes, under the 1200 limit. At 20 Hz that is about 22 KB/s down per client.
+vehicles with colours) is 1 117 bytes, under the 1200 limit. At 20 Hz that is about 22 KB/s down per client.
 
 ## Smoothing (revived-net `InterpBuffer`)
 Remote players are drawn 100 ms behind the synced server clock, interpolated between the two

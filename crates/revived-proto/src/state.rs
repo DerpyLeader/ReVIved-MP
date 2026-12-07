@@ -12,6 +12,9 @@ pub mod flags {
     pub const JUMPING: u16 = 1 << 5;
     pub const RAGDOLL: u16 = 1 << 6;
     pub const IN_INTERIOR: u16 = 1 << 7;
+    /// B102, wire only: the vehicle part carries `colours` (4 bytes after `brake`). The encoder sets it
+    /// from `VehicleState::colours` and the decoder clears it, so in memory it is always 0.
+    pub const VEH_COLOURS: u16 = 1 << 8;
 }
 
 /// `PlayerState.move` (docs/protocol.md).
@@ -62,6 +65,9 @@ pub struct VehicleState {
     pub steer: f32,
     pub throttle: u8,
     pub brake: u8,
+    /// B102: the game's paint indices (primary, secondary, pearlescent, wheel); `None` = unknown,
+    /// the receiver keeps the car's own colours.
+    pub colours: Option<[u8; 4]>,
 }
 
 /// One player's state at one moment (docs/protocol.md "PlayerState").
@@ -112,17 +118,21 @@ impl PlayerState {
 use crate::codec::{Error, Reader, Result, Writer};
 
 impl PlayerState {
-    /// Bytes on the wire: 53 on foot, 129 in a vehicle.
+    /// Bytes on the wire: 53 on foot, 129 in a vehicle, 133 in a vehicle with colours.
     pub fn encoded_len(&self) -> usize {
-        53 + if self.vehicle.is_some() { 76 } else { 0 }
+        53 + match &self.vehicle {
+            None => 0,
+            Some(v) => 76 + if v.colours.is_some() { 4 } else { 0 },
+        }
     }
 
     pub fn encode(&self, w: &mut Writer) {
-        let mut f = self.flags;
-        if self.vehicle.is_some() {
+        let mut f = self.flags & !(flags::IN_VEHICLE | flags::VEH_COLOURS);
+        if let Some(v) = &self.vehicle {
             f |= flags::IN_VEHICLE;
-        } else {
-            f &= !flags::IN_VEHICLE;
+            if v.colours.is_some() {
+                f |= flags::VEH_COLOURS;
+            }
         }
         w.u16(f);
         w.f64s(&self.pos);
@@ -144,6 +154,9 @@ impl PlayerState {
             w.f32(v.steer);
             w.u8(v.throttle);
             w.u8(v.brake);
+            if let Some(c) = &v.colours {
+                w.bytes(c);
+            }
         }
     }
 
@@ -173,8 +186,10 @@ impl PlayerState {
                 steer: r.f32()?,
                 throttle: r.u8()?,
                 brake: r.u8()?,
+                colours: if flags & flags::VEH_COLOURS != 0 { Some(r.array()?) } else { None },
             });
         }
+        s.flags &= !flags::VEH_COLOURS;
         Ok(s)
     }
 }
@@ -230,8 +245,38 @@ mod tests {
         s.set_vehicle(Some(VehicleState {
             model: 42, veh_type: 1, seat: 0, pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 0.0, 1.0],
             vel: [4.0, 5.0, 6.0], angvel: [0.1, 0.2, 0.3], steer: -0.5, throttle: 255, brake: 3,
+            colours: None,
         }));
         assert_eq!(round_trip(&s), s);
+        assert_eq!(s.encoded_len(), 129);
+    }
+
+    #[test]
+    fn vehicle_colours_round_trip_and_the_flag_stays_off_the_struct() {
+        let mut s = PlayerState::default();
+        s.set_vehicle(Some(VehicleState { model: 9, colours: Some([12, 0, 111, 156]), ..Default::default() }));
+        assert_eq!(s.encoded_len(), 133);
+        let out = round_trip(&s);
+        assert_eq!(out, s);
+        assert!(!out.has(flags::VEH_COLOURS));
+        // A stray in-memory bit never reaches the wire without colours, and on foot it means nothing.
+        s.vehicle.as_mut().unwrap().colours = None;
+        s.set(flags::VEH_COLOURS, true);
+        let mut w = Writer::default();
+        s.encode(&mut w);
+        assert_eq!(w.buf.len(), 129);
+        assert_eq!(u16::from_le_bytes([w.buf[0], w.buf[1]]) & flags::VEH_COLOURS, 0);
+        let mut foot = PlayerState::default();
+        foot.set(flags::VEH_COLOURS, true);
+        let mut w = Writer::default();
+        foot.encode(&mut w);
+        assert_eq!(w.buf.len(), 53);
+        // A decoder sees the bit on foot (a newer sender's bug): ignored, no bytes read.
+        // Bit 8 lives in the high byte.
+        w.buf[1] |= (flags::VEH_COLOURS >> 8) as u8;
+        let mut r = Reader::new(&w.buf);
+        assert!(!PlayerState::decode(&mut r).unwrap().has(flags::VEH_COLOURS));
+        assert_eq!(r.remaining(), 0);
     }
 
     #[test]
