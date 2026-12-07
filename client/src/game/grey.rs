@@ -44,7 +44,8 @@ pub(super) struct Grey {
     saved: Option<(i32, f32, f32)>,
     paint_done: bool,
     watch_last: Option<Instant>,
-    watch_waits: u32,
+    /// A long watch warp waiting for ground at the target: (target, first try).
+    watch_travel: Option<(Vec3, Instant)>,
 }
 
 fn mode() -> &'static str {
@@ -98,6 +99,32 @@ impl World {
             return false;
         }
         let Some((name, _, _)) = plan.iter().find(|(_, a, b)| t >= *a && t < *b) else { return true };
+        // A pending long warp runs every tick, as the menu's long teleport does: the collision request
+        // has to be repeated each frame (a93-03: asked once a second, ground never came in 120 s; the
+        // menu's every-tick request landed the same 3.9 km trip in 0.2 s). After 8 s without ground,
+        // warp blind (a93-01 landed that way; a93-02 fell through and the game put us back, so the
+        // next watch step simply tries again).
+        if let Some((to, since)) = self.grey.watch_travel {
+            unsafe {
+                engine::request_collision_at(to);
+                let ground = engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0);
+                let waited = since.elapsed().as_secs_f32();
+                match ground {
+                    Some(z) => {
+                        engine::set_ped_position(local, Vec3::new(to.x, to.y, z + 0.2), true);
+                        self.grey.log.push(format!("grey watch: t={t:.0}s {name} long warp landed after {waited:.1} s"));
+                    }
+                    None if waited >= 8.0 => {
+                        engine::set_ped_position(local, Vec3::new(to.x, to.y, to.z + 0.5), true);
+                        self.grey.log.push(format!("grey watch: t={t:.0}s {name} no ground in {waited:.0} s, warped blind"));
+                    }
+                    None => return true,
+                }
+            }
+            self.grey.watch_travel = None;
+            self.grey.watch_last = Some(Instant::now() - Duration::from_secs(3));
+            return true;
+        }
         if self.grey.watch_last.is_some_and(|l| l.elapsed() < Duration::from_secs(4)) {
             return true;
         }
@@ -117,23 +144,13 @@ impl World {
             }
             let moved = !(3.0..7.0).contains(&d) || (here.z - at.z).abs() > 3.0;
             if moved {
-                let mut to = Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3);
+                let to = Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3);
                 if d > 60.0 {
-                    // A long way (a93-02: a blind 4 km warp fell through the unloaded map and the game
-                    // put us back). As the menu's long teleport does: ask for collision, move only
-                    // once there is ground near the target height, retry every second until then.
+                    // A long way: hand it to the every-tick pending warp above.
                     engine::request_collision_at(to);
-                    match engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0) {
-                        Some(z) => to.z = z + 0.2,
-                        None => {
-                            self.grey.watch_last = Some(Instant::now() - Duration::from_secs(3));
-                            self.grey.watch_waits += 1;
-                            if self.grey.watch_waits % 10 == 1 {
-                                self.grey.log.push(format!("grey watch: t={t:.0}s {name} {d:.0} m away, waiting for ground (try {})", self.grey.watch_waits));
-                            }
-                            return true;
-                        }
-                    }
+                    self.grey.watch_travel = Some((to, Instant::now()));
+                    self.grey.log.push(format!("grey watch: t={t:.0}s {name} {d:.0} m away, long warp pending"));
+                    return true;
                 }
                 engine::set_ped_position(local, to, true);
             }

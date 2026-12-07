@@ -10,3 +10,4 @@ Requested by the tester (chat 2026-12-07): confirm what a bot/other player would
 ## Notes
 
 - 2026-12-07T17:55Z (agent-a): tester: use the viewer step **only in tests where what the other side sees is in question** (pose, animation, paint, visuals). Opt-in per job (`viewer`/`replay_from`); log-only tests stay single-run.
+- 2026-12-07T18:45Z (agent-a): a93-03 (73d41010) read: the watch's long warp waited 120 s for ground at the 3.9 km target and never got it (collision asked once a second); the player stood at the boat save's start (-2352.7, -5522.4) until a menu F11 teleport at log 202 s landed the same trip in 0.2 s (every-tick request). Driver's van phases were over by then; a second cutscene at probe 146-177 s reset the watch clock. Fix: the pending long warp now runs every tick and warps blind after 8 s (a93-01 landed blind). revived-0.0.49-a93view4.dll (940c1466...3b20) on the PC, sha256 verified; job a93-04 queued.
