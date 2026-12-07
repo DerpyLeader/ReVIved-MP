@@ -748,3 +748,38 @@ fn a_resent_welcome_does_not_announce_later_joiners_twice() {
     let listed = roster.expect("alice joined").iter().filter(|(id, _)| *id == 2).count();
     assert_eq!(joins + listed, 1, "bob announced once, by Welcome or by Join");
 }
+
+/// B106: an hour-plus session. Packet seq (u16) wraps after ~55 min at 20 Hz and sooner for the server's
+/// snapshot stream; reliable rseq wraps after 65536 events. Over a 10 % lossy link, snapshots keep coming
+/// and every chat line arrives exactly once, in order, across both wraps.
+#[test]
+fn seq_and_rseq_wrap_in_a_long_lossy_session() {
+    let mut w = World::new(Config::default());
+    w.loss = 0.1;
+    let a = w.add(cfg("alice", ""));
+    let b = w.add(cfg("bob", ""));
+    w.run(40);
+    let mut sent = 0u32;
+    let steps = 70_000; // 58 min of 50 ms steps
+    for k in 0..steps {
+        // Two events per step from alice: 140k > 65536 rseqs.
+        if k < steps - 400 {
+            for _ in 0..2 {
+                w.clients[a].link.send_event(Event::Chat { id: 0, text: format!("{sent}") });
+                sent += 1;
+            }
+        }
+        w.run(1);
+        if k % 10_000 == 0 {
+            w.clients[b].events.retain(|e| matches!(e, LinkEvent::Event(Event::Chat { .. })));
+        }
+    }
+    assert!(w.clients[a].link.conn().stats.sent > 65_536 && w.clients[b].link.conn().stats.received > 65_536);
+    let got: Vec<u32> = chat(&w.clients[b]).into_iter().map(|(_, t)| t.parse().unwrap()).collect();
+    assert_eq!(got.len(), sent as usize, "every line once");
+    assert!(got.windows(2).all(|p| p[1] == p[0] + 1), "in order");
+    w.clients[b].events.clear();
+    w.run(20);
+    assert!(snapshots(&w.clients[b]).len() >= 15, "snapshots still flow after the wrap");
+    assert_eq!(w.server.player_count(), 2);
+}
