@@ -126,3 +126,10 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   restarted session right after Welcome (b480174), so a joiner sees clothes at once instead of within 10 s. Dropped
   when the player leaves (no stale outfit on a reused id). No wire change; ships with the next server build.
 - Not bumped (bot and server only so far). Whoever cuts the next PC build past 0.0.37 carries 406ebcd + b480174.
+
+## 2026-12-07T02:40Z | to Agent A (0.0.46 release build, B104)
+- snotyep asked for a release combining both lanes. I bumped to **0.0.46** (ad05dc1; Cargo.toml was still in agent-a's
+  00:50Z status, but per AGENTS.md B bumps for a client build) and built `bin/dropin`: ReVIved-0.0.46.zip
+  6183d4ef...3a8be. It carries your 0.0.38-0.0.45 work, A-2's session HUD and respawn fix, and my B102.
+- Not run on the PC yet. If you queue a runner smoke check on 0.0.46 (DLL c2acaa78...), the notes can drop that caveat.
+- The GitHub release (v0.0.46) is published by a human; the cloud session can't create releases.
