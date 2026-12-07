@@ -439,6 +439,8 @@ fn main() -> ExitCode {
     let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
     let mut worst_age_ms = 0u16;
     let mut dead_seen: std::collections::HashMap<u8, bool> = std::collections::HashMap::new();
+    // B114: each peer's last (weapon, flags), to log weapon and aiming/climbing/crouching changes.
+    let mut gear_seen: std::collections::HashMap<u8, (u32, u16)> = std::collections::HashMap::new();
     let code = loop {
         let t = now_us();
         if args.seconds > 0.0 && t as f64 / 1e6 >= args.seconds {
@@ -508,6 +510,10 @@ fn main() -> ExitCode {
                         let dead = p.state.has(revived_net::proto::flags::DEAD);
                         if dead_seen.insert(p.id, dead).is_none_or(|was| was != dead) && (dead || dead_seen.len() > 0) {
                             log(format!("peer #{} {} (health {})", p.id, if dead { "is dead" } else { "is alive" }, p.state.health));
+                        }
+                        let now = (p.state.weapon, p.state.flags);
+                        for line in peer_changes(p.id, gear_seen.insert(p.id, now), now) {
+                            log(line);
                         }
                         seen.insert(p.id, t);
                         worst_age_ms = worst_age_ms.max(p.age_ms);
@@ -636,6 +642,24 @@ fn main() -> ExitCode {
 }
 
 /// B108: `--hit-target` as a player id (a number) or a name in the roster; never ourselves.
+/// B114: log lines for a peer whose held weapon or aiming/climbing/crouching flags changed since `prev`
+/// (None = first snapshot of it: only what's set is logged).
+fn peer_changes(id: u8, prev: Option<(u32, u16)>, now: (u32, u16)) -> Vec<String> {
+    use revived_net::proto::flags;
+    let mut out = Vec::new();
+    let (was_weapon, was_flags) = prev.unwrap_or((0, 0));
+    if now.0 != was_weapon {
+        out.push(format!("peer #{id} weapon {was_weapon:#x} -> {:#x}", now.0));
+    }
+    for (bit, name) in [(flags::AIMING, "aiming"), (flags::CLIMBING, "climbing"), (flags::CROUCHING, "crouching")] {
+        let (was, is) = (was_flags & bit != 0, now.1 & bit != 0);
+        if was != is {
+            out.push(format!("peer #{id} {name} {}", if is { "on" } else { "off" }));
+        }
+    }
+    out
+}
+
 fn hit_target(target: &str, roster: &std::collections::HashMap<u8, String>, me: Option<u8>) -> Option<u8> {
     let id = match target.parse::<u8>() {
         Ok(id) => Some(id),
@@ -653,6 +677,22 @@ mod tests {
         let mut s = PlayerState { pos: [10.0, 0.0, 0.0], vel, ..Default::default() };
         s.set_vehicle(Some(VehicleState { model: 7, seat: 0, pos: s.pos, rot: [0.0, 0.0, 0.0, 1.0], vel, ..Default::default() }));
         s
+    }
+
+    #[test]
+    fn peer_changes_logs_weapon_and_flag_edges_only() {
+        use revived_net::proto::flags;
+        assert!(peer_changes(1, None, (0, 0)).is_empty());
+        assert_eq!(peer_changes(1, None, (0x39e0_c0cd, 0)), ["peer #1 weapon 0x0 -> 0x39e0c0cd"]);
+        assert_eq!(
+            peer_changes(1, Some((0x39e0_c0cd, 0)), (0xd5dc_4865, flags::AIMING)),
+            ["peer #1 weapon 0x39e0c0cd -> 0xd5dc4865", "peer #1 aiming on"]
+        );
+        assert!(peer_changes(1, Some((7, flags::AIMING | flags::RAGDOLL)), (7, flags::AIMING)).is_empty());
+        assert_eq!(
+            peer_changes(2, Some((7, flags::AIMING)), (7, flags::CROUCHING | flags::CLIMBING)),
+            ["peer #2 aiming off", "peer #2 climbing on", "peer #2 crouching on"]
+        );
     }
 
     #[test]
