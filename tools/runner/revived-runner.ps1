@@ -30,6 +30,7 @@
 # 0.3.6 (A70): speed, drive_from, drive_to (numbers) and vehicle (hex) for --speed/--drive-from/--drive-to/--vehicle.
 # 0.3.7 (A77): outfit ("hash:variant,...") for --outfit (bots from 0.0.33-a1 on).
 # 0.3.8: job "larp": another larp folder beside Larp (name Larp*, e.g. "Larp-1.2") for that job only; default Larp.
+# 0.3.10 (B103): bot "weapon" (hex) -> --weapon, "shoot_every" (s) -> --shoot-every (bots from 0.0.41 on).
 # 0.3.9 (A84): job "close_gracefully": true -> at the end, CloseMainWindow() on larp, wait up to 15 s for it to exit
 # (result.json close_s / closed_by_itself), then the usual forced stop.
 #
@@ -43,7 +44,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.9 (A84: close_gracefully)'
+$Version = 'revived-runner 0.3.10 (B103: bot weapon/shoot_every)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -284,9 +285,10 @@ function Run-Job($jobFile) {
             if ($b.path) { $argv += @('--path', (Join-Path (Join-Path (Join-Path $Root 'bin') ([string]$job.bot.bin)) ([string]$b.path))) }
             if ($b.chat) { $argv += @('--chat', [string]$b.chat) }
             if ($null -ne $b.vehicle) { if ([string]$b.vehicle -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--vehicle', [string]$b.vehicle) } else { Say "bot '$n': vehicle '$($b.vehicle)' refused" } }
+            if ($b.weapon) { if ([string]$b.weapon -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--weapon', [string]$b.weapon) } else { Say "bot '$n': weapon refused" } }
             if ($b.outfit) { if ([string]$b.outfit -match '^[0-9A-Fa-fx:,]+$') { $argv += @('--outfit', [string]$b.outfit) } else { Say "bot '$n': outfit refused" } }
             if ($b.model) { if ([string]$b.model -match '^(0x)?[0-9A-Fa-f]{1,8}$') { $argv += @('--model', [string]$b.model) } else { Say "bot '$n': model '$($b.model)' refused" } }
-            foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'), @('die_at','--die-at'), @('respawn_after','--respawn-after'), @('speed','--speed'), @('drive_from','--drive-from'), @('drive_to','--drive-to'))) {
+            foreach ($k in @(@('latency_ms','--latency-ms'), @('jitter_ms','--jitter-ms'), @('loss','--loss'), @('seed','--seed'), @('die_at','--die-at'), @('respawn_after','--respawn-after'), @('speed','--speed'), @('drive_from','--drive-from'), @('drive_to','--drive-to'), @('shoot_every','--shoot-every'))) {
                 $v = $b.($k[0])
                 if ($null -ne $v) {
                     $d = 0.0

@@ -7,6 +7,8 @@
 //!             [--die-at S] [--respawn-after S] [--model HEX32]
 //!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,H:V,...]
 //! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
+//! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
+//! its heading every S seconds (Event::Shot from head height, slightly downward).
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
 //! joining; HEX32 is the car's model (low 32 bits), 0 = any car the receiver has loaded. `--speed`:
 //! circle speed (default 1.5 m/s).
@@ -39,7 +41,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -58,6 +60,8 @@ struct Args {
     /// B101: send the vehicle part as a real client build does.
     shape: Shape,
     outfit: Vec<[u32; 2]>,
+    weapon: u32,
+    shoot_every: Option<f64>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -122,6 +126,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
+    let (mut weapon, mut shoot_every) = (0u32, None);
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -154,6 +159,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err("--loss: expected a fraction from 0 to 1".into());
                 }
             }
+            "--weapon" => weapon = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--weapon: {v:?} is not hex"))?,
+            "--shoot-every" => shoot_every = Some(v.parse::<f64>().map_err(|_| format!("--shoot-every: {v:?} is not a number"))?.max(0.1)),
             "--outfit" => {
                 for item in v.split(',').filter(|x| !x.trim().is_empty()) {
                     let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
@@ -193,7 +200,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every })
 }
 
 /// Where the bot is in its scripted death and respawn.
@@ -364,6 +371,7 @@ fn main() -> ExitCode {
     let mut next_send = 0u64;
     let mut next_status = 5_000_000u64;
     let mut next_outfit = 0u64;
+    let (mut next_shot, mut shots) = (0u64, 0u64);
     let mut snaps = 0u64;
     // Distinct players heard from, by id -> last time seen (snapshots come in batches of 7).
     let mut seen: std::collections::HashMap<u8, u64> = std::collections::HashMap::new();
@@ -456,6 +464,17 @@ fn main() -> ExitCode {
                 let since = (t - j) as f64 / 1e6;
                 let mut state = life_state(&args.path, args.die_at, args.respawn_after, since, &mut life);
                 state.model = args.model;
+                state.weapon = args.weapon;
+                if let Some(every) = args.shoot_every {
+                    if t >= next_shot {
+                        next_shot = t + (every * 1e6) as u64;
+                        let h = state.heading;
+                        let origin = [state.pos[0], state.pos[1], state.pos[2] + 1.4];
+                        let dir = [-h.sin() * 0.995, h.cos() * 0.995, -0.1];
+                        link.send_event(Event::Shot { id: 0, origin, dir, weapon: args.weapon });
+                        shots += 1;
+                    }
+                }
                 if let Some((m, from, to)) = args.vehicle {
                     if since >= from && since < to && state.vehicle.is_none() {
                         let h = state.heading;
@@ -489,12 +508,13 @@ fn main() -> ExitCode {
                 let age = std::mem::take(&mut worst_age_ms);
                 let rtt = link.clock().best().map(|s| format!("{:.1} ms", s.rtt_us as f64 / 1000.0)).unwrap_or("-".into());
                 log(format!(
-                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss",
+                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent",
                     s.pos[0],
                     s.pos[1],
                     s.pos[2],
                     link.conn().stats.sent.saturating_sub(link.conn().stats.acked),
-                    bad.dropped
+                    bad.dropped,
+                    shots
                 ));
             }
         }

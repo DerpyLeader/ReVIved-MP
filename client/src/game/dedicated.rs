@@ -180,6 +180,8 @@ pub fn install(base: usize) -> Result<(), String> {
         g::TASK_LEAVE_VEHICLE,
         g::IS_AIM_CAM_ACTIVE,
         g::SET_CURRENT_PED_WEAPON,
+        g::GET_AMMO_IN_PED_WEAPON,
+        g::SET_PED_SHOOTS_AT_COORD,
     ];
     for site in sites
         .into_iter()
@@ -383,6 +385,15 @@ struct World {
     /// A78: weapons drawn on bodies, and weapon hashes this game doesn't know as items.
     weapons_drawn: u64,
     weapons_unknown: u64,
+    /// B103/A78: shots we fired (sent) and other players' shots played on their bodies.
+    shots_sent: u64,
+    shots_played: u64,
+    last_ammo: Option<(u32, i32)>,
+    /// Natives by hash (A70 car control), indexed once.
+    natives: Option<std::collections::HashMap<u64, usize>>,
+    /// Worst per-tick car error (m) and heading snaps in this 5 s window (A70 smoothness).
+    car_err_max: f32,
+    heading_snaps: u64,
     /// Remote players' cars that already existed on this PC and were used instead of a spawn.
     cars_adopted: u64,
     /// When each player's vehicle entry was first seen (before a spawn we wait for theirs to stream).
@@ -425,6 +436,14 @@ struct World {
 }
 
 impl World {
+    /// A game native's handler by hash (indexed once from the running image, ~50 ms).
+    fn native(&mut self, hash: u64) -> Option<usize> {
+        let map = self.natives.get_or_insert_with(|| unsafe {
+            cmd::index_running_game().into_iter().map(|(h, rva)| (h, viper_rt::link::game_addr(rva))).collect()
+        });
+        map.get(&hash).copied()
+    }
+
     /// A70: makes sure player `id`'s car exists (their model, else any loaded vehicle model), keeps
     /// the body in its seat, and moves the car to their transform with a matching velocity.
     fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize, vel_hint: [f32; 3]) {
@@ -463,7 +482,7 @@ impl World {
                 if let Some((_, ptr)) = found {
                     // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
                     // velocity we set takes (a70-08: stop-start movement).
-                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true });
+                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
                     self.entry_wait.remove(&id);
                     self.cars_adopted += 1;
                     return;
@@ -489,10 +508,16 @@ impl World {
             };
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false });
+            self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
             self.entry_wait.remove(&id);
             self.cars_made += 1;
         }
+        let (n_engine, n_brake, n_spin) = (
+            self.native(N_SET_VEHICLE_ENGINE_ON),
+            self.native(N_SET_VEHICLE_HANDBRAKE),
+            self.native(N_SET_ENTITY_ANGULAR_VELOCITY),
+        );
+        let (mut err_max, mut snaps) = (self.car_err_max, 0u64);
         let Some(car) = self.cars.get_mut(&id) else { return };
         if !car.live() {
             return;
@@ -530,30 +555,62 @@ impl World {
                 engine::position(body).distance(now),
                 car.born.elapsed().as_secs_f32()
             );
-            // Far off (spawn, teleport, > 20 m): warp (a warp can throw the occupant out, so only then);
-            // else the sender's velocity plus a soft correction towards where they are.
-            if now.distance(at) > 20.0 {
+            // Far off (spawn, teleport, > 20 m): warp (a warp can throw the occupant out, so only then).
+            let err = now.distance(at);
+            if err > err_max {
+                err_max = err;
+            }
+            if err > 20.0 {
                 engine::set_entity_position(car.ptr, at, true);
                 engine::set_entity_heading(car.ptr, heading);
                 self.car_warps += 1;
             } else {
+                if !car.started {
+                    // Engine on and handbrake off once, so the game doesn't brake what we drive.
+                    car.started = true;
+                    let h = Handle(engine::script_handle(car.ptr));
+                    if let Some(f) = n_engine {
+                        cmd::invoke(f, Args::new().handle(h).bool(true).bool(true).bool(false), 0);
+                    }
+                    if let Some(f) = n_brake {
+                        cmd::invoke(f, Args::new().handle(h).bool(false), 0);
+                    }
+                }
+                // Their velocity, plus a correction that closes the gap over ~0.5 s.
                 let base = if v.vel.iter().any(|c| c.abs() > 0.01) { v.vel } else { vel_hint };
                 let vel = Vec3::new(
-                    base[0] + (at.x - now.x) * 1.5,
-                    base[1] + (at.y - now.y) * 1.5,
+                    base[0] + (at.x - now.x) * 2.0,
+                    base[1] + (at.y - now.y) * 2.0,
                     base[2] + (at.z - now.z).clamp(-2.0, 2.0),
                 );
                 engine::set_velocity(car.ptr, vel);
+                // Turning: a yaw rate (their turn rate + closing the heading gap) instead of
+                // setting the heading every tick, which jerks the car and can kill its speed.
                 let cur = engine::heading(car.ptr);
-                let mut err = heading - cur;
-                while err > std::f32::consts::PI { err -= std::f32::consts::TAU; }
-                while err < -std::f32::consts::PI { err += std::f32::consts::TAU; }
-                if err.abs() > 0.07 {
-                    // Turn towards it over a few frames rather than snapping.
-                    engine::set_entity_heading(car.ptr, cur + err * 0.5);
+                let mut herr = heading - cur;
+                while herr > std::f32::consts::PI { herr -= std::f32::consts::TAU; }
+                while herr < -std::f32::consts::PI { herr += std::f32::consts::TAU; }
+                let turn = car.last_heading.map_or(0.0, |(h0, t0): (f32, Instant)| {
+                    let mut d = heading - h0;
+                    while d > std::f32::consts::PI { d -= std::f32::consts::TAU; }
+                    while d < -std::f32::consts::PI { d += std::f32::consts::TAU; }
+                    d / t0.elapsed().as_secs_f32().max(0.01)
+                });
+                car.last_heading = Some((heading, Instant::now()));
+                let yaw = (turn + herr * 4.0).clamp(-4.0, 4.0);
+                match n_spin {
+                    Some(f) if herr.abs() < 0.6 => {
+                        cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(car.ptr))).vec3(Vec3::new(0.0, 0.0, yaw)), 0);
+                    }
+                    _ => {
+                        engine::set_entity_heading(car.ptr, cur + herr * 0.5);
+                        snaps += 1;
+                    }
                 }
             }
         }
+        self.car_err_max = err_max;
+        self.heading_snaps += snaps;
         car.params_cleanup();
     }
 
@@ -592,6 +649,28 @@ impl World {
             let held = unsafe { engine::held_weapon(local) };
             let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
             super::LOCAL_WEAPON.store(1u64 << 63 | (aiming as u64) << 32 | held as u64, Relaxed);
+            // A78/B103: a drop in the held weapon's ammo is a shot we fired.
+            if held != 0 {
+                let ammo = unsafe {
+                    cmd::call(&g::GET_AMMO_IN_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(local))).u32(held), 1).i32()
+                };
+                if let Some((w, before)) = self.last_ammo {
+                    if w == held && ammo < before && before - ammo <= 8 {
+                        let at = unsafe { engine::position(local) };
+                        let h = unsafe { engine::heading(local) };
+                        let shot = ([at.x as f64, at.y as f64, at.z as f64 + 0.6], [-h.sin(), h.cos(), 0.0], held);
+                        if let Ok(mut q) = super::LOCAL_SHOTS.lock() {
+                            for _ in 0..(before - ammo).min(4) {
+                                q.push(shot);
+                            }
+                        }
+                        self.shots_sent += (before - ammo) as u64;
+                    }
+                }
+                self.last_ammo = Some((held, ammo));
+            } else {
+                self.last_ammo = None;
+            }
             if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 self.outfit_read = Some(Instant::now());
                 if let Some(items) = unsafe { read_outfit(local) } {
@@ -664,6 +743,28 @@ impl World {
             }
             false
         });
+        // A78/B103: other players' shots, fired by their bodies (the game's muzzle flash and sound).
+        let shots: Vec<(u8, [f64; 3], [f32; 3], u32)> = super::REMOTE_SHOTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        for (id, origin, dir, weapon) in shots {
+            let Some(actor) = self.actors.get_mut(&id).filter(|a| a.live() && a.dressed) else { continue };
+            if weapon != 0 && actor.weapon_shown != weapon {
+                unsafe { arm(actor, weapon) };
+                continue; // the gun has to be in hand first
+            }
+            let target = Vec3::new(
+                (origin[0] + dir[0] as f64 * 40.0) as f32,
+                (origin[1] + dir[1] as f64 * 40.0) as f32,
+                (origin[2] + dir[2] as f64 * 40.0) as f32,
+            );
+            unsafe {
+                cmd::call(
+                    &g::SET_PED_SHOOTS_AT_COORD,
+                    Args::new().handle(Handle(engine::script_handle(actor.ptr))).vec3(target).bool(true),
+                    0,
+                );
+            }
+            self.shots_played += 1;
+        }
         self.retry.retain(|id, _| peers.iter().any(|p| p.id == *id));
         self.parked.retain(|c| c.live());
         self.parked.iter_mut().for_each(Car::params_cleanup);
@@ -1009,12 +1110,13 @@ pub fn take_menu_log() -> Option<String> {
 }
 
 pub fn report() -> String {
-    let Some(w) = WORLD.get().and_then(|m| m.try_lock().ok()) else {
+    let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) else {
         return "dedicated: busy".into();
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1259,6 +1361,10 @@ struct Car {
     seated: bool,
     /// A car that already existed here (not spawned by us): never deleted by us.
     adopted: bool,
+    /// Engine started / handbrake released (A70).
+    started: bool,
+    /// The network heading last tick, for their turn rate.
+    last_heading: Option<(f32, Instant)>,
 }
 
 impl Car {
@@ -1399,3 +1505,9 @@ unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
         }
     }
 }
+
+// Natives by hash (ScriptHookVI SDK names, A76; argument slots per its native_caller.h: a handle and a
+// Vec3 take two slots each).
+const N_SET_ENTITY_ANGULAR_VELOCITY: u64 = 0x6C02_4422_F1CA_C1EA;
+const N_SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
+const N_SET_VEHICLE_HANDBRAKE: u64 = 0x3B16_68EF_6E41_AE51;

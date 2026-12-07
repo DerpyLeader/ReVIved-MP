@@ -40,6 +40,8 @@ pub enum ToNet {
     Chat(String),
     /// The local outfit (A77).
     Outfit(Vec<[u32; 2]>),
+    /// A shot the local player fired (B103/A78).
+    Shot { origin: [f64; 3], dir: [f32; 3], weapon: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +201,14 @@ impl Session {
                 }
                 Some(format!("#{id} outfit: {n} items"))
             }
+            FromNet::Event(Event::Shot { id, origin, dir, weapon }) => {
+                if let Ok(mut q) = crate::game::REMOTE_SHOTS.lock() {
+                    if q.len() < 64 {
+                        q.push((id, origin, dir, weapon));
+                    }
+                }
+                None
+            }
             FromNet::Event(Event::Leave { id }) => {
                 self.buffers.remove(&id);
                 if let Ok(mut m) = crate::game::REMOTE_OUTFITS.lock() {
@@ -258,6 +268,12 @@ impl Session {
         self.camera = game.camera();
         if self.phase == Phase::Joined {
             if let Some(s) = self.local {
+                // B103: shots the game saw us fire since the last tick.
+                if let Ok(mut q) = crate::game::LOCAL_SHOTS.lock() {
+                    for (origin, dir, weapon) in q.drain(..).take(16) {
+                        out.push(ToNet::Shot { origin, dir, weapon });
+                    }
+                }
                 // A77: our outfit, when it changes and every 10 s (late joiners get it within 10 s).
                 let outfit = crate::game::LOCAL_OUTFIT.lock().map(|o| o.clone()).unwrap_or_default();
                 if !outfit.is_empty()
