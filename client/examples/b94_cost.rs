@@ -1,6 +1,9 @@
 //! B94: CPU cost of ReVIved's own code, measured without the game (cloud or any PC).
 //!
-//!   cargo run --release -p revived --example b94_cost [-- <players 2..16> <seconds>]
+//!   cargo run --release -p revived --example b94_cost [-- <players 2..16> <seconds> [<ambient entities>]]
+//!
+//! With a third number N (B99), the server has ambient sync on and the last client hosts it,
+//! reporting N cars around the group at 5 Hz; client 0 takes the relays into its Session.
 //!
 //! A full server (`revived_server::Server`) and N `ClientLink`s on an in-memory wire, every
 //! packet really encoded and decoded, every player in a vehicle (biggest states) at 20 Hz. One of
@@ -13,7 +16,7 @@ use std::time::Instant;
 
 use revived::core::mock::MockGame;
 use revived::core::session::{FromNet, Session};
-use revived_net::proto::{Packet, PlayerState, VehicleState};
+use revived_net::proto::{AmbientEntity, Event, Packet, PlayerState, VehicleState};
 use revived_net::{ClientConfig, ClientLink, LinkEvent};
 use revived_server::{Config, Server, TICK_US};
 
@@ -65,8 +68,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let players: usize = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(16).clamp(2, 16);
     let seconds: u64 = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(60);
+    let ambient: u16 = args.get(3).and_then(|a| a.parse().ok()).unwrap_or(0);
 
-    let mut server = Server::new(Config::default(), V);
+    let mut server = Server::new(Config { ambient: ambient > 0, ..Config::default() }, V);
+    let host = players - 1;
+    let (mut offered, mut next_ambient, mut ambient_in) = (false, 0u64, 0u64);
     let addr = |i: usize| SocketAddr::from(([127, 0, 0, 1], 40000 + i as u16));
     let mut links: Vec<ClientLink> = (0..players)
         .map(|i| ClientLink::new(ClientConfig { name: format!("p{i}"), password: String::new(), version: V, exe_sha256: [0; 32] }))
@@ -100,6 +106,29 @@ fn main() {
         }
         if now >= next_state {
             next_state += TICK_US;
+        }
+        // B99: the last client offers once joined, then reports `ambient` cars at 5 Hz.
+        if ambient > 0 && links[host].player_id().is_some() {
+            if !offered {
+                offered = true;
+                links[host].send_event(Event::AmbientOffer { on: true });
+            }
+            if now >= next_ambient {
+                next_ambient = now + 200_000;
+                let centre = state(0, now).pos;
+                let cars: Vec<AmbientEntity> = (0..ambient)
+                    .map(|k| AmbientEntity {
+                        key: k,
+                        pos: [centre[0] + (k as f64 * 2.399).cos() * (10.0 + k as f64), centre[1] + (k as f64 * 2.399).sin() * (10.0 + k as f64), 10.0],
+                        rot: [0.0, 0.0, 0.0, 1.0],
+                        vel: [10.0, 0.0, 0.0],
+                        ..Default::default()
+                    })
+                    .collect();
+                for p in links[host].send_ambient(&cars, now) {
+                    to_server.push((p, addr(host)));
+                }
+            }
         }
         // Server.
         let mut to_clients = Vec::new();
@@ -144,7 +173,16 @@ fn main() {
                             players.into_iter().map(|p| (p.id, server_time_us.saturating_sub(p.age_ms as u64 * 1000), p.state)).collect(),
                         )
                     }
-                    LinkEvent::Event(ev) => FromNet::Event(ev),
+                    LinkEvent::Event(ev) => {
+                        if matches!(ev, Event::AmbientHost { id } if id != 0) {
+                            session.ambient.on = true;
+                        }
+                        FromNet::Event(ev)
+                    }
+                    LinkEvent::Ambient { server_time_us, entities } => {
+                        ambient_in += entities.len() as u64;
+                        FromNet::Ambient { server_time_us, entities }
+                    }
                     _ => continue,
                 };
                 if measuring {
@@ -172,6 +210,13 @@ fn main() {
         session.views.len(),
         snaps
     );
+    if ambient > 0 {
+        println!(
+            "ambient: host #{} reported {ambient} cars at 5 Hz; client 0 received {ambient_in} entities, its game got {}",
+            server.ambient.host(),
+            game.ambient_seen.len()
+        );
+    }
     for c in [&mut c_server, &mut c_net, &mut c_on_net, &mut c_tick] {
         c.report(secs);
     }
