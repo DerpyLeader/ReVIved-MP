@@ -974,6 +974,9 @@ impl World {
                         }
                         None => (from, target, 0),
                     };
+                    // Runner variants (REVIVED_BULLET_VARIANT bits): 1 = no owner/ignore, 2 = 4th arg false,
+                    // 4 = speed 1000 instead of -1.
+                    let v = bullet_variant();
                     unsafe {
                         cmd::invoke(
                             f,
@@ -981,13 +984,13 @@ impl World {
                                 .vec3(from)
                                 .vec3(target)
                                 .i32(damage)
-                                .bool(true)
+                                .bool(v & 2 == 0)
                                 .u32(actor.weapon_shown)
-                                .handle(body)
+                                .handle(if v & 1 != 0 { Handle::NONE } else { body })
                                 .bool(true)
-                                .f32(-1.0)
+                                .f32(if v & 4 != 0 { 1000.0 } else { -1.0 })
                                 .bool(false)
-                                .handle(body)
+                                .handle(if v & 1 != 0 { Handle::NONE } else { body })
                                 .handle(Handle::NONE),
                             0,
                         );
@@ -2150,6 +2153,11 @@ pub fn set_ambient_host(host: u8, is_me: bool) {
 fn clear_local_traffic() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("REVIVED_AMBIENT_CLEAR").map_or(true, |v| v != "0"))
+}
+
+fn bullet_variant() -> u32 {
+    static V: OnceLock<u32> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("REVIVED_BULLET_VARIANT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
 }
 
 fn test_bullet_at_me() -> Option<i32> {

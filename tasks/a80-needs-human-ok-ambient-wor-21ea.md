@@ -21,3 +21,14 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   (~190-200 per scan; they're placed the same on every PC), leaving 1-7 traffic cars + up to 50 peds, so a full
   report is ~48 and peds dominate. Next: prefer moving peds when over 48; then ambient_host/apply (needs the SDK's
   signatures for the density caps, folder access pending on the tester's PC).
+- 2026-12-07T14:15Z (agent-a): **receiver (cars) in**: ambient_apply -> spawn the host's traffic cars (cap 24),
+  steer them like A70 (velocity + gap closing, yaw rate), remove 1.5 s after the host stops sending them.
+  ambient_host -> when another player hosts: per-frame density 0 (SDK: SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME
+  0x6F1E15F3E06E2BBB, SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME 0x5E3FC76785AA9EBC; persistent
+  SET_PED/VEHICLE_DENSITY_MULTIPLIER) + clearing our own moving traffic near us (2 cars / 0.5 s, REVIVED_AMBIENT_CLEAR=0 off).
+  Peds are not applied yet: created peds need an outfit, which AmbientEntity doesn't carry.
+- **a80-03-suppress** (revived-main thread): density natives had no visible effect (counts as a80-02; existing
+  population stays). a80-05 retries in frame mode with clearing.
+- **a80-04-echo-cars (REVIVED_TEST_AMBIENT_ECHO, DLL a80echo sha256 a0150d76…2bca): passed.** Our own traffic fed back
+  as if relayed: 30 copies made, 23 removed as their originals left, 2-7 live at a time, error mostly 2-15 m
+  (warps over 20 m), no crash.
