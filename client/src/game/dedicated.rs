@@ -507,6 +507,11 @@ struct World {
     amb_cars: BTreeMap<u16, (Car, revived_proto::AmbientEntity, Instant)>,
     amb_made: u64,
     amb_gone: u64,
+    /// A80 receiver, peds (REVIVED_AMBIENT_PEDS=1, off by default: no outfit on the wire yet): by key
+    /// (ped, pool generation, newest state, when last relayed, last nav order).
+    amb_peds: BTreeMap<u16, (usize, u32, revived_proto::AmbientEntity, Instant, Option<Instant>)>,
+    amb_peds_made: u64,
+    amb_ped_in: Vec<revived_proto::AmbientEntity>,
     amb_err_max: f32,
     /// REVIVED_TEST_AMBIENT_ECHO=1 (runner tests only): feed our own traffic scan back in, as if a host
     /// had sent it, so copies follow the real cars (offset 6 m to the side).
@@ -769,6 +774,9 @@ impl World {
                 self.suppressed = false;
             }
             self.ambient_cars_tick(suppress);
+            if ambient_peds_on() {
+                self.ambient_peds_tick(suppress);
+            }
             if self.test_ambient_echo && self.ambient_echo_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(200)) {
                 self.ambient_echo_last = Some(Instant::now());
                 let mut echo = self.ambient_scan(48);
@@ -1447,6 +1455,7 @@ impl World {
             .chain(self.parked.iter().map(|c| c.ptr))
             .chain(self.test_cars.iter().map(|c| c.ptr))
             .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(self.amb_peds.values().map(|(p, _, _, _, _)| *p))
             .chain(std::iter::once(local))
             .chain(mine_car)
             .collect();
@@ -1521,6 +1530,76 @@ impl World {
         found.into_iter().take(max).map(|(_, e)| e).collect()
     }
 
+    /// A80 receiver, peds: create the host's on-foot peds (at most 16, model streamed in first), walk them
+    /// to the host's position with the bodies' nav task, warp when > 8 m off, kill when DEAD, remove
+    /// ~1.5 s after the host stops sending them.
+    fn ambient_peds_tick(&mut self, suppress: bool) {
+        let active = suppress || self.test_ambient_echo;
+        let now = Instant::now();
+        let incoming = std::mem::take(&mut self.amb_ped_in);
+        if active {
+            for e in incoming {
+                if let Some(slot) = self.amb_peds.get_mut(&e.key) {
+                    slot.2 = e;
+                    slot.3 = now;
+                    continue;
+                }
+                if self.amb_peds.len() >= 16 {
+                    continue;
+                }
+                let req_id = 150 + (e.key % 40) as u8;
+                let Some(full) = self.models.resolve(e.model) else { continue };
+                let Some(hash) = self.models.ready(full, req_id) else { continue };
+                let Some(model) = engine::lookup_model(hash) else { continue };
+                let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                let ptr = engine::create_ped(model.id, at, quat_heading(e.rot));
+                self.models.done(req_id);
+                if let Some(generation) = engine::Pool::Peds.slot_of(ptr).filter(|_| ptr != engine::local_ped()) {
+                    self.amb_peds.insert(e.key, (ptr, generation, e, now, None));
+                    self.amb_peds_made += 1;
+                }
+            }
+        }
+        let stale: Vec<u16> = self
+            .amb_peds
+            .iter()
+            .filter(|(_, (p, g, _, seen, _))| !active || engine::Pool::Peds.slot_of(*p) != Some(*g) || seen.elapsed() > Duration::from_millis(1500))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some((p, g, _, _, _)) = self.amb_peds.remove(&k) {
+                if engine::Pool::Peds.slot_of(p) == Some(g) {
+                    unsafe { engine::delete_ped(p) };
+                }
+                self.amb_gone += 1;
+            }
+        }
+        for (p, _, e, _, last_nav) in self.amb_peds.values_mut() {
+            let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+            unsafe {
+                if e.flags & revived_proto::ambient_flags::DEAD != 0 {
+                    if engine::death_state(*p) < g::death_state::DYING {
+                        set_health(*p, 0.0);
+                    }
+                    continue;
+                }
+                let cur = engine::position(*p);
+                if cur.distance(at) > 8.0 {
+                    engine::set_entity_position(*p, at, true);
+                    engine::set_entity_heading(*p, quat_heading(e.rot));
+                    continue;
+                }
+                let speed = (e.vel[0] * e.vel[0] + e.vel[1] * e.vel[1]).sqrt();
+                let goal = Vec3::new(at.x + (e.vel[0] * 0.45).clamp(-2.0, 2.0), at.y + (e.vel[1] * 0.45).clamp(-2.0, 2.0), at.z);
+                if cur.distance(goal) > 0.45 && last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(450)) {
+                    *last_nav = Some(Instant::now());
+                    let gait = if speed > 5.0 { 3.0 } else if speed > 2.2 { 2.0 } else { 1.0 };
+                    cmd::call(&g::TASK_NAV_TO_COORD, Args::new().handle(Handle(engine::script_handle(*p))).vec3(goal).f32(gait), 0);
+                }
+            }
+        }
+    }
+
     /// A80: delete up to `max` of our own moving/driven traffic cars within 150 m (and the peds in them),
     /// never the player's car or anything ReVIved made.
     fn clear_local_traffic(&mut self, local: usize, max: usize) {
@@ -1571,6 +1650,9 @@ impl World {
         use revived_proto::AmbientKind;
         let incoming: Vec<revived_proto::AmbientEntity> = AMBIENT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
         let active = suppress || self.test_ambient_echo;
+        if active && ambient_peds_on() {
+            self.amb_ped_in.extend(incoming.iter().filter(|e| e.kind == AmbientKind::Ped).copied());
+        }
         let now = Instant::now();
         if active {
             for e in incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle) {
@@ -1657,8 +1739,8 @@ pub fn report() -> String {
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} amb_cars={} amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.amb_cars.len(), w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} amb_cars={} amb_peds={} amb_peds_made={} amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_peds_made, w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -2148,6 +2230,12 @@ pub fn ambient_apply(entities: &[revived_proto::AmbientEntity]) {
 
 pub fn set_ambient_host(host: u8, is_me: bool) {
     AMBIENT_HOST.store(host as u32 | if is_me { 0x100 } else { 0 }, Relaxed);
+}
+
+/// A80: apply the host's peds too (`REVIVED_AMBIENT_PEDS=1`; off by default until outfits are on the wire).
+fn ambient_peds_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_AMBIENT_PEDS").is_ok_and(|v| v == "1"))
 }
 
 /// A80: clear our own traffic while another player hosts; `REVIVED_AMBIENT_CLEAR=0` turns it off.
