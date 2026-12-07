@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.1 (A93: second game settles before the action clock; DPI-aware tiles)'
+$Version = 'revived-runner 0.4.2 (A93: per-action clock first/second, tiles on the game monitor)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -376,11 +376,12 @@ function Run-Job($jobFile) {
                 $world2At = $now; $result.second.world_after_s = [int]($now - $start2).TotalSeconds
                 Say "second game in the world after $([int]($now - $start2).TotalSeconds) s (pos $($probe2.pos))"
                 try {
-                    $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-                    $hw = [int]($scr.Width / 2); $hh2 = [int]([math]::Min($scr.Height - 60, $hw * 0.6))
                     $proc.Refresh(); $proc2.Refresh()
-                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, 0, 0, $hw, $hh2, $true)
-                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $hw, 0, $hw, $hh2, $true)
+                    # 0.4.2: the monitor game 1 is on (the primary one reported 1366 px on the tester's PC).
+                    $scr = [System.Windows.Forms.Screen]::FromHandle($proc.MainWindowHandle).Bounds
+                    $hw = [int]($scr.Width / 2); $hh2 = [int]([math]::Min($scr.Height - 60, $hw * 0.6))
+                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, $scr.X, $scr.Y, $hw, $hh2, $true)
+                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $scr.X + $hw, $scr.Y, $hw, $hh2, $true)
                     $script:Tiled = $true
                     Say "windows tiled: ${hw}x${hh2} each"
                 } catch { Say "tiling failed: $($_.Exception.Message)" }
@@ -401,10 +402,13 @@ function Run-Job($jobFile) {
             # 0.4.1: minus `second.settle` s (default 45): the probe says in_world while the save's load-in
             # flyover still plays (c93-02: game 2 showed the skyline camera for the first actions).
             $settle = [double]$(if ($job.second -and $job.second.settle) { $job.second.settle } else { 45 })
-            $w = if ($job.second) { if ($world2At) { ($now - $world2At).TotalSeconds - $settle } else { -1 } } else { ($now - $worldAt).TotalSeconds }
+            $w = if ($job.second) { if ($world2At) { ($now - $world2At).TotalSeconds - $settle } else { -99999 } } else { ($now - $worldAt).TotalSeconds }
             $i = 0
             foreach ($a in @($job.actions)) {
-                if ($a -and -not $done.ContainsKey($i) -and $w -ge [double]$a.at) {
+                # 0.4.2: "clock": "first" times an action from game 1 reaching the world, "second" from game 2
+                # reaching it (no settle); default is the job clock.
+                $wa = if ($a -and $a.clock -eq 'first') { ($now - $worldAt).TotalSeconds } elseif ($a -and $a.clock -eq 'second') { if ($world2At) { ($now - $world2At).TotalSeconds } else { -99999 } } else { $w }
+                if ($a -and -not $done.ContainsKey($i) -and $wa -ge [double]$a.at) {
                     $done[$i] = $true
                     $tp = if ($a.to -eq 'second' -and $proc2) { $proc2 } else { $proc }
                     if ($a.aim) {
