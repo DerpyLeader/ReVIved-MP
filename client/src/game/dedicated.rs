@@ -285,6 +285,7 @@ struct Actor {
     own_outfit: bool,
     /// A78: the weapon this body shows, and one being given (hash, since).
     weapon_shown: u32,
+    ammo_seen: Option<i32>,
     arming: Option<(u32, Instant)>,
 }
 
@@ -396,6 +397,8 @@ struct World {
     /// B103/A78: shots we fired (sent) and other players' shots played on their bodies.
     shots_sent: u64,
     shots_played: u64,
+    shots_fired_real: u64,
+    gunner_ammo: i32,
     last_ammo: Option<(u32, i32)>,
     /// Natives by hash (A70 car control), indexed once.
     natives: Option<std::collections::HashMap<u64, usize>>,
@@ -803,6 +806,16 @@ impl World {
                 );
             }
             self.shots_played += 1;
+            // Proof the game fired: the body's own ammo drops (checked against the last read).
+            if let Some(n) = unsafe { ammo_of(actor.ptr, actor.weapon_shown) } {
+                if let Some(before) = actor.ammo_seen {
+                    if n < before {
+                        self.shots_fired_real += 1;
+                    }
+                }
+                actor.ammo_seen = Some(n);
+                self.gunner_ammo = n;
+            }
         }
         self.retry.retain(|id, _| peers.iter().any(|p| p.id == *id));
         self.parked.retain(|c| c.live());
@@ -867,6 +880,7 @@ impl World {
                             own_outfit: false,
                             weapon_shown: 0,
                             arming: None,
+                            ammo_seen: None,
                         };
                         if !own_model {
                             self.remote_models += 1;
@@ -1177,8 +1191,8 @@ pub fn report() -> String {
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -1551,6 +1565,19 @@ const UNARMED: u32 = 0xA271_9263;
 ///
 /// # Safety
 /// `actor` must be a live body; inside the hook.
+/// Rounds `ped` has for `weapon` (None: no such item). The command takes the item's 16-byte key by pointer.
+unsafe fn ammo_of(ped: usize, weapon: u32) -> Option<i32> {
+    let inv = engine::inventory(ped);
+    let item = if inv == 0 { 0 } else { engine::find_item(inv, weapon) };
+    if item == 0 {
+        return None;
+    }
+    let k0 = engine::rd::<u64>(item + viper_rt::layout::game::inventory::ITEM_KEY);
+    let k1 = engine::rd::<u64>(item + viper_rt::layout::game::inventory::ITEM_KEY + 8);
+    let key = [(k0 >> 32) as u32, k0 as u32, (k1 >> 32) as u32, k1 as u32];
+    Some(cmd::call(&g::GET_AMMO_IN_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(ped))).ptr(key.as_ptr()), 1).i32())
+}
+
 fn stand_in_pistol() -> Option<u32> {
     static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     *P.get_or_init(|| {
