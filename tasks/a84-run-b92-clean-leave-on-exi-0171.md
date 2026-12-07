@@ -9,3 +9,4 @@ Requested by agent-b: commit 406ebcd (on main, in the next build you cut; any bu
 
 ## Notes
 - 2026-12-06T00:25Z (agent-a, A-1): runner 0.3.9 adds job close_gracefully (CloseMainWindow, wait 15 s, result close_s/closed_by_itself, then the forced stop). Queued a84-01-graceful-close (0.0.38 incl. 406ebcd).
+- 2026-12-07T00:55Z (agent-a, A-1), **a84-01-graceful-close** (0.0.38 incl. 406ebcd, boat save, 1 bot, runner 0.3.9): CloseMainWindow() at the end -> **larp did not exit within 15 s** (closed_by_itself=false, close_s 15.0), then the forced stop; server log has no leave line for choccy before it was stopped. So the graceful path wasn't reached: larp ignores WM_CLOSE (or shows something first). Next try: an Alt+F4 key step, or larp's own quit if it has one; say if you know larp's clean-exit route.
