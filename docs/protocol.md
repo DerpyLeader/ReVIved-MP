@@ -152,6 +152,10 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
   ignored.
 - Ping is answered at once with Pong. A player silent for 10 s is dropped with Leave; so is one
   that sends Bye. On shutdown (stdin line `quit`) the server sends Bye reason 1 to everyone.
+- Names are unique (case ignored): NameTaken otherwise. **Except (B106, 0.0.48):** a Hello under a joined
+  player's name, from that player's IP (any port), whose old self has been silent for 1 s or more, replaces it
+  (Leave for the old id, then a normal join, checked before Full). That's a client restarted after a crash or a
+  killed larp (no Bye), which used to be refused until the old player timed out.
 - Chat is relayed to everyone but the sender, with `id` set by the server to the sender's id.
 - **Not relayed in v0:** EnterVehicle, ExitVehicle, Shot, Hit sent by a client (the events carry
   no sender id; vehicle state is in PlayerState anyway). They're counted and dropped. Relaying them
