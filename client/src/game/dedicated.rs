@@ -11,6 +11,8 @@ use crate::core::{hook, session::GhostView};
 mod paint;
 #[path = "grey.rs"]
 mod grey;
+#[path = "cmd.rs"]
+mod cmd_file;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -600,6 +602,8 @@ struct World {
     paint: paint::PaintProbe,
     /// A92: grey-area probes (REVIVED_GREY, off by default).
     grey: grey::Grey,
+    /// A93: command-file test driver (REVIVED_CMD_FILE, runner jobs only).
+    cmd: cmd_file::Cmd,
 }
 
 impl World {
@@ -1160,6 +1164,8 @@ impl World {
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
+            self.run_commands(local, peers);
+            self.cmd.flush();
             if let Some(at) = self
                 .self_kill_at
                 .take_if(|at| !dead && since.is_some_and(|t| t.elapsed().as_secs_f32() >= *at))

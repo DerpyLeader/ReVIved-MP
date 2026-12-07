@@ -1,0 +1,258 @@
+//! A93: test driver. `REVIVED_CMD_FILE=<path>` (runner jobs only): the client reads that text file twice
+//! a second and runs each new line once, on the game thread, with the game's own commands. This replaces
+//! fake keyboard and mouse input in tests (focus, the weapon wheel and cutscenes made those unreliable).
+//!
+//! Lines (one command each; the file is re-read whole, lines already run are skipped by count):
+//!   leave_car                 out of the vehicle at once (CLEAR_PED_TASKS_IMMEDIATELY)
+//!   enter_car                 into the driver's seat of the nearest vehicle (SET_PED_INTO_VEHICLE)
+//!   drive SPEED SECONDS       forward speed on our vehicle for that long
+//!   walk METRES               walk that far straight ahead (the nav task bodies use)
+//!   weapon HASH               put the weapon in the inventory if missing and make it the current one
+//!   unarm                     put the weapon away
+//!   aim on|off                SET_PLAYER_SIMULATE_AIMING (player 0)
+//!   aim2 on|off               SET_PLAYER_FORCED_AIM (player 0)
+//!   clock H M                 SET_CLOCK_TIME
+//!   report LABEL              one `state:` line in the log: us, and every other player as this client has them
+//! Every command logs `cmd: <line> -> <what happened>` to `<command file>.log`, written at once.
+use super::*;
+
+const N_CLEAR_PED_TASKS_IMMEDIATELY: u64 = 0x8A09_47B3_918C_D635;
+const N_SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
+const N_SET_PLAYER_SIMULATE_AIMING: u64 = 0x7E33_202D_1FBB_8210;
+const N_SET_PLAYER_FORCED_AIM: u64 = 0x514D_02F0_2A03_3E99;
+const N_SET_CLOCK_TIME: u64 = 0x04D2_1127_C5AD_3A60;
+const N_GET_CLOCK_HOURS: u64 = 0x3D4E_6E66_37D3_0DF7;
+const N_GET_CLOCK_MINUTES: u64 = 0x47DC_2440_B1E9_DDCE;
+const N_IS_AIM_CAM_ACTIVE: u64 = 0x46F6_1F88_9670_BA90;
+const N_IS_PLAYER_FREE_AIMING: u64 = 0xB41E_3162_6C90_6982;
+const N_GET_IS_TASK_ACTIVE: u64 = 0x3855_BEAA_4F89_FCCE;
+
+#[derive(Default)]
+pub(super) struct Cmd {
+    pub log: Vec<String>,
+    done: usize,
+    last_read: Option<Instant>,
+    /// (hash, since): waiting for a given weapon to show up in the inventory.
+    arming: Option<(u32, Instant)>,
+    /// (speed, until): keep our vehicle at this forward speed.
+    driving: Option<(f32, Instant)>,
+}
+
+fn path() -> Option<&'static str> {
+    static P: OnceLock<Option<String>> = OnceLock::new();
+    P.get_or_init(|| std::env::var("REVIVED_CMD_FILE").ok().filter(|p| !p.is_empty())).as_deref()
+}
+
+impl Cmd {
+    /// Appends what the commands logged to `<command file>.log`, at once (the client log only takes one
+    /// probe line every 5 s).
+    pub(super) fn flush(&mut self) {
+        if self.log.is_empty() {
+            return;
+        }
+        let Some(path) = path() else { return };
+        let started = *START.get_or_init(Instant::now);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{path}.log")) {
+            use std::io::Write;
+            for line in self.log.drain(..) {
+                let _ = writeln!(f, "[{:8.2}] {line}", started.elapsed().as_secs_f32());
+            }
+        }
+    }
+}
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+impl World {
+    pub(super) fn run_commands(&mut self, local: usize, peers: &[Peer]) {
+        let Some(path) = path() else { return };
+        unsafe {
+            // Things that span ticks.
+            if let Some((speed, until)) = self.cmd.driving {
+                match engine::ped_vehicle(local) {
+                    Some(veh) if Instant::now() < until => {
+                        engine::set_forward_speed(veh, speed);
+                    }
+                    _ => self.cmd.driving = None,
+                }
+            }
+            if let Some((hash, since)) = self.cmd.arming {
+                let inv = engine::inventory(local);
+                let item = if inv == 0 { 0 } else { engine::find_item(inv, hash) };
+                if item != 0 {
+                    if engine::weapons_enabled(local) == Some(false) {
+                        engine::enable_weapons(local);
+                    }
+                    cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(local))).u32(hash).bool(true), 0);
+                    let drawn = engine::draw_item(local, item);
+                    self.cmd.arming = None;
+                    self.cmd.log.push(format!("cmd: weapon {hash:08x} -> in the inventory, set current, draw_item={drawn}"));
+                } else if since.elapsed() > Duration::from_secs(5) {
+                    self.cmd.arming = None;
+                    self.cmd.log.push(format!("cmd: weapon {hash:08x} -> never appeared in the inventory"));
+                }
+            }
+        }
+        if self.cmd.last_read.is_some_and(|l| l.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        self.cmd.last_read = Some(Instant::now());
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        // One command a read, so each gets its own tick and log line.
+        let Some(line) = lines.get(self.cmd.done).copied() else { return };
+        self.cmd.done += 1;
+        let mut words = line.split_whitespace();
+        let verb = words.next().unwrap_or("");
+        let a = words.next();
+        let b = words.next();
+        let me = Handle(unsafe { engine::script_handle(local) });
+        let result = unsafe {
+            match verb {
+                "leave_car" => match (engine::ped_vehicle(local), self.native(N_CLEAR_PED_TASKS_IMMEDIATELY)) {
+                    (None, _) => "not in a vehicle".to_string(),
+                    (Some(_), Some(n)) => {
+                        cmd::invoke(n, Args::new().handle(me), 0);
+                        "sent".into()
+                    }
+                    _ => "native missing".into(),
+                },
+                "enter_car" => {
+                    let here = engine::position(local);
+                    let nearest = engine::Pool::Vehicles
+                        .live()
+                        .into_iter()
+                        .map(|c| (engine::position(c).distance(here), c))
+                        .min_by(|x, y| x.0.total_cmp(&y.0));
+                    match (nearest, self.native(N_SET_PED_INTO_VEHICLE)) {
+                        (Some((d, car)), Some(n)) if d < 25.0 => {
+                            cmd::invoke(n, Args::new().handle(me).handle(Handle(engine::script_handle(car))).i32(-1), 0);
+                            format!("into {:08x} {d:.1} m away", engine::model_of(car) as u32)
+                        }
+                        (Some((d, _)), _) => format!("nearest vehicle is {d:.0} m away"),
+                        _ => "no vehicle".into(),
+                    }
+                }
+                "drive" => {
+                    let speed: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(4.0);
+                    let secs: f32 = b.and_then(|v| v.parse().ok()).unwrap_or(3.0);
+                    if engine::ped_vehicle(local).is_some() {
+                        self.cmd.driving = Some((speed, Instant::now() + Duration::from_secs_f32(secs)));
+                        format!("{speed} m/s for {secs} s")
+                    } else {
+                        "not in a vehicle".into()
+                    }
+                }
+                "walk" => {
+                    let d: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(5.0);
+                    let here = engine::position(local);
+                    let (fx, fy): (f32, f32) = (crate::game::mem::read(local + 0x50), crate::game::mem::read(local + 0x54));
+                    let to = Vec3::new(here.x + fx * d, here.y + fy * d, here.z);
+                    cmd::call(&g::TASK_NAV_TO_COORD, Args::new().handle(me).vec3(to).f32(1.0), 0);
+                    format!("to {:.1}, {:.1}", to.x, to.y)
+                }
+                "weapon" => match a.and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                    Some(hash) => {
+                        let inv = engine::inventory(local);
+                        let had = inv != 0 && engine::find_item(inv, hash) != 0;
+                        let given = inv != 0 && (had || engine::give_items(inv, hash, 1));
+                        if given {
+                            self.cmd.arming = Some((hash, Instant::now()));
+                        }
+                        format!("known={} had={had} give={given}", engine::weapon_exists(hash))
+                    }
+                    None => "bad hash".into(),
+                },
+                "unarm" => {
+                    cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(me).u32(0xA271_9263).bool(true), 0);
+                    "sent".into()
+                }
+                "aim" | "aim2" => {
+                    let on = a == Some("on");
+                    let hash = if verb == "aim" { N_SET_PLAYER_SIMULATE_AIMING } else { N_SET_PLAYER_FORCED_AIM };
+                    match self.native(hash) {
+                        Some(n) if verb == "aim" => {
+                            cmd::invoke(n, Args::new().i32(0).bool(on), 0);
+                            format!("simulate aiming {on}")
+                        }
+                        Some(n) => {
+                            cmd::invoke(n, Args::new().i32(0).bool(on).handle(Handle([0, 0])).i32(0).bool(false).bool(false), 0);
+                            format!("forced aim {on}")
+                        }
+                        None => "native missing".into(),
+                    }
+                }
+                "clock" => match (a.and_then(|v| v.parse::<i32>().ok()), self.native(N_SET_CLOCK_TIME)) {
+                    (Some(h), Some(n)) => {
+                        let m = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                        cmd::invoke(n, Args::new().i32(h).i32(m).i32(0).bool(true), 0);
+                        format!("set {h:02}:{m:02}")
+                    }
+                    _ => "bad time or native missing".into(),
+                },
+                "report" => {
+                    let s = self.state_line(local, peers);
+                    self.cmd.log.push(format!("state: label={} {s}", a.unwrap_or("-")));
+                    "logged".into()
+                }
+                _ => "unknown command".into(),
+            }
+        };
+        self.cmd.log.push(format!("cmd: {line} -> {result}"));
+    }
+
+    /// Us, then every other player as this client has them: what the network said (`net_*`) and what the
+    /// body in this game is actually doing (`body_*`).
+    unsafe fn state_line(&mut self, local: usize, peers: &[Peer]) -> String {
+        let me = Handle(engine::script_handle(local));
+        let at = engine::position(local);
+        let veh = engine::ped_vehicle(local);
+        let q0 = |w: &mut World, hash: u64| w.native(hash).map(|n| cmd::invoke(n, &Args::new(), 1).i32());
+        let hours = q0(self, N_GET_CLOCK_HOURS);
+        let minutes = q0(self, N_GET_CLOCK_MINUTES);
+        let aim_cam = self.native(N_IS_AIM_CAM_ACTIVE).map(|n| cmd::invoke(n, &Args::new(), 1).bool());
+        let free_aim = self.native(N_IS_PLAYER_FREE_AIMING).map(|n| cmd::invoke(n, Args::new().i32(0), 1).bool());
+        let gun_task = self.native(N_GET_IS_TASK_ACTIVE).map(|n| cmd::invoke(n, Args::new().handle(me).i32(0x152), 1).bool());
+        let mut s = format!(
+            "me=[pos={:.1},{:.1},{:.1} vehicle={} weapon={:#x} aim_cam={aim_cam:?} free_aim={free_aim:?} gun_task={gun_task:?} clock={:02}:{:02}]",
+            at.x,
+            at.y,
+            at.z,
+            veh.map_or("none".to_string(), |v| format!("{:08x}", engine::model_of(v) as u32)),
+            engine::held_weapon(local) as u64 & 0x1_ffff_ffff,
+            hours.unwrap_or(-1),
+            minutes.unwrap_or(-1),
+        );
+        for p in peers {
+            let body = self.actors.get(&p.id).map(|a| (a.ptr, a.weapon_shown));
+            let car = self.cars.get(&p.id).map(|c| (c.model, c.seated, c.adopted));
+            let (body_pos, body_veh, body_gun, body_held) = match body {
+                Some((ptr, _)) => {
+                    let h = Handle(engine::script_handle(ptr));
+                    let gun = self.native(N_GET_IS_TASK_ACTIVE).map(|n| cmd::invoke(n, Args::new().handle(h).i32(0x152), 1).bool());
+                    let bp = engine::position(ptr);
+                    (
+                        format!("{:.1},{:.1},{:.1}", bp.x, bp.y, bp.z),
+                        engine::ped_vehicle(ptr).map_or("none".to_string(), |v| format!("{:08x}", engine::model_of(v) as u32)),
+                        gun,
+                        engine::held_weapon(ptr) as u64 & 0x1_ffff_ffff,
+                    )
+                }
+                None => ("none".into(), "none".into(), None, 0),
+            };
+            s.push_str(&format!(
+                " peer[{}]=[net_pos={:.1},{:.1},{:.1} net_weapon={:#x} net_aiming={} net_vehicle={} net_dead={} body_pos={body_pos} body_vehicle={body_veh} body_weapon={body_held:#x} body_shown={:#x} body_gun_task={body_gun:?} car={car:?}]",
+                p.name,
+                p.at.x,
+                p.at.y,
+                p.at.z,
+                p.weapon,
+                p.aiming,
+                p.vehicle.as_ref().map_or("none".to_string(), |v| format!("{:08x}", v.model)),
+                p.dead,
+                body.map_or(0, |b| b.1),
+            ));
+        }
+        s
+    }
+}

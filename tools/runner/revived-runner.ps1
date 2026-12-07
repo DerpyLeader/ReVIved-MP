@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.4 (A93: no tiling unless second.tile; key sends retried)'
+$Version = 'revived-runner 0.4.5 (A93: command files for both games, live.txt: shot/end while a job runs)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -270,7 +270,13 @@ function Run-Job($jobFile) {
         LARP_CONTROLS = 'mnk'; LARP_SKIP_INTRO = '1'
         REVIVED_STATUS_FILE = (Join-Path $out 'probe-status.txt'); REVIVED_SNAP_DIR = $out; REVIVED_PROBE_SECONDS = [string]($maxSeconds + 60)
         REVIVED_LOG = (Join-Path $out 'revived.log'); REVIVED_CLIENT_STATUS = (Join-Path $out 'client-status.json')
+        REVIVED_CMD_FILE = (Join-Path $out 'cmd.txt')
     }
+    # 0.4.5 (A93): the client's command file (client/src/game/cmd.rs) and the job's live control file.
+    Set-Content -LiteralPath (Join-Path $out 'cmd.txt') -Value '# commands for game 1' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $out 'cmd-2.txt') -Value '# commands for game 2' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $out 'live.txt') -Value '# shot NAME | end' -Encoding ASCII
+    $liveDone = 0
     if ($job.env) { foreach ($p in $job.env.PSObject.Properties) {
         if ($p.Name -notmatch '^(LARP|REVIVED)_[A-Z0-9_]+$') { throw "env $($p.Name): only LARP_* and REVIVED_*" }
         $envs[$p.Name] = [string]$p.Value } }
@@ -357,6 +363,7 @@ function Run-Job($jobFile) {
             $envs2['REVIVED_STATUS_FILE'] = (Join-Path $out 'probe-status-2.txt')
             $envs2['REVIVED_LOG'] = (Join-Path $out 'revived-2.log')
             $envs2['REVIVED_CLIENT_STATUS'] = (Join-Path $out 'client-status-2.json')
+            $envs2['REVIVED_CMD_FILE'] = (Join-Path $out 'cmd-2.txt')
             $snap2 = Join-Path $out 'p2'; New-Item -ItemType Directory -Force $snap2 | Out-Null
             $envs2['REVIVED_SNAP_DIR'] = $snap2
             $envs2['REVIVED_NAME'] = $(if ($job.second.name) { [string]$job.second.name } else { 'player2' })
@@ -404,6 +411,22 @@ function Run-Job($jobFile) {
         }
         if ($shotEvery -gt 0 -and ($now - $lastShot).TotalSeconds -ge $shotEvery) {
             Save-Shot (Join-Path $out ('shot-{0:D4}s.jpg' -f [int]$t)) $proc; $lastShot = $now
+        }
+        # 0.4.5: live control. Lines of live.txt are run once each, in order: "shot NAME" screenshots every game
+        # now, "end" finishes the job. Written by the agent while the job runs (the games stay loaded).
+        if ($worldAt) {
+            $live = @(Get-Content -LiteralPath (Join-Path $out 'live.txt') -ErrorAction SilentlyContinue | Where-Object { $_ -and $_.Trim() -and -not $_.StartsWith('#') })
+            while ($liveDone -lt $live.Count) {
+                $ll = ([string]$live[$liveDone]).Trim(); $liveDone++
+                if ($ll -eq 'end') { $reason = 'live_end' }
+                elseif ($ll -match '^shot\s+([A-Za-z0-9._-]+)$') {
+                    $sn = $Matches[1]
+                    Save-Shot (Join-Path $out ("live-${sn}.jpg")) $proc
+                    if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ("live-${sn}-p2.jpg")) $proc2 }
+                    Say "live: shot $sn"
+                } else { Say "live: unknown line '$ll'" }
+            }
+            if ($reason -eq 'live_end') { break }
         }
         if ($worldAt) {
             # With a second game, the job's action clock starts when that one is in the world too.
