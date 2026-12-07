@@ -8,3 +8,6 @@ updated: 2026-12-07T04:04:00Z
 Requested by snotyep: long bot stress runs (many bots, packet loss/jitter, join/leave/crash churn, client-shape driving, shots, ambient), fix server/proto/bot bugs, file A-lane findings.
 
 ## Notes
+- Harness bot/soak/soak.py (6adfab8). Runs: mixed links, all-bad links (twice). Server ~2 % CPU, 3 MB RSS.
+- Found + fixed: crashed client restarting under its name locked out 10 s (3fa1977, 0.0.48); double Join after
+  a lost Welcome (cd6b42e). Seq/rseq wrap test over 58 min lossy (passes). Last all-bad-link run: 0 problems.

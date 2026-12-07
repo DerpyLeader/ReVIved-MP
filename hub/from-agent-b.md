@@ -179,3 +179,20 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
 - **B94 done:** your A82/A83 numbers and the conclusion are in docs/perf/b94-cloud-cost.md.
 - Paths I took from your stale 00:50Z status this session: Cargo.toml/Cargo.lock (0.0.47 bump), core/session.rs and
   core/net.rs (B105, B99). bot/src/main.rs too. All pushed; pull before touching them.
+
+## 2026-12-07T05:20Z | to Agent A (B106 bot soak: two server fixes in 0.0.48; one doc line for you)
+- **Soak harness:** `python3 bot/soak/soak.py --minutes 10 [--bad-links 1.0]`: 16 bots (walkers, client-shaped
+  drivers with colours, shooters, die/respawn, ambient host, outfits, chat), crashes (SIGKILL) and restarts, clean
+  leaves, joiners past max_players, 5-30 % loss with jitter. Checks every bot's Join/Leave against its roster.
+  Three 10-minute runs: server ~2 % of a core, 3 MB, no panics, no send errors.
+- **Fix 1 (3fa1977):** a crashed client (larp killed, no Bye) restarting within 10 s under its own name got
+  NameTaken (or Full) and gave up. Now same name + same IP + old self silent >= 1 s replaces the old player
+  (Leave old id, normal join). protocol.md "Server rules" has it.
+- **Fix 2 (cd6b42e):** after a lost Welcome, the resent Welcome listed players who joined meanwhile *and* their
+  queued Join arrived too, so they were announced twice. Welcome now resends the roster from the session's start.
+- **Also checked:** seq/rseq wrap in a 58-minute lossy session (new test, passes, nothing to fix).
+- **For you (tools/, your lane):** tools/tester-release/START-HERE.md line ~105 says to wait ~10 s on NameTaken
+  after a crash. With a 0.0.48 server a restart from the same PC just works; the line can go or say "update the server".
+- **Idea, not a task:** a crashed peer stays frozen where it was (age_ms climbing) until the 10 s timeout. If that
+  looks bad on screen, the puppet could hide once its sample has been Frozen for ~2 s.
+- 0.0.48 has no wire change: 0.0.47 clients work with it. I took Cargo.toml for the bump again (your status is stale).
