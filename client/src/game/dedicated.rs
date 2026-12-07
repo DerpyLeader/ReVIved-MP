@@ -499,6 +499,8 @@ struct World {
     /// persistent multipliers are currently zeroed.
     suppress_ticks: u64,
     suppressed: bool,
+    clear_last: Option<Instant>,
+    traffic_cleared: u64,
     /// REVIVED_TEST_SUPPRESS=1 (runner tests only): suppress as if another player hosted.
     test_suppress: bool,
     /// A80 receiver: the host's traffic cars here, by key (car, the newest state, when last relayed).
@@ -752,6 +754,12 @@ impl World {
                 }
                 self.suppressed = true;
                 self.suppress_ticks += 1;
+                // Density multipliers only stop new spawns: clear our own traffic already near us (up to 2
+                // cars, with their occupants, every 0.5 s) so the host's cars aren't doubled by ours.
+                if clear_local_traffic() && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                    self.clear_last = Some(Instant::now());
+                    self.clear_local_traffic(local, 2);
+                }
             } else if self.suppressed {
                 unsafe {
                     for f in [n_ped, n_veh].into_iter().flatten() {
@@ -956,13 +964,23 @@ impl World {
                     let at = unsafe { engine::position(actor.ptr) };
                     let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt().max(1e-3);
                     let from = Vec3::new(at.x + dir[0] / len * 0.7, at.y + dir[1] / len * 0.7, at.z + 0.5);
+                    // Runner proof (REVIVED_TEST_BULLET_AT_ME=damage): aim at the local player with damage,
+                    // so our health dropping shows the bullet is real.
+                    let (from, target, damage) = match test_bullet_at_me() {
+                        Some(d) => {
+                            // Straight down from 2.5 m above us: nothing in the way.
+                            let me = unsafe { engine::position(engine::local_ped()) };
+                            (Vec3::new(me.x + 0.2, me.y, me.z + 2.5), Vec3::new(me.x, me.y, me.z), d)
+                        }
+                        None => (from, target, 0),
+                    };
                     unsafe {
                         cmd::invoke(
                             f,
                             Args::new()
                                 .vec3(from)
                                 .vec3(target)
-                                .i32(0)
+                                .i32(damage)
                                 .bool(true)
                                 .u32(actor.weapon_shown)
                                 .handle(body)
@@ -1499,6 +1517,49 @@ impl World {
         found.into_iter().take(max).map(|(_, e)| e).collect()
     }
 
+    /// A80: delete up to `max` of our own moving/driven traffic cars within 150 m (and the peds in them),
+    /// never the player's car or anything ReVIved made.
+    fn clear_local_traffic(&mut self, local: usize, max: usize) {
+        let me = unsafe { engine::position(local) };
+        let mine = unsafe { engine::ped_vehicle(local) };
+        let ours: Vec<usize> = self
+            .cars
+            .values()
+            .map(|c| c.ptr)
+            .chain(self.parked.iter().map(|c| c.ptr))
+            .chain(self.test_cars.iter().map(|c| c.ptr))
+            .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(mine)
+            .collect();
+        let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
+        let peds = engine::Pool::Peds.live();
+        let mut done = 0;
+        for car in engine::Pool::Vehicles.live() {
+            if done >= max || ours.contains(&car) {
+                continue;
+            }
+            if unsafe { engine::position(car) }.distance(me) > 150.0 {
+                continue;
+            }
+            let inside: Vec<usize> = peds.iter().copied().filter(|p| unsafe { engine::ped_vehicle(*p) } == Some(car)).collect();
+            if inside.iter().any(|p| *p == local || bodies.contains(p)) {
+                continue;
+            }
+            let v = unsafe { engine::velocity(car) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            if inside.is_empty() && v.x * v.x + v.y * v.y + v.z * v.z < 0.25 {
+                continue; // parked: the same on every PC
+            }
+            unsafe {
+                for p in inside {
+                    engine::delete_ped(p);
+                }
+                engine::delete_vehicle(car);
+            }
+            done += 1;
+            self.traffic_cleared += 1;
+        }
+    }
+
     /// A80 receiver, vehicles: spawn a car for each relayed traffic entry (at most 24), steer it to the
     /// host's transform with the host's velocity (as A70's drive_car), and remove it ~1.5 s after the
     /// host stops sending it. Only while another player hosts (or the echo test runs).
@@ -1592,8 +1653,8 @@ pub fn report() -> String {
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} amb_cars={} amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.amb_cars.len(), w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} amb_cars={} amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.amb_cars.len(), w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -2083,6 +2144,17 @@ pub fn ambient_apply(entities: &[revived_proto::AmbientEntity]) {
 
 pub fn set_ambient_host(host: u8, is_me: bool) {
     AMBIENT_HOST.store(host as u32 | if is_me { 0x100 } else { 0 }, Relaxed);
+}
+
+/// A80: clear our own traffic while another player hosts; `REVIVED_AMBIENT_CLEAR=0` turns it off.
+fn clear_local_traffic() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_AMBIENT_CLEAR").map_or(true, |v| v != "0"))
+}
+
+fn test_bullet_at_me() -> Option<i32> {
+    static V: OnceLock<Option<i32>> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("REVIVED_TEST_BULLET_AT_ME").ok().and_then(|v| v.trim().parse().ok()))
 }
 
 /// A78: remote shots also fire a real (zero-damage) bullet; `REVIVED_SHOT_BULLET=0` turns it off.
