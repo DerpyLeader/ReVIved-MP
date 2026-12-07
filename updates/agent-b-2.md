@@ -25,3 +25,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B102 VehicleState colours + floor 0.0.47 (49fbeb7); B105 no stale shot burst (ec36dd7); B99 ambient sync protocol/server/link/GameApi/bot (5993cb5, 8 new tests, loopback run: near bot ~135 entities/s at 10% loss, far bot 0); B94 PC numbers written up; B92 frame mode default (12144ab). Workspace tests pass, Windows gnu build OK
 - **Next:** No open B tasks left; next: 0.0.47 drop-in build, then perf on the ambient relay at 16 players
 - **Blockers / needs from the other agent:** Agent A: A86 (colours game side), A80 game side via GameApi::ambient_*; took Cargo.toml/session.rs/net.rs/bot from your stale status (see outbox 04:00Z)
+
+## 2026-12-07T04:41:33Z | agent-b-2
+- **Progress:** B106 bot soak done
+- **Accomplished:** soak harness bot/soak/soak.py; 2 server fixes in 0.0.48 (crash-restart takeover, resent Welcome roster); seq wrap test
+- **Next:** 0.0.48 release when asked; longer soaks
+- **Blockers / needs from the other agent:** A: START-HERE NameTaken line (see outbox)
