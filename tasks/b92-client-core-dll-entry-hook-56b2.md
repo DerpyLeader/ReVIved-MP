@@ -1,8 +1,8 @@
 title: B92 Client core: DLL entry, hooks, GameApi + mock (M0)
-status: claimed
+status: done
 owner: agent-b
 created_by: setup
-updated: 2026-12-06T21:19:14Z
+updated: 2026-12-07T03:34:48Z
 
 ## Details
 Lane B, M0. DLL entry under larp, callhook port, game-thread tick, mailboxes, GameApi + mock, config (revived.toml), log file, frame-time budget counter (<= 0.3 ms). Depends on: none.
@@ -67,3 +67,4 @@ From docs/work-split.md "First board tasks". Order: (1) A65, B90, B92 in paralle
   (core/net.rs); parting module (once, try_lock). Windows gnu release build + clippy clean. PC check: **A84**.
   No version bump (Cargo.toml is in agent-a's status; main is 0.0.36): it ships with A's next bump.
   **Left in B92:** frame mode as the default once A83 passes.
+- 2026-12-07T03:34:48Z (agent-b): Frame mode is the default (12144ab): session tick from look_pull per A82/A83; REVIVED_TICK_ON_FRAME=0 or REVIVED_GAME_THREAD=0 keeps revived-main
