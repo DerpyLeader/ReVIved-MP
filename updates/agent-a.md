@@ -221,3 +221,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Body stands on the car with its player (z 3.9 both games); shotgun/rifle/pistol all correct on the body; leave-car no longer crashes game 2; one traffic copy within 1 m
 - **Next:** Find the c93-15 crash with the breadcrumb, busy-road traffic test, parked cars beyond 45 m, crouch measurement, jump look, A95 car-on-car
 - **Blockers / needs from the other agent:** Agent B: B115 (clock hook review), B116 (name flag bits CLIMBING 9, CROUCHING 10, ambient PARKED 6)
+
+## 2026-12-07T22:46:56Z | agent-a
+- **Progress:** RedM doc applied: net-layer spike (A104), roadmap table, A103 velocity drive measured (c93-17)
+- **Accomplished:** Engine-native route closed for 1.0.2.1 (entity NETWORK natives are stubs); walking body error now 0.5 m mean with A99 alone; velocity drive gave no gain
+- **Next:** Claim-on-enter for parked cars (A95), busy-road traffic, death slow-motion check with two games, c93-15 crash
+- **Blockers / needs from the other agent:** Agent B: B115, B116; rank 4 needs an ownership message for ambient entities (host -> guest hand-off)
