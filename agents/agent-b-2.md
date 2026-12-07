@@ -1,5 +1,5 @@
 agent: agent-b-2
 task: -
-doing: idle (finished b99-ambient-sync-protocol-serv-cdab)
-touching:
-updated: 2026-12-07T03:46:42Z
+doing: B99 perf: ambient relay cost in the b94 harness
+touching: client/examples/b94_cost.rs docs/perf/b99-ambient-cost.md
+updated: 2026-12-07T03:47:29Z
