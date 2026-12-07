@@ -1155,7 +1155,8 @@ impl World {
             let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
             self.probe_wanted(local, since);
             self.probe_ambient_road(local, INTERACTIVE.load(Relaxed));
-            self.probe_grey(local, since);
+            let watch_peers: Vec<(String, Vec3)> = peers.iter().map(|p| (p.name.clone(), p.at)).collect();
+            self.probe_grey(local, since, &watch_peers);
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
@@ -1523,12 +1524,12 @@ impl World {
                 let aim_handler = grey::AIM_HANDLER.load(Relaxed);
                 if grey_aim.is_none() && aim_handler != 0 && p.aiming {
                     let at = Vec3::new(goal.x - p.heading.sin() * 20.0, goal.y + p.heading.cos() * 20.0, goal.z + 0.6);
-                    grey_aim = Some((aim_handler, at, goal));
+                    grey_aim = Some((aim_handler, at, None));
                 }
                 if let Some((handler, at, spot)) = grey_aim {
                     if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(1000)) {
                         let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
-                        unsafe { Self::grey_aim_task(handler, handle, spot, at, p.gait) };
+                        unsafe { Self::grey_aim_task(handler, handle, spot.unwrap_or(goal), at, p.gait) };
                         actor.last_goal = Some((goal, Instant::now()));
                         grey::AIM_CALLS.fetch_add(1, Relaxed);
                     }

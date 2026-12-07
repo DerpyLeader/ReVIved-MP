@@ -34,7 +34,7 @@ const OVERRIDE_RANDOM: u32 = 0x0a21_0c68;
 const OVERRIDE_PARKED: u32 = 0x0a21_0c6c;
 
 /// Set while the aim test runs: (handler, aim point, where the body goes).
-pub(super) static AIM: Mutex<Option<(usize, Vec3, Vec3)>> = Mutex::new(None);
+pub(super) static AIM: Mutex<Option<(usize, Vec3, Option<Vec3>)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(super) struct Grey {
@@ -43,11 +43,18 @@ pub(super) struct Grey {
     phase: u8,
     saved: Option<(i32, f32, f32)>,
     paint_done: bool,
+    watch_last: Option<Instant>,
 }
 
 fn mode() -> &'static str {
     static MODE: OnceLock<String> = OnceLock::new();
     MODE.get_or_init(|| std::env::var("REVIVED_GREY").unwrap_or_default())
+}
+
+/// Probe time at which `aim` switches bodies to the aim task (REVIVED_GREY_AIM_AT, default 14 s).
+fn aim_from() -> f32 {
+    static AT: OnceLock<f32> = OnceLock::new();
+    *AT.get_or_init(|| std::env::var("REVIVED_GREY_AIM_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(14.0))
 }
 
 unsafe fn f(rva: u32) -> f32 {
@@ -71,7 +78,55 @@ impl World {
         );
     }
 
-    pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>) {
+    /// A93 viewer step (REVIVED_TEST_WATCH="name@from-to,..."): keeps the local player 4.5 m from the
+    /// named player's body, facing it, so screenshots show what this client makes of that player.
+    fn watch(&mut self, local: usize, t: f32, peers: &[(String, Vec3)]) -> bool {
+        static PLAN: OnceLock<Vec<(String, f32, f32)>> = OnceLock::new();
+        let plan = PLAN.get_or_init(|| {
+            std::env::var("REVIVED_TEST_WATCH")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|e| {
+                    let (name, span) = e.trim().split_once('@')?;
+                    let (a, b) = span.split_once('-')?;
+                    Some((name.to_string(), a.parse().ok()?, b.parse().ok()?))
+                })
+                .collect()
+        });
+        if plan.is_empty() {
+            return false;
+        }
+        let Some((name, _, _)) = plan.iter().find(|(_, a, b)| t >= *a && t < *b) else { return true };
+        if self.grey.watch_last.is_some_and(|l| l.elapsed() < Duration::from_secs(4)) {
+            return true;
+        }
+        self.grey.watch_last = Some(Instant::now());
+        let Some((_, at)) = peers.iter().find(|(n, _)| n == name) else {
+            self.grey.log.push(format!("grey watch: t={t:.0}s {name} not in the session"));
+            return true;
+        };
+        unsafe {
+            let here = engine::position(local);
+            let (mut dx, mut dy) = (here.x - at.x, here.y - at.y);
+            let d = (dx * dx + dy * dy).sqrt();
+            if !(0.5..60.0).contains(&d) {
+                (dx, dy) = (1.0, 0.0);
+            } else {
+                (dx, dy) = (dx / d, dy / d);
+            }
+            let moved = !(3.0..7.0).contains(&d) || (here.z - at.z).abs() > 3.0;
+            if moved {
+                engine::set_ped_position(local, Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3), true);
+            }
+            // Forward is (-sin h, cos h); face the body.
+            engine::set_ped_heading(local, dx.atan2(-dy));
+            let idle = self.native(0xE140_157F_368C_1995).map(|n| cmd::invoke(n, &Args::new(), 1).bool());
+            self.grey.log.push(format!("grey watch: t={t:.0}s {name} dist={d:.1} moved={moved} idle_cam={idle:?}"));
+        }
+        true
+    }
+
+    pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>, peers: &[(String, Vec3)]) {
         // A91 (opt-in, REVIVED_AIM_TASK=1): the handler the body loop uses while a player aims.
         static AIM_TASK: OnceLock<bool> = OnceLock::new();
         if *AIM_TASK.get_or_init(|| std::env::var("REVIVED_AIM_TASK").as_deref() == Ok("1")) && AIM_HANDLER.load(Relaxed) == 0 {
@@ -89,6 +144,7 @@ impl World {
             }
             return;
         };
+        let watching = self.watch(local, t, peers);
         let sample = self.grey.last.is_none_or(|l| l.elapsed() >= Duration::from_secs(6));
         if sample {
             self.grey.last = Some(Instant::now());
@@ -102,14 +158,14 @@ impl World {
                 // The body walks to 3.5 m in front of us. 14-45 s it aims at our chest, then at a
                 // point 12 m to our right (the pose seen side-on).
                 let spot = Vec3::new(here.x + fx * 3.5, here.y + fy * 3.5, here.z);
-                let at = if t < 45.0 {
+                let at = if watching || t < 45.0 {
                     Vec3::new(here.x, here.y, here.z + 0.5)
                 } else {
                     Vec3::new(spot.x + fy * 12.0, spot.y - fx * 12.0, here.z + 0.5)
                 };
-                let on = t >= 14.0;
+                let on = t >= aim_from();
                 if let Ok(mut a) = AIM.lock() {
-                    *a = handler.filter(|_| on).map(|h| (h, at, spot));
+                    *a = handler.filter(|_| on).map(|h| (h, at, (!watching).then_some(spot)));
                 }
                 if sample {
                     let mut state = String::new();
