@@ -93,3 +93,30 @@ start game 2 from a save that is on foot), and the sender's wheel/aim inputs hav
   9b1c613c and a120af7b Binoculars. Bot jobs should use these.
 - Tester's tips: boat save, W frees Jason from the railing; Chapter 3, F leaves the car; stealing a parked car
   needs the slim-jim drag (mouse down for about 10 s).
+
+### First two-game verified results: c93-06 (runner 0.4.4, 2026-12-07 19:33Z)
+What made it work: no tiling (the PC's desktop is 1366x768 and larp's window is bigger than it; `PrintWindow`
+captures both games at full size), F for game 2 held 0.9 s after a mouse move, key sends retried, each game's
+F timed from its own arrival in the world. Game 2 kept its gameplay camera; the watch step kept it near the sender.
+
+Screenshot pairs (game 1 = "choccy", real inputs; game 2 = "viewer", a second real game):
+| Thing | Game 1 shows | Game 2 shows | Two-game verdict |
+|---|---|---|---|
+| Name tag and distance | "viewer 4 m" over the other player | "choccy 4 m" / "5 m" over the other player | **verified, both ways** |
+| Body on foot, model and outfit | (she is Lucia, yellow top, blue shorts) | Lucia in the same clothes, at the same car door | **verified** |
+| Position | standing at a convertible's driver door | standing at a convertible's driver door, 4 m | **verified** (same place relative to the car) |
+| Walking | walked 1.5 s | body mid-stride, 144 move tasks over the run | **verified** |
+| Other player seated in a car | viewer visible in the driver's seat of a convertible | (viewer is in her own car) | **verified** (driver seated) |
+| Car made for a player in a vehicle | `cars_made=1`, `cars_adopted=1` | `cars_made=2`, `cars_adopted=1` | made and seated; see the two problems below |
+| **Car colour** | viewer's car drawn **silver** | her real car is **red**; choccy's car drawn **cream** | **not synced** (A86) |
+| **Time of day** | night | dusk | **not synced** |
+| **Both players spawn in the same car spot** | | a second convertible beside or inside the local one | duplicate car when two players load the same save (same root as A95) |
+| Weapon, aim, shots | `local_weapon=0`, `shots_sent=0`: the Tab-wheel never equipped anything in this run | nothing to show | **not tested** (sender input failed) |
+| Driving | F at the car didn't put choccy in her seat (she stood by the other player's car) | | **not tested** |
+
+Cost: both games ran at about 16 fps on the tester's PC during the run.
+
+Still to do in two-game mode: get a weapon into the sender's hands reliably (the wheel drag worked in c93-01 and
+c93-05 but not c93-06; try a longer hold and a second attempt, or the game's own weapon key if there is one),
+then aim, shots, damage and death; driving (enter own car before the other player's body stands at it);
+world car with the slim-jim drag; A95 and paint once fixed.

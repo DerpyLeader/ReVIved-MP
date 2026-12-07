@@ -29,6 +29,9 @@ Rockstar or Xbox services. This repo holds no game files, game images, screensho
 | M5 Shared world | Weapons, damage, traffic, police, time/weather | **In progress** (see below) |
 
 "Runner" below means tested on the tester's PC by the automated test runner, with bots as the other players.
+"Two-game" means two real game instances in one session on the tester's PC, each screenshotted (A93): name tags,
+body model and outfit, position, walking and a seated driver are verified this way as of 2026-12-07; car colour and
+time of day are seen **not** synced ([details](docs/findings/a93-viewer-tests.md)).
 "Two-PC" means tested by two humans on two PCs.
 
 ## What works today (tested)
