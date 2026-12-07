@@ -1579,7 +1579,7 @@ impl World {
                     slot.2 = now;
                     continue;
                 }
-                if self.amb_cars.len() >= 24 || e.model == 0 {
+                if self.amb_cars.len() >= 24 {
                     continue;
                 }
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
