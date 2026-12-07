@@ -208,6 +208,12 @@ pub fn install(base: usize) -> Result<(), String> {
         Mutex::new(World {
             dead_scale_min: f32::INFINITY,
             self_kill_at: std::env::var("REVIVED_TEST_SELF_KILL_AT").ok().and_then(|v| v.parse().ok()),
+            test_car: std::env::var("REVIVED_TEST_SPAWN_CAR").ok().and_then(|v| {
+                // "model_hex32,x,y,z,heading,at_seconds" (runner tests only)
+                let f: Vec<&str> = v.split(',').map(str::trim).collect();
+                let n = |i: usize| f.get(i).and_then(|x| x.parse::<f32>().ok());
+                Some((u32::from_str_radix(f.first()?.trim_start_matches("0x"), 16).ok()?, Vec3::new(n(1)?, n(2)?, n(3)?), n(4)?, n(5)?))
+            }),
             ..World::default()
         })
     });
@@ -427,6 +433,9 @@ struct World {
     world_since: Option<Instant>,
     /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
     self_kill_at: Option<f32>,
+    /// REVIVED_TEST_SPAWN_CAR: a car this player spawns (like a menu spawn) for a bot to get into.
+    test_car: Option<(u32, Vec3, f32, f32)>,
+    test_cars: Vec<Car>,
     /// death_state of the last killed body, read 1 s after the kill (0 alive .. 5 dying).
     last_death_state: Option<u8>,
     last_alert: Option<Instant>,
@@ -701,6 +710,19 @@ impl World {
                 unsafe { set_health(local, 0.0) };
                 self.detail = format!("test: local player killed at {at:.0} s");
             }
+            if let Some((low, at, h, when)) = self.test_car {
+                if since.is_some_and(|t| t.elapsed().as_secs_f32() >= when) {
+                    if let Some(model_id) = self.models.vehicle(low, 254, at) {
+                        self.test_car = None;
+                        self.models.done(254);
+                        if let Some((ptr, params)) = engine::create_vehicle(model_id, at, h) {
+                            let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
+                            self.test_cars.push(Car { ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+                            self.detail = format!("test: spawned car {low:08x} at ({:.1},{:.1})", at.x, at.y);
+                        }
+                    }
+                }
+            }
             // The death slow-motion is local only: keep this game at normal speed while dead, so
             // other players' bodies keep real time here and what we send isn't time-warped.
             if dead {
@@ -747,7 +769,7 @@ impl World {
         let shots: Vec<(u8, [f64; 3], [f32; 3], u32)> = super::REMOTE_SHOTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
         for (id, origin, dir, weapon) in shots {
             let Some(actor) = self.actors.get_mut(&id).filter(|a| a.live() && a.dressed) else { continue };
-            if weapon != 0 && actor.weapon_shown != weapon {
+            if weapon != 0 && actor.weapon_shown == 0 {
                 unsafe { arm(actor, weapon) };
                 continue; // the gun has to be in hand first
             }
@@ -768,6 +790,8 @@ impl World {
         self.retry.retain(|id, _| peers.iter().any(|p| p.id == *id));
         self.parked.retain(|c| c.live());
         self.parked.iter_mut().for_each(Car::params_cleanup);
+        self.test_cars.retain(|c| c.live());
+        self.test_cars.iter_mut().for_each(Car::params_cleanup);
         let gone: Vec<u8> = self.cars.keys().copied().filter(|id| !peers.iter().any(|p| p.id == *id)).collect();
         for id in gone {
             if let Some(car) = self.cars.remove(&id) {
@@ -1115,8 +1139,8 @@ pub fn report() -> String {
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail)
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default())
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -1454,8 +1478,24 @@ const UNARMED: u32 = 0xA271_9263;
 ///
 /// # Safety
 /// `actor` must be a live body; inside the hook.
+fn stand_in_pistol() -> Option<u32> {
+    static P: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let items = engine::weapon_items();
+        let p = items.iter().find(|e| e.group == 0x18D5_FA97).or_else(|| items.iter().find(|e| e.group == 0xBE5B_8969)).map(|e| e.hash);
+        let pistols: Vec<String> = items.iter().filter(|e| e.group == 0x18D5_FA97).map(|e| format!("{:08x}", e.hash)).collect();
+        if let Ok(mut l) = WEAPON_NOTE.lock() {
+            *l = format!("weapons={} pistols=[{}] stand_in={:?}", items.len(), pistols.join(","), p.map(|h| format!("{h:08x}")));
+        }
+        p
+    })
+}
+
+static WEAPON_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
     let want = if want == UNARMED { 0 } else { want };
+    let want = if want != 0 && !engine::weapon_exists(want) { stand_in_pistol().unwrap_or(want) } else { want };
     if want == actor.weapon_shown && actor.arming.is_none() {
         return Arm::Same;
     }
@@ -1469,6 +1509,8 @@ unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
         actor.arming = None;
         return Arm::Drawn;
     }
+    // A weapon this game doesn't define (another build, a GTA V hash from a bot): a pistol of this
+    // game instead, so the gun and its shots still show.
     if !engine::weapon_exists(want) {
         actor.weapon_shown = want; // don't retry every frame
         return Arm::Unknown;
