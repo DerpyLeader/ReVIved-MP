@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.3.12 (A90/B108: bot hit_target, hit_every, hit_damage)'
+$Version = 'revived-runner 0.3.13 (A93: key held while the mouse moves, for the weapon wheel)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -346,7 +346,20 @@ function Run-Job($jobFile) {
             foreach ($a in @($job.actions)) {
                 if ($a -and -not $done.ContainsKey($i) -and $w -ge [double]$a.at) {
                     $done[$i] = $true
-                    if ($a.key) {
+                    if ($a.key -and ($a.mouse_dx -or $a.mouse_dy)) {
+                        # 0.3.13 (A93): a key held while the mouse moves (weapon wheel: Tab + drag).
+                        $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
+                        $hold = [double]$(if ($a.hold) { $a.hold } else { 1.5 })
+                        $ok = Focus-Larp $proc
+                        if ($ok) {
+                            [void][RvWin]::Key([uint16]$vk, $false)
+                            Start-Sleep -Milliseconds 350
+                            $steps = 20; for ($s = 0; $s -lt $steps; $s++) { [void][RvWin]::MouseMove([int]($a.mouse_dx / $steps), [int]($a.mouse_dy / $steps)); Start-Sleep -Milliseconds 25 }
+                            Start-Sleep -Milliseconds ([int]([math]::Max(0.1, $hold - 0.85) * 1000))
+                            [void][RvWin]::Key([uint16]$vk, $true)
+                        }
+                        Say "action at $([int]$w) s: key $($a.key) held $hold s with mouse $($a.mouse_dx),$($a.mouse_dy) ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
+                    } elseif ($a.key) {
                         $vk = if ([string]$a.key -match '^0x') { [Convert]::ToInt32([string]$a.key, 16) } else { [int][char]([string]$a.key).ToUpper() }
                         $ok = Send-Key $proc $vk ([double]$(if ($a.hold) { $a.hold } else { 0.1 }))
                         Say "action at $([int]$w) s: key $($a.key) hold $($a.hold) s ($(if ($ok) { 'sent' } else { 'NOT sent: larp not in front' }))"
