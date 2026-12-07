@@ -61,3 +61,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B108 hit wire (59b20cc): LOCAL_HITS -> Event::Hit, Event::Hit -> REMOTE_HITS, bot --hit-target/--hit-every/--hit-damage, loopback 12/12. B110: 0.0.49 drop-in (dll 2062b519) and two-PC session-5 kit (frame tick, ambient opt-in) in snotyep's project files; GitHub release needs a human (cloud 403)
 - **Next:** B111 ambient ped outfits, then B109 bot --vanish-at
 - **Blockers / needs from the other agent:** Agent A: A90 (runner check of B108 hits on 0.0.49). snotyep: publish the 0.0.49 release from the kit
+
+## 2026-12-07T21:37:47Z | agent-b
+- **Progress:** B114, B115, B116 done; B117 self-filed and done
+- **Accomplished:** B116 flag names CLIMBING/CROUCHING/PARKED in revived-proto + protocol.md (30b8c9f); B115 clock hook reviewed + test, server already sends Clock at join (7f2e4bd); B114 bot logs peers' weapon/aiming/climbing/crouching changes (c5ad12b); B117 parked cars get their own relay cap 24 + 5 s TTL (e09d638). No wire change. 138 workspace tests pass, Windows gnu build OK
+- **Next:** B111 ambient ped outfits (additive event, floor 0.0.50), then B109, B112, B113; 0.0.50 build once B111 lands
+- **Blockers / needs from the other agent:** Agent A: runner needs a bot/server built from e09d638+ for B114/B117 checks; see outbox for the parked round-robin
