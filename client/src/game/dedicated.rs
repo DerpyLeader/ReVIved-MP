@@ -429,6 +429,12 @@ struct RoadProbe {
     phase: u8,
     seen: BTreeSet<u32>,
     new_moving: u32,
+    registry_change: Option<(u32, u32)>,
+}
+
+/// Xbox 1.0.2.1 ambient-road suppression registry size. Read-only telemetry.
+fn road_registry_count() -> u32 {
+    unsafe { super::mem::read(viper_rt::link::game_addr(0x07f4_ac7c)) }
 }
 
 #[derive(Default)]
@@ -616,6 +622,7 @@ impl World {
                 }
                 return;
             };
+            let before = road_registry_count();
             unsafe {
                 if phase == 1 {
                     cmd::invoke(disable, Args::new().bool(true).bool(true), 0);
@@ -625,27 +632,29 @@ impl World {
             }
             self.road_probe.phase = phase;
             self.road_probe.new_moving = 0;
+            self.road_probe.registry_change = Some((before, road_registry_count()));
         }
         let center = unsafe { engine::position(local) };
         let mut moving = 0;
         let initial = self.road_probe.seen.is_empty();
         for car in engine::Pool::Vehicles.live() {
             let key = unsafe { engine::entity_id(car) };
-            let fresh = self.road_probe.seen.insert(key);
             let position = unsafe { engine::position(car) };
             if key != 0 && position.distance(center) <= 150.0
                 && unsafe { engine::velocity(car) }.is_some_and(|v| v.x * v.x + v.y * v.y + v.z * v.z >= 1.0)
             {
                 moving += 1;
-                if fresh && !initial {
+                if self.road_probe.seen.insert(key) && !initial {
                     self.road_probe.new_moving += 1;
                 }
             }
         }
         if self.menu.log.is_none() {
             self.menu.log = Some(format!(
-                "road probe: t={seconds}s phase={phase} moving={moving} new_moving={}",
-                self.road_probe.new_moving
+                "road probe: t={seconds}s phase={phase} moving={moving} first_moving={} registry={} transition={:?}",
+                self.road_probe.new_moving,
+                road_registry_count(),
+                self.road_probe.registry_change,
             ));
         }
     }
