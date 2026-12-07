@@ -42,6 +42,9 @@ struct Peer {
     aiming: bool,
     /// The vehicle the remote player is in, if any (A70).
     vehicle: Option<revived_proto::VehicleState>,
+    /// No fresh state from this player for longer than the extrapolation limit (lost link or a
+    /// crashed client): the body and car hold still and the tag dims until they're back or leave.
+    lost: bool,
 }
 
 /// Tag anchor above the ped's root (≈ pelvis): just over the head.
@@ -75,6 +78,15 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
             let [x, y, z] = v.state.pos;
             let at = Vec3::new(x as f32, y as f32, z as f32);
             if at.is_finite() && v.state.heading.is_finite() {
+                // A held (Frozen) sample still carries its last velocity; moving along it made a lost
+                // driver's car drive on, then warp back. Stand still instead.
+                let lost = v.kind == revived_net::SampleKind::Frozen;
+                let mut vehicle = v.state.vehicle;
+                if lost {
+                    if let Some(car) = vehicle.as_mut() {
+                        car.vel = [0.0; 3];
+                    }
+                }
                 dest.push(Peer {
                     id: v.id,
                     name: v.name.clone(),
@@ -82,10 +94,11 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     heading: v.state.heading,
                     camera: camera.copied(),
                     gait: (v.state.move_mode as u8).clamp(1, 3) as f32,
-                    velocity: v.state.vel,
+                    velocity: if lost { [0.0; 3] } else { v.state.vel },
+                    lost,
                     dead: v.state.has(revived_proto::flags::DEAD),
                     model: v.state.model,
-                    vehicle: v.state.vehicle,
+                    vehicle,
                     weapon: v.state.weapon,
                     aiming: v.state.has(revived_proto::flags::AIMING),
                     tag: None,
@@ -1340,7 +1353,7 @@ fn mark(p: &Peer) -> Option<Mark> {
             if d.is_finite() && d > MAX_TAG_DIST {
                 return None;
             }
-            Some(Mark { mode: 1, at: [x, y], angle: 0.0, scale, alpha: if p.dead { alpha * 0.5 } else { alpha } })
+            Some(Mark { mode: 1, at: [x, y], angle: 0.0, scale, alpha: if p.dead || p.lost { alpha * 0.5 } else { alpha } })
         }
         (Some([x, y]), _) => {
             // In front but off the picture: on the edge along the line from the centre (16:9).
