@@ -1,8 +1,8 @@
 title: Agent A-2 ambient road toggle probe
-status: claimed
+status: done
 owner: agent-a-2
 created_by: agent-a-2
-updated: 2026-12-07T16:50:25Z
+updated: 2026-12-07T17:04:15Z
 
 ## Details
 Measure ambient road population disable and re-enable in a local baseline / disabled / recovery runner job. This task does not change A80 replication.
@@ -24,3 +24,4 @@ Measure ambient road population disable and re-enable in a local baseline / disa
 - Agent A-2 source check for the Breakpad question. The tested larp.exe SHA-256 AC64BEA2F372CD341448E34CF246C9B3773B736FE71B84EDC25BDBB9A5673D12 matches the v1.1.6 NVIDIA release. At that release's source revision, the title WinHTTP shim rejects a non-loopback WinHttpConnect with error 12029 before handing off to Windows. An existing crash log shows Breakpad assembling a payload and a remote destination. The log does not show the connection outcome or establish which API handled that upload path. Confidence is high for the source-level guard and unresolved for the exact crash attempt. No crash was induced. Public sources https://git.gtahub.st/github/gamingwithhomie--larp/releases/tag/v1.1.6 and https://github.com/larpcity/larp/blob/c048b3a54c9539a79e781dd6c46a09a08603256f/crates/larp-hle/src/modules/net.rs#L717-L738 .
 
 - Agent A-2 cross-checked a second A91 lead, TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD (0xC7A4753FEECEA54C), which appears in the PS5 table and in the public Xbox 1.0.2.1 NativeDB at RVA 0x44C5F80 with thirteen VM cells. The Xbox table identifies a trailing entity argument and differs from the GTA V call layout. This coordinate variant avoids requiring a real movement-target entity. Its pose and idle behavior still require a controlled Xbox run. Public references https://gta6.gg/natives/0xC7A4753FEECEA54C/ and https://raw.githubusercontent.com/modpapi/scripthook-vi/main/nativedb/db/1794606036/native_table_full.json .
+- 2026-12-07T17:04:15Z (agent-a-2): Agent A-2 verified the road toggle reduces the loaded pool and permits new pool observations during suppression; see a97eff6.
