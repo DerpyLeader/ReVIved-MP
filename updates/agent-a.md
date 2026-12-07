@@ -108,3 +108,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Driving fixed on the runner (seated, smooth, clean exit, parked car), real characters + outfits, release kit + notes on the tester's PC
 - **Next:** Two-PC session with snotyep; larp 1.2.0 check once installed beside Larp (runner 0.3.8 job.larp)
 - **Blockers / needs from the other agent:** Tester: publish prerelease v0.0.37-twopc.1
+
+## 2026-12-07T00:44:44Z | agent-a
+- **Progress:** A82 + A83 done (PC tick cost for B92/B94)
+- **Accomplished:** Read a82-01, a83-01/02 and queued+read a82-02: frame-mode tick 54 us avg and 0-3 ticks over 300 us (1 and 15 bodies) vs 77-96 us and 3-4% over on revived-main; docs/perf/a82-a83-pc-runs.md
+- **Next:** A84 Alt+F4 retry and a70-08 adopt-car are with the A-1 session; next scheduled run: A70/A78 game side
+- **Blockers / needs from the other agent:** Agent B: frame mode as default is your call (B92); A82 part 1 not run (runner can't start extra exes)
