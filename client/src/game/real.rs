@@ -175,9 +175,27 @@ pub fn view_proj(right: [f32; 3], forward: [f32; 3], up: [f32; 3], fov_deg: f32,
     m
 }
 
+/// A96: the gameplay camera has been dominant since the last load or pause.
+static SEEN_GAMEPLAY_CAMERA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl GameApi for RealGame {
     fn in_world(&self) -> bool {
-        self.player().is_some() && Self::flags_clear() && Self::gameplay_camera_dominant()
+        // A96: the gameplay camera has to be dominant to *enter* the world (loading art and the save's
+        // load-in flyover stay out), but once it has been, another camera alone no longer takes us out:
+        // the idle camera of a standing player, a parked-car camera or the death camera made the client
+        // stop sending and drop the other players' bodies (two-game session c93-09: a drawn pistol
+        // reached the other game 5 s late, with the next movement). A pause, a load or a lost ped
+        // still does, and resets this.
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.player().is_none() || !Self::flags_clear() {
+            SEEN_GAMEPLAY_CAMERA.store(false, Relaxed);
+            return false;
+        }
+        if Self::gameplay_camera_dominant() {
+            SEEN_GAMEPLAY_CAMERA.store(true, Relaxed);
+            return true;
+        }
+        SEEN_GAMEPLAY_CAMERA.load(Relaxed) && !super::IN_WORLD_STRICT.load(Relaxed)
     }
 
     fn local_state(&self) -> Option<PlayerState> {

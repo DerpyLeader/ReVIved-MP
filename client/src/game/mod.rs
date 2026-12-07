@@ -30,6 +30,9 @@ pub static LOCAL_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// The local player's held weapon hash (0 = none) and aiming bit (A78), written by `dedicated`,
 /// sent in PlayerState.weapon / flags::AIMING: bits 0..32 weapon, bit 32 aiming, bit 63 valid.
 pub static LOCAL_WEAPON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A96 test switch (command file `strict on|off`): the old rule, where any
+/// camera but the gameplay one means "not in the world".
+pub static IN_WORLD_STRICT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A78/B103: shots the local player fired (origin, direction, weapon), filled by the game, sent as
 /// Event::Shot by the session.
 pub static LOCAL_SHOTS: std::sync::Mutex<Vec<([f64; 3], [f32; 3], u32)>> = std::sync::Mutex::new(Vec::new());

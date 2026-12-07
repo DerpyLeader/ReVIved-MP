@@ -13,6 +13,8 @@
 //!   aim on|off                SET_PLAYER_SIMULATE_AIMING (player 0)
 //!   aim2 on|off               SET_PLAYER_FORCED_AIM (player 0)
 //!   clock H M                 SET_CLOCK_TIME
+//!   strict on|off             A96 test: the old in_world rule (any non-gameplay camera = out of the world)
+//!   kill                      local health to 0 (death and respawn checks)
 //!   report LABEL              one `state:` line in the log: us, and every other player as this client has them
 //! Every command logs `cmd: <line> -> <what happened>` to `<command file>.log`, written at once.
 use super::*;
@@ -215,6 +217,15 @@ impl World {
                     }
                     _ => "bad time or native missing".into(),
                 },
+                "strict" => {
+                    let on = a == Some("on");
+                    crate::game::IN_WORLD_STRICT.store(on, Relaxed);
+                    format!("in_world strict (old rule) = {on}")
+                }
+                "kill" => {
+                    set_health(local, 0.0);
+                    "health set to 0".into()
+                }
                 "report" => {
                     let s = self.state_line(local, peers);
                     self.cmd.log.push(format!("state: label={} {s}", a.unwrap_or("-")));
@@ -239,7 +250,8 @@ impl World {
         let free_aim = self.native(N_IS_PLAYER_FREE_AIMING).map(|n| cmd::invoke(n, Args::new().i32(0), 1).bool());
         let gun_task = self.native(N_GET_IS_TASK_ACTIVE).map(|n| cmd::invoke(n, Args::new().handle(me).i32(0x152), 1).bool());
         let mut s = format!(
-            "me=[pos={:.1},{:.1},{:.1} vehicle={} weapon={:#x} aim_cam={aim_cam:?} free_aim={free_aim:?} gun_task={gun_task:?} clock={:02}:{:02}]",
+            "me=[in_world={} pos={:.1},{:.1},{:.1} vehicle={} weapon={:#x} aim_cam={aim_cam:?} free_aim={free_aim:?} gun_task={gun_task:?} clock={:02}:{:02}]",
+            INTERACTIVE.load(Relaxed),
             at.x,
             at.y,
             at.z,
