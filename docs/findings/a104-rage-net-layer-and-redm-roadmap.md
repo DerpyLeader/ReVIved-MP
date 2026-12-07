@@ -35,3 +35,16 @@ keeps its own sync: bodies, cars and ambient copies made and steered by the mod.
 | 8 | Engine-native route | Closed (above) | - |
 
 Not copied: no Cfx source is used anywhere; A103 is written from the description of the idea only.
+
+## A103 measured (c93-17, DLL c941 `0b568aa2…6f02`, two real games)
+
+Host player walked 40 m and back at 1.0-1.5 m/s; the other game logged the body's distance from its player every
+0.5 s (`track`).
+- Velocity drive **off** (walk out): 21 moving samples, mean 0.51 m, median 0.45 m, max 1.43 m (the first 3 s),
+  then 0.0-0.6 m. This is the A99 rule alone and is much better than c93-11 (1.3-2.3 m).
+- Velocity drive **on** (the turn-around and walk back): 28 moving samples, mean 1.07 m, median 0.74 m, max 3.5 m,
+  with two stretches at 2.4-2.7 m and 3.5-4.0 m that only ended with a snap. 490 velocity writes in that window.
+- The two windows are not the same path (the "on" one contains the turn-around), so this does not prove the
+  drive makes it worse, but it shows no gain: setting a ped's velocity does not hold against its nav task.
+**Kept off by default** (`REVIVED_FOOT_VEL=1` / `footvel on` still there). The doc's version does it in a
+pre-physics hook, which we do not have; that hook is the thing to find if this is retried.
