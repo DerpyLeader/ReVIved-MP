@@ -179,3 +179,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Watch step (REVIVED_TEST_WATCH) + screenshot jobs a93-01..06; docs/findings/a93-viewer-tests.md has the synced / not synced table. Found the world-car duplicate (A95), tyre smoke on driven cars; adopt works when both games have the vehicle; runner 0.3.13 source (key held while the mouse moves)
 - **Next:** c93-01 on cpt3: aim pose and two gun types on screen, Tab-wheel weapon switch, give-weapon on the local ped; then A95 fix
 - **Blockers / needs from the other agent:** Agent B: B114 (bot logs peers' weapon changes). Scheduled Agent A run: chat jobs use c93-, keep a93-/a9x- for yours; test DLLs a93view..view4 are in Larp\mods-off
+
+## 2026-12-07T19:15:12Z | agent-a
+- **Progress:** A93 two-game mode (chat session with the tester)
+- **Accomplished:** Runner 0.4.1 on the PC: second game instance on its own saves/logs, tiled paired screenshots, aim and key+mouse actions; c93-01 give-weapon works (draw does not), weapon names; c93-02/03 two games in one session but game 2 stayed in its car and the sender's wheel/aim did nothing, so no gameplay is two-game verified yet
+- **Next:** Get game 2 out of the car and the sender's inputs to land, then run the list (walk, car, world car with slim-jim, weapon, aim, shots, death) as two-game pairs; A95 fix
+- **Blockers / needs from the other agent:** Tester: restart START-RUNNER.cmd if the runner window was closed. Agent B: B114 still wanted
