@@ -31,6 +31,9 @@ pub mod ambient_flags {
     pub const DEAD: u8 = 1 << 1;
     /// Police, so the receiver can pick a police model if it has none (A80).
     pub const POLICE: u8 = 1 << 2;
+    /// B116 (A101): a parked vehicle (no driver, not moving), so the receiver can match one of its own.
+    /// Bits 3..5 are left free for moving-entity flags.
+    pub const PARKED: u8 = 1 << 6;
 }
 
 /// One ambient vehicle or ped as the host's game sees it.
@@ -106,6 +109,10 @@ mod tests {
         assert_eq!(w.buf.len(), AMBIENT_ENTITY_LEN);
         let mut r = Reader::new(&w.buf);
         assert_eq!(AmbientEntity::decode(&mut r).unwrap(), e);
+        let parked = AmbientEntity { kind: AmbientKind::Vehicle, flags: ambient_flags::PARKED, ..e };
+        let mut wp = Writer::default();
+        parked.encode(&mut wp);
+        assert_eq!(AmbientEntity::decode(&mut Reader::new(&wp.buf)).unwrap(), parked);
         w.buf[2] = 9;
         assert_eq!(AmbientEntity::decode(&mut Reader::new(&w.buf)), Err(Error::BadValue("ambient kind")));
     }

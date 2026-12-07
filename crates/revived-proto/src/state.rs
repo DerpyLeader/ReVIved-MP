@@ -15,6 +15,10 @@ pub mod flags {
     /// B102, wire only: the vehicle part carries `colours` (4 bytes after `brake`). The encoder sets it
     /// from `VehicleState::colours` and the decoder clears it, so in memory it is always 0.
     pub const VEH_COLOURS: u16 = 1 << 8;
+    /// B116 (A102): climbing or vaulting.
+    pub const CLIMBING: u16 = 1 << 9;
+    /// B116 (A102): crouching.
+    pub const CROUCHING: u16 = 1 << 10;
 }
 
 /// `PlayerState.move` (docs/protocol.md).
@@ -277,6 +281,18 @@ mod tests {
         let mut r = Reader::new(&w.buf);
         assert!(!PlayerState::decode(&mut r).unwrap().has(flags::VEH_COLOURS));
         assert_eq!(r.remaining(), 0);
+    }
+
+    #[test]
+    fn climbing_and_crouching_pass_through_on_foot_and_in_vehicle() {
+        let mut s = PlayerState::default();
+        s.set(flags::CLIMBING, true);
+        s.set(flags::CROUCHING, true);
+        assert_eq!(round_trip(&s), s);
+        s.set_vehicle(Some(VehicleState { model: 3, colours: Some([1, 2, 3, 4]), ..Default::default() }));
+        let out = round_trip(&s);
+        assert!(out.has(flags::CLIMBING) && out.has(flags::CROUCHING) && !out.has(flags::VEH_COLOURS));
+        assert_eq!(out, s);
     }
 
     #[test]

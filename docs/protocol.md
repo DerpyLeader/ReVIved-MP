@@ -73,7 +73,8 @@ Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server f
 ## PlayerState (53 bytes on foot, 129 in a vehicle, 133 with vehicle colours)
 ```
 flags     u16  bit0 in_vehicle, bit1 paused/menu, bit2 aiming, bit3 firing, bit4 dead,
-               bit5 jumping, bit6 ragdoll, bit7 in_interior, bit8 veh_colours (wire only, B102)
+               bit5 jumping, bit6 ragdoll, bit7 in_interior, bit8 veh_colours (wire only, B102),
+               bit9 climbing/vaulting, bit10 crouching (B116; older builds pass them through)
 pos       f64×3  world metres (x + 32·sx, y + 32·sy, z)
 heading   f32    radians, 0 = facing +y (north), counter-clockwise seen from above (+90° = facing -x,
                  west): heading = atan2(-forward.x, forward.y) of the ped's forward row (A66, B95)
@@ -103,7 +104,8 @@ model     u32    model hash (low 32 bits)
 pos       f64×3  world metres
 rot       f32×4  quaternion (peds: yaw only)
 vel       f32×3  m/s
-flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 police
+flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 police,
+                 bit6 parked (B116/A101: no driver, standing; the receiver matches its own parked car)
 ```
 - **Host choice:** a client with `ambient = true` (revived.toml / `REVIVED_AMBIENT=1`) sends AmbientOffer{on}
   once per join. The host keeps the role while it offers; when it stops or leaves, the lowest id still
