@@ -974,8 +974,9 @@ impl World {
                         }
                         None => (from, target, 0),
                     };
-                    // Runner variants (REVIVED_BULLET_VARIANT bits): 1 = no owner/ignore, 2 = 4th arg false,
-                    // 4 = speed 1000 instead of -1.
+                    // a78-06: the game drops the bullet when the owner/ignore entity is one of our bodies (a78-03..05:
+                    // no effect), and fires it with no owner (bit 1). Bits for runner tests (REVIVED_BULLET_VARIANT,
+                    // default 1): 1 = no owner/ignore, 2 = 4th arg false, 4 = speed 1000 instead of -1.
                     let v = bullet_variant();
                     unsafe {
                         cmd::invoke(
@@ -2157,7 +2158,7 @@ fn clear_local_traffic() -> bool {
 
 fn bullet_variant() -> u32 {
     static V: OnceLock<u32> = OnceLock::new();
-    *V.get_or_init(|| std::env::var("REVIVED_BULLET_VARIANT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+    *V.get_or_init(|| std::env::var("REVIVED_BULLET_VARIANT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1))
 }
 
 fn test_bullet_at_me() -> Option<i32> {
