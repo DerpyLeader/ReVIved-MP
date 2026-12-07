@@ -687,3 +687,40 @@ fn ambient_survives_loss_and_a_late_joiner_learns_the_host() {
     w.run(10);
     assert_eq!(ambient_host_seen(&w.clients[late]), vec![1], "told on join");
 }
+
+/// B106: larp killed without a Bye and restarted: the new client comes from a new port under the same name
+/// while the old player hasn't timed out yet. It replaces the old one, even on a full server; a live
+/// player's name stays taken, and so does a silent one's from another IP.
+#[test]
+fn crashed_client_restarting_under_its_name_replaces_its_old_self() {
+    let mut w = World::new(Config { max_players: 3, ..Config::default() });
+    let a = w.add(cfg("alice", ""));
+    let b = w.add(cfg("bob", ""));
+    w.run(5);
+    // Live alice: a second "alice" from the same IP is refused.
+    let twin = w.add(cfg("Alice", ""));
+    w.run(5);
+    assert!(matches!(w.clients[twin].link.state(), LinkState::Refused { reason: RefuseReason::NameTaken, .. }));
+    w.add(cfg("carol", "")); // now the server is full
+    w.run(5);
+    assert_eq!(w.server.player_count(), 3);
+    // alice crashes, and comes back 2 s later from a new port.
+    w.clients[a].cut = true;
+    w.clients[twin].cut = true;
+    w.run(40);
+    w.clients[b].events.clear();
+    let again = w.add(cfg("alice", ""));
+    w.run(5);
+    assert!(w.clients[again].link.player_id().is_some(), "{:?}", w.clients[again].link.state());
+    assert_eq!(w.server.player_count(), 3);
+    let old = 1u8;
+    assert!(w.clients[b].events.contains(&LinkEvent::Event(Event::Leave { id: old })));
+    assert!(w.clients[b].events.iter().any(|e| matches!(e, LinkEvent::Event(Event::Join { name, .. }) if name == "alice")));
+    // bob goes silent; "bob" from another IP doesn't take his place.
+    w.clients[b].cut = true;
+    w.run(40);
+    let n = w.clients.len();
+    w.clients.push(Client { link: ClientLink::new(cfg("bob", "")), addr: SocketAddr::from(([10, 0, 0, 2], 5000)), events: Vec::new(), cut: false });
+    w.run(5);
+    assert!(matches!(w.clients[n].link.state(), LinkState::Refused { .. }));
+}

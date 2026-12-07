@@ -26,6 +26,9 @@ pub const TICK_RATE: u8 = 20;
 pub const TICK_US: u64 = 1_000_000 / TICK_RATE as u64;
 /// A player silent this long is dropped with Leave.
 pub const PLAYER_TIMEOUT_US: u64 = 10_000_000;
+/// B106: a Hello under a joined player's name, from that player's IP, replaces that player once it has
+/// been silent this long (a restarted client); a live player's name stays taken.
+pub const TAKEOVER_SILENT_US: u64 = 1_000_000;
 /// Clock is sent this often.
 pub const CLOCK_EVERY_US: u64 = 30_000_000;
 /// Most addresses holding a Challenge at once; the oldest is forgotten past this.
@@ -279,6 +282,20 @@ impl Server {
                 return;
             }
             self.remove(id, "rejoined under a new name");
+        }
+        // B106: a client that crashed (larp killed, no Bye) and restarted comes back from a new port under
+        // the same name while its old self is still waiting out PLAYER_TIMEOUT_US. Same IP and the old one
+        // silent for TAKEOVER_SILENT_US: that's the same player, so the new Hello replaces the old one
+        // instead of hearing NameTaken (or Full) for up to 10 s.
+        if !name.is_empty() {
+            let stale = self.players.values().find(|p| {
+                p.name.eq_ignore_ascii_case(&name)
+                    && p.addr.ip() == from.ip()
+                    && now_us.saturating_sub(p.last_heard_us) >= TAKEOVER_SILENT_US
+            });
+            if let Some(id) = stale.map(|p| p.id) {
+                self.remove(id, "restarted (same name, same IP)");
+            }
         }
         if self.players.len() >= self.cfg.max_players as usize {
             let text = format!("server is full ({} players)", self.cfg.max_players);
