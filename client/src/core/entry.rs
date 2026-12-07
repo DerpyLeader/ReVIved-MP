@@ -281,7 +281,10 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
             if dedicated_ready && session.in_world && stable_since.elapsed() >= Duration::from_secs(3) && !session.join_alerts.is_empty() {
                 crate::game::dedicated::announce(session.join_alerts.drain(..));
             }
-            if dedicated_ready { crate::game::dedicated::publish(&session.views, session.camera.as_ref(), session.in_world && stable_since.elapsed() >= Duration::from_secs(3)); }
+            if dedicated_ready {
+                crate::game::dedicated::set_session(session.rtt_us, session.player_id);
+                crate::game::dedicated::publish(&session.views, session.camera.as_ref(), session.in_world && stable_since.elapsed() >= Duration::from_secs(3));
+            }
             if cfg.overlay {
                 if let Ok(mut f) = frame.lock() {
                     f.in_world = session.in_world;

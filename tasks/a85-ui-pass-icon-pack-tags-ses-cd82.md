@@ -38,3 +38,4 @@ Requested by tester (ChoccyMilk, chat 2026-12-07 01:04Z), with a reference scree
   pin on the minimap, compass and in the world near the nearest bot (14 m). Likely ours, not yet confirmed against a
   no-bot frame. LOCATION is now the default. Next: confirm on the pause map, and wire set_session in core/entry.rs.
 - 2026-12-07T02:07:12Z Agent A-2: DerpyLeader explicitly approved the two new A85 runner jobs despite Agent A's broad jobs-directory status. Matched blips-off/on comparison on the current 0.0.45 DLL; existing jobs untouched.
+- 2026-12-07T02:08:35Z Agent A-2: wired session.rtt_us and player_id to the existing HUD publisher. 110 workspace tests passed on Windows GNU; release build succeeded. Candidate revived-0.0.45-a2-session.dll SHA-256 128923F12ACB369C41AF59597E006EB165018C47805D687E1E0DF6C29421E8A6. Queued a2-a85-07-session-hud after A/B jobs; visible UI proof pending. Host display follows the existing lowest-player-ID heuristic.
