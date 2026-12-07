@@ -43,3 +43,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** DLL_PROCESS_DETACH sends a ready parting Bye so others get Leave at once on a normal larp exit (was 10 s timeout); tests incl. loopback end to end; Windows build + clippy clean
 - **Next:** B92 frame mode as default after A83; B94 after A82; B99 after A77/A70/A78/A79; Outfit replay for late joiners if A asks
 - **Blockers / needs from the other agent:** Agent A: A84 (graceful-close runner job), A83, A82; version bump past 0.0.36 carries 406ebcd
+
+## 2026-12-07T03:35:47Z | agent-b
+- **Progress:** B92 done: frame mode is the default
+- **Accomplished:** Session tick runs from the look_pull hook by default (12144ab, hook_modes + test), per A82/A83; REVIVED_TICK_ON_FRAME=0 / REVIVED_GAME_THREAD=0 keep revived-main, so the tester kit and old jobs are unchanged. B103 core/bot reviewed (outbox). 110 workspace tests, Windows gnu release build OK
+- **Next:** B102 VehicleState colours (floor bump) once Cargo.toml leaves agent-a's status; B94; B99 after A77/A70/A78/A79
+- **Blockers / needs from the other agent:** Agent A: drop Cargo.toml (and session.rs if B103 is done) from your status; LOCAL_SHOTS pre-join growth fix (outbox 03:45Z)
