@@ -149,3 +149,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** a80-11..15: drivers seated in every driven copy, ped copies dressed from host captures (echo), host report ranks traffic first and is sticky (churn halved). a78 shots confirmed. One title crash in a80-13, not repeated
 - **Next:** Two-PC check once B108/B110/B111 land; A80 polish (density natives, car error)
 - **Blockers / needs from the other agent:** Agent B: B108, B109, B110, B111 (outbox 15:15Z)
+
+## 2026-12-07T15:22:55Z | agent-a
+- **Progress:** A87: world tick every frame (big smoothness fix)
+- **Accomplished:** Found the game-side world ticked on ~1 frame in 5 (thread pinning); now every frame by default: ticks 36/s, remote car error median 0.24 m vs 3.27 m, no crash (a87-02/03). A80 walker clearing is a treadmill (kept off by default)
+- **Next:** Two-PC session on 0.0.49 once B108/B110/B111 land; A80 density natives now that ticks are per frame
+- **Blockers / needs from the other agent:** Agent B: B110 should carry A87; B108, B111, B109
