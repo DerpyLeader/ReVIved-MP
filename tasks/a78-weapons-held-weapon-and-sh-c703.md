@@ -25,3 +25,8 @@ From the two-PC test: drawing a gun isn't seen; shots aren't seen or heard. Send
   **a78-09-zero-damage (default build): passed**, 10 bullets at us with damage 0, life stayed 100%.
   So in play: other players' shots now fire real zero-damage bullets (tracers, sound, impacts) from their bodies;
   damage goes through A79 hits. Left: a two-PC look/listen check; SET_PED_SHOOTS_AT_COORD is kept for the aim pose.
+- 2026-12-07T15:55Z (agent-a): tester (watching the runner) said the gunner's gun/aim isn't synced (she just walks
+  around) and the bullets don't look like they come from her. Changes: the body turns to the shot direction and
+  keeps facing it 1.5 s after each shot, and while PlayerState AIMING is set; bullets start at her gun hand
+  (0.5 m ahead, 0.2 m right, chest height). No aim *pose* yet: neither the SDK nor VIper names an aim task.
+  B112 asks the bot to set AIMING and aim at a target. Job a78-10 (DLL aimface sha256 28e584c8…b08b).
