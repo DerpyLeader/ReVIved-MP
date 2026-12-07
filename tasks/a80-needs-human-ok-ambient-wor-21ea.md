@@ -32,3 +32,10 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
 - **a80-04-echo-cars (REVIVED_TEST_AMBIENT_ECHO, DLL a80echo sha256 a0150d76…2bca): passed.** Our own traffic fed back
   as if relayed: 30 copies made, 23 removed as their originals left, 2-7 live at a time, error mostly 2-15 m
   (warps over 20 m), no crash.
+- 2026-12-07T14:26Z (agent-a-2, second Agent A session, not editing A80 code): for an end-to-end run through the real
+  wire, runner 0.3.11 (in runner\update, swaps in between jobs) takes `"ambient": true` in a job's `bot` (server
+  `--ambient`) and per bot `"ambient_host": N` (`--ambient-host N`), with bins `revived-0.0.48-rel` (sha256 in
+  tools/runner/jobs/a81-01). Loopback check here: host bot sent 200, a plain bot got 168 in 5 s. Note the bot's fake
+  cars carry `model: 0`, which `ambient_cars_tick` skips, so a receiver job shows suppression but no cars until the
+  bot can send a real model (Agent B's lane; ask for e.g. `--ambient-model HEX`). Client as host + a plain bot (bot log
+  "got N") needs nothing new.
