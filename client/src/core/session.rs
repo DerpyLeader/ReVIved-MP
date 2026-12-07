@@ -44,6 +44,8 @@ pub enum ToNet {
     Outfit(Vec<[u32; 2]>),
     /// A shot the local player fired (B103/A78).
     Shot { origin: [f64; 3], dir: [f32; 3], weapon: u32 },
+    /// B108/A79: the local player's shot hit `target`'s body for `damage` (shooter decides).
+    Hit { target: u8, damage: u16 },
     /// B99: we can host ambient sync (sent once per join when the `ambient` switch is on).
     AmbientOffer(bool),
     /// B99: our ambient entities, as the host (5 Hz).
@@ -129,6 +131,11 @@ fn side_of(cam: &Camera, world: [f64; 3]) -> f32 {
 pub struct Session {
     /// B105: local shots thrown away (not joined, out of the world, or over the per-tick cap).
     pub shots_dropped: u64,
+    /// B108: hits we reported, hits reported on us (and their damage), local hits thrown away.
+    pub hits_sent: u64,
+    pub hits_taken: u64,
+    pub damage_taken: u64,
+    pub hits_dropped: u64,
     outfit_sent: Vec<[u32; 2]>,
     outfit_sent_us: Option<u64>,
     pub phase: Phase,
@@ -168,6 +175,10 @@ impl Session {
     pub fn new() -> Self {
         Self {
             shots_dropped: 0,
+            hits_sent: 0,
+            hits_taken: 0,
+            damage_taken: 0,
+            hits_dropped: 0,
             phase: Phase::Connecting,
             player_id: None,
             refused: None,
@@ -246,6 +257,17 @@ impl Session {
                     }
                 }
                 None
+            }
+            FromNet::Event(Event::Hit { id, damage, .. }) => {
+                // B108: the server only delivers hits meant for us (target = us).
+                self.hits_taken += 1;
+                self.damage_taken += u64::from(damage);
+                if let Ok(mut q) = crate::game::REMOTE_HITS.lock() {
+                    if q.len() < MAX_REMOTE_HITS {
+                        q.push((id, damage));
+                    }
+                }
+                Some(format!("hit by #{id} for {damage}"))
             }
             FromNet::Event(Event::Leave { id }) => {
                 self.buffers.remove(&id);
@@ -357,6 +379,8 @@ impl Session {
         // and go out later as a burst from old positions. Sent below only when joined.
         let shots: Vec<([f64; 3], [f32; 3], u32)> =
             crate::game::LOCAL_SHOTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        // B108: hits too, for the same reason.
+        let hits: Vec<(u8, u16)> = crate::game::LOCAL_HITS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
         // The death camera isn't the gameplay camera, so in_world is false while the local player is
         // dead. Keep sending (others must see the death for as long as it lasts) and keep the
         // others' bodies (A74).
@@ -364,6 +388,7 @@ impl Session {
         let dead = local.is_some_and(|s| s.has(revived_proto::flags::DEAD));
         if !self.in_world && !dead {
             self.shots_dropped += shots.len() as u64;
+            self.hits_dropped += hits.len() as u64;
             self.views.clear();
             return out;
         }
@@ -371,6 +396,9 @@ impl Session {
         self.camera = game.camera();
         let joined = self.phase == Phase::Joined && self.local.is_some();
         self.shots_dropped += queue_shots(shots, joined, &mut out);
+        let before = out.len();
+        self.hits_dropped += queue_hits(hits, if joined { self.player_id } else { None }, &mut out);
+        self.hits_sent += (out.len() - before) as u64;
         if self.phase == Phase::Joined {
             if let Some(s) = self.local {
                 // A77: our outfit, when it changes and every 10 s (late joiners get it within 10 s).
@@ -469,6 +497,13 @@ impl Session {
         }
         if self.shots_dropped > 0 {
             let _ = write!(s, ", local shots dropped {}", self.shots_dropped);
+        }
+        if self.hits_sent + self.hits_taken + self.hits_dropped > 0 {
+            let _ = write!(
+                s,
+                ", hits sent {} taken {} (damage {}) dropped {}",
+                self.hits_sent, self.hits_taken, self.damage_taken, self.hits_dropped
+            );
         }
         if self.ambient.on {
             let a = &self.ambient;
@@ -575,6 +610,25 @@ fn queue_shots(shots: Vec<([f64; 3], [f32; 3], u32)>, send: bool, out: &mut Vec<
     let keep = n.min(MAX_SHOTS_PER_TICK);
     out.extend(shots.into_iter().take(keep).map(|(origin, dir, weapon)| ToNet::Shot { origin, dir, weapon }));
     (n - keep) as u64
+}
+
+/// B108: most hits sent per tick (the server allows 20/s, burst 30), and most kept for the game.
+pub const MAX_HITS_PER_TICK: usize = 16;
+const MAX_REMOTE_HITS: usize = 64;
+
+/// B108: queues `hits` as `ToNet::Hit` when joined as `me`, at most [`MAX_HITS_PER_TICK`]; hits on
+/// ourselves or with no damage are dropped. Returns how many were dropped.
+fn queue_hits(hits: Vec<(u8, u16)>, me: Option<u8>, out: &mut Vec<ToNet>) -> u64 {
+    let n = hits.len();
+    let Some(me) = me else { return n as u64 };
+    let before = out.len();
+    out.extend(
+        hits.into_iter()
+            .filter(|&(target, damage)| target != me && target != 0 && damage > 0)
+            .take(MAX_HITS_PER_TICK)
+            .map(|(target, damage)| ToNet::Hit { target, damage }),
+    );
+    (n - (out.len() - before)) as u64
 }
 
 #[cfg(test)]
@@ -718,6 +772,31 @@ mod tests {
         out.clear();
         assert_eq!(queue_shots(vec![shot; MAX_SHOTS_PER_TICK + 4], true, &mut out), 4, "backlog over the cap");
         assert_eq!(out.len(), MAX_SHOTS_PER_TICK);
+    }
+
+    #[test]
+    fn local_hits_go_out_only_when_joined_skip_self_and_are_capped() {
+        let mut out = Vec::new();
+        assert_eq!(queue_hits(vec![(2, 30); 3], None, &mut out), 3, "not joined: all dropped");
+        assert!(out.is_empty());
+        assert_eq!(queue_hits(vec![(2, 30), (1, 30), (3, 0), (0, 5), (4, 12)], Some(1), &mut out), 3, "self, zero damage, id 0");
+        assert_eq!(out, vec![ToNet::Hit { target: 2, damage: 30 }, ToNet::Hit { target: 4, damage: 12 }]);
+        out.clear();
+        assert_eq!(queue_hits(vec![(2, 1); MAX_HITS_PER_TICK + 5], Some(1), &mut out), 5, "backlog over the cap");
+        assert_eq!(out.len(), MAX_HITS_PER_TICK);
+    }
+
+    #[test]
+    fn hits_on_us_reach_the_game() {
+        let mut s = Session::new();
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![(2, "shooter".into())] });
+        crate::game::REMOTE_HITS.lock().unwrap().clear();
+        s.on_net(FromNet::Event(Event::Hit { id: 2, target: 1, damage: 40 }));
+        s.on_net(FromNet::Event(Event::Hit { id: 2, target: 1, damage: 25 }));
+        assert_eq!((s.hits_taken, s.damage_taken), (2, 65));
+        let q: Vec<(u8, u16)> = std::mem::take(&mut *crate::game::REMOTE_HITS.lock().unwrap());
+        assert_eq!(q, vec![(2, 40), (2, 25)]);
+        assert!(s.summary().contains("hits sent 0 taken 2 (damage 65) dropped 0"));
     }
 
     fn car(key: u16) -> AmbientEntity {

@@ -14,6 +14,9 @@
 //! entities it received (needs a server with `ambient = true` / `--ambient`).
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
 //! its heading every S seconds (Event::Shot from head height, slightly downward).
+//! `--hit-target NAME_OR_ID` (B108/A79): reports a hit on that player every `--hit-every S` seconds (default 1)
+//! for `--hit-damage N` (default 25, the game's health units; a full bar is ~200), as a shooter's client does.
+//! A number is a player id, anything else a name looked up in the roster. The bot logs hits reported on it.
 //! `--vehicle` (A70): in a car (seat 0, the driver) from `--drive-from` to `--drive-to` seconds after
 //! joining; HEX32 is the car's model (low 32 bits), 0 = any car the receiver has loaded. `--speed`:
 //! circle speed (default 1.5 m/s).
@@ -46,7 +49,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--vehicle-colours P,S,PE,W] [--ambient-host N]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -67,6 +70,8 @@ struct Args {
     outfit: Vec<[u32; 2]>,
     weapon: u32,
     shoot_every: Option<f64>,
+    /// B108: (target name or id, every s, damage).
+    hit: Option<(String, f64, u16)>,
     colours: Option<[u8; 4]>,
     ambient_host: u16,
 }
@@ -134,6 +139,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
     let (mut weapon, mut shoot_every) = (0u32, None);
+    let (mut hit_target, mut hit_every, mut hit_damage) = (None, 1.0f64, 25u16);
     let mut colours = None;
     let mut ambient_host = 0u16;
     let mut shape = Shape::Bot;
@@ -170,6 +176,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--weapon" => weapon = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--weapon: {v:?} is not hex"))?,
             "--shoot-every" => shoot_every = Some(v.parse::<f64>().map_err(|_| format!("--shoot-every: {v:?} is not a number"))?.max(0.1)),
+            "--hit-target" => hit_target = Some(v),
+            "--hit-every" => hit_every = v.parse::<f64>().map_err(|_| format!("--hit-every: {v:?} is not a number"))?.max(0.05),
+            "--hit-damage" => hit_damage = v.parse().map_err(|_| format!("--hit-damage: {v:?} is not 0-65535"))?,
             "--vehicle-colours" => colours = Some(parse_colours(&v)?),
             "--ambient-host" => ambient_host = v.parse().map_err(|_| format!("--ambient-host: {v:?} is not a count"))?,
             "--outfit" => {
@@ -211,7 +220,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, colours, ambient_host })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host })
 }
 
 /// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s.
@@ -419,6 +428,10 @@ fn main() -> ExitCode {
     let mut next_status = 5_000_000u64;
     let mut next_outfit = 0u64;
     let (mut next_shot, mut shots) = (0u64, 0u64);
+    // B108: the roster (id -> name) to find --hit-target, hits sent and hits taken (count, damage).
+    let mut roster: std::collections::HashMap<u8, String> = std::collections::HashMap::new();
+    let (mut next_hit, mut hits_sent, mut hits_taken, mut damage_taken) = (0u64, 0u64, 0u64, 0u64);
+    let mut hit_missing_logged = false;
     // B99: ambient host id (0 = nobody), our reports, and what we received.
     let (mut ambient_host, mut next_ambient, mut ambient_sent, mut ambient_got) = (0u8, 0u64, 0u64, 0u64);
     let mut snaps = 0u64;
@@ -476,6 +489,7 @@ fn main() -> ExitCode {
                 LinkEvent::Joined { player_id, players } => {
                     joined_at = Some(now_us());
                     log(format!("joined as #{player_id}; already in: {players:?}"));
+                    roster = players.iter().cloned().collect();
                     if let Some(text) = &args.chat {
                         link.send_event(Event::Chat { id: 0, text: text.clone() });
                     }
@@ -503,7 +517,23 @@ fn main() -> ExitCode {
                     ambient_host = id;
                     log(format!("ambient host is #{id}{}", if Some(id) == link.player_id() { " (us)" } else { "" }));
                 }
-                LinkEvent::Event(ev) => log(format!("event: {ev:?}")),
+                LinkEvent::Event(Event::Hit { id, damage, .. }) => {
+                    hits_taken += 1;
+                    damage_taken += u64::from(damage);
+                    log(format!("hit by #{id} for {damage} (taken {hits_taken}, damage {damage_taken})"));
+                }
+                LinkEvent::Event(ev) => {
+                    match &ev {
+                        Event::Join { id, name } => {
+                            roster.insert(*id, name.clone());
+                        }
+                        Event::Leave { id } => {
+                            roster.remove(id);
+                        }
+                        _ => {}
+                    }
+                    log(format!("event: {ev:?}"))
+                }
                 LinkEvent::Ambient { entities, .. } => ambient_got += entities.len() as u64,
                 LinkEvent::Closed => {
                     log("server closed the session or went silent".into());
@@ -530,6 +560,22 @@ fn main() -> ExitCode {
                         let dir = [-h.sin() * 0.995, h.cos() * 0.995, -0.1];
                         link.send_event(Event::Shot { id: 0, origin, dir, weapon: args.weapon });
                         shots += 1;
+                    }
+                }
+                if let Some((target, every, damage)) = &args.hit {
+                    if t >= next_hit {
+                        next_hit = t + (every * 1e6) as u64;
+                        match hit_target(target, &roster, link.player_id()) {
+                            Some(id) => {
+                                link.send_event(Event::Hit { id: 0, target: id, damage: *damage });
+                                hits_sent += 1;
+                            }
+                            None if !hit_missing_logged => {
+                                hit_missing_logged = true;
+                                log(format!("--hit-target {target:?}: not in the roster (yet)"));
+                            }
+                            None => {}
+                        }
                     }
                 }
                 if let Some((m, from, to)) = args.vehicle {
@@ -574,7 +620,7 @@ fn main() -> ExitCode {
                 let age = std::mem::take(&mut worst_age_ms);
                 let rtt = link.clock().best().map(|s| format!("{:.1} ms", s.rtt_us as f64 / 1000.0)).unwrap_or("-".into());
                 log(format!(
-                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent, ambient host #{ambient_host} sent {ambient_sent} got {ambient_got}",
+                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent, hits sent {hits_sent} taken {hits_taken} (damage {damage_taken}), ambient host #{ambient_host} sent {ambient_sent} got {ambient_got}",
                     s.pos[0],
                     s.pos[1],
                     s.pos[2],
@@ -589,6 +635,15 @@ fn main() -> ExitCode {
     code
 }
 
+/// B108: `--hit-target` as a player id (a number) or a name in the roster; never ourselves.
+fn hit_target(target: &str, roster: &std::collections::HashMap<u8, String>, me: Option<u8>) -> Option<u8> {
+    let id = match target.parse::<u8>() {
+        Ok(id) => Some(id),
+        Err(_) => roster.iter().filter(|(_, n)| n.as_str() == target).map(|(&id, _)| id).min(),
+    };
+    id.filter(|&id| id != 0 && Some(id) != me)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,6 +653,19 @@ mod tests {
         let mut s = PlayerState { pos: [10.0, 0.0, 0.0], vel, ..Default::default() };
         s.set_vehicle(Some(VehicleState { model: 7, seat: 0, pos: s.pos, rot: [0.0, 0.0, 0.0, 1.0], vel, ..Default::default() }));
         s
+    }
+
+    #[test]
+    fn hit_target_takes_an_id_or_a_roster_name_but_never_us() {
+        let roster: std::collections::HashMap<u8, String> = [(2, "alice".to_string()), (3, "bot2".to_string())].into();
+        assert_eq!(hit_target("alice", &roster, Some(1)), Some(2));
+        assert_eq!(hit_target("3", &roster, Some(1)), Some(3));
+        assert_eq!(hit_target("9", &roster, Some(1)), Some(9), "an id needn't be in the roster");
+        assert_eq!(hit_target("nobody", &roster, Some(1)), None);
+        assert_eq!(hit_target("1", &roster, Some(1)), None, "not ourselves");
+        assert_eq!(hit_target("0", &roster, Some(1)), None);
+        let a = parse_args(&["--hit-target".into(), "alice".into(), "--hit-damage".into(), "40".into()]).unwrap();
+        assert_eq!(a.hit, Some(("alice".to_string(), 1.0, 40)));
     }
 
     #[test]
