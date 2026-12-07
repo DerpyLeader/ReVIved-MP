@@ -280,6 +280,11 @@ fn translated_lock(base: usize, site: viper_rt::layout::Site) -> bool {
         && thunk[16] == 0xc3
 }
 
+fn any_thread() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_ANY_THREAD").is_ok_and(|v| v == "1"))
+}
+
 /// Why callbacks didn't tick: another thread than HOME, WORLD busy, DESIRED busy; and ticks run.
 static SKIP_THREAD: AtomicU64 = AtomicU64::new(0);
 static SKIP_WORLD: AtomicU64 = AtomicU64::new(0);
@@ -289,9 +294,13 @@ static TICKS: AtomicU64 = AtomicU64::new(0);
 unsafe extern "C" fn callback(_: *mut hook::Regs) {
     CALLS.fetch_add(1, Relaxed);
     let tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+    // The game runs this per-frame function on whichever worker is free: pinned to the first thread, the
+    // world ticked on ~1 frame in 5 (a87-01: 80% skip_thread). REVIVED_ANY_THREAD=1 ticks on every call;
+    // the WORLD lock still keeps one tick at a time.
     if HOME
         .compare_exchange(0, tid, Relaxed, Relaxed)
         .is_err_and(|v| v != tid)
+        && !any_thread()
     {
         SKIP_THREAD.fetch_add(1, Relaxed);
         return;
