@@ -43,4 +43,11 @@ SHA-256 `ccf4a62de7ab0e511896813b40a661e197ac57725488f96788cdf71298bd552f`) is q
   (131 -> 130, slot 86 gone). So VIper's "ADD" hash removes; the SDK's name (REMOVE_VEHICLE_RECIPE) is right.
 - The local player ended up in the spawned car (own=true): the cpt3 spawn point is the car's spot.
 
-### a86-02 (queued): the SDK's ADD `0xF8D9720AB9633C40`, a slot-2 item, on the nearest parked car (not ours).
+### a86-02 (13:31Z): the SDK's ADD `0xF8D9720AB9633C40` on a parked car
+- Parked car d1978a5c (not ours): installed 0, 162 allowed in 12 slots; the save's own car bc7992d1 also installed 0.
+- **Every car reads tint 255,0,143 before a write**, parked or spawned: the tint looks like an unused/default
+  material parameter, not the body colour.
+- `0xF8D9…` with slot-2 item `1448f05f`: not installed, allowed list unchanged (162).
+- So neither VIper's installed-items reader nor the tint shows a car's paint. Real paint lives elsewhere.
+
+### a86-03 (queued): dump each nearby car's shader parameters (+0..0x200, f32) to diff same-model cars.

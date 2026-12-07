@@ -697,6 +697,9 @@ impl World {
             }
             if self.paint.on() {
                 self.paint.tick(local);
+                if self.menu.log.is_none() && !self.paint.log.is_empty() {
+                    self.menu.log = Some(self.paint.log.remove(0));
+                }
             }
             let pct = if max > 0.0 { (h / max * 100.0).clamp(0.0, 100.0).round() as u16 } else { 0 };
             super::LOCAL_MODEL.store(unsafe { engine::model_of(local) }, Relaxed);

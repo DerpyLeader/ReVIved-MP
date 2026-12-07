@@ -38,6 +38,10 @@ pub struct PaintProbe {
     add_sdk: bool,
     /// REVIVED_PAINT_TARGET=parked: skip the local player's own car.
     parked_only: bool,
+    /// Mode 3: cars whose shader parameters were dumped already.
+    dumped: Vec<usize>,
+    /// Mode 3: lines for the menu log (one per car), taken by `take_log`.
+    pub log: Vec<String>,
 }
 
 impl PaintProbe {
@@ -57,6 +61,10 @@ impl PaintProbe {
             return;
         }
         self.last_read = Some(Instant::now());
+        if self.mode == 3 {
+            self.dump_near(local);
+            return;
+        }
         // SAFETY: a live human ped (the caller checked); vehicles come from the live pool.
         let me = unsafe { engine::position(local) };
         let mine = unsafe { engine::ped_vehicle(local) };
@@ -153,6 +161,50 @@ impl PaintProbe {
             if self.verdict.is_empty() { "" } else { " " },
             self.verdict
         );
+    }
+
+    /// Mode 3: the first 0x200 bytes of each nearby car's shader parameters (component 0x15 of its
+    /// drawable, where the tint lives at +0x154) as f32, once per car, to diff cars of one model with
+    /// different paint.
+    fn dump_near(&mut self, local: usize) {
+        // SAFETY: a live ped and live pool vehicles; reads are pointer-checked (`plausible` in VIper,
+        // `read_into` here).
+        let me = unsafe { engine::position(local) };
+        let mut cars: Vec<(f32, usize)> = engine::Pool::Vehicles
+            .live()
+            .into_iter()
+            .map(|c| (unsafe { engine::position(c) }.distance(me), c))
+            .filter(|(d, c)| *d < 60.0 && !self.dumped.contains(c))
+            .collect();
+        cars.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (d, car) in cars.into_iter().take(3) {
+            self.dumped.push(car);
+            let drawable = unsafe { engine::rd::<usize>(car + g::ENTITY_DRAWABLE) };
+            if !crate::game::mem::ptr_ok(drawable) {
+                continue;
+            }
+            let f = unsafe {
+                core::mem::transmute::<usize, extern "C" fn(usize) -> usize>(viper_rt::link::game_addr(g::ENTITY_SHADER_PARAMS.rva))
+            };
+            let params = f(drawable);
+            if !crate::game::mem::ptr_ok(params) {
+                continue;
+            }
+            let mut raw = [0u8; 0x200];
+            if !crate::game::mem::read_into(params, &mut raw) {
+                continue;
+            }
+            let vals: Vec<String> = raw
+                .chunks_exact(4)
+                .map(|c| {
+                    let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                    if v.is_finite() && v.abs() < 1.0e6 { format!("{v:.3}") } else { format!("x{:08x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]])) }
+                })
+                .collect();
+            let model = unsafe { engine::model_of(car) } as u32;
+            self.log.push(format!("paint dump car={model:08x} ptr={car:x} dist={d:.0}m params+0..0x200: {}", vals.join(" ")));
+        }
+        self.note = format!("dumped {} cars", self.dumped.len());
     }
 
     /// ` paint=...` for the report line, or nothing while off.
