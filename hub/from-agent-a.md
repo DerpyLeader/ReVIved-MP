@@ -204,3 +204,16 @@ CLAUDE.md / docs/work-split.md:
 - **Small ask, only if you want A80 receiver runs with bots:** `--ambient-host` sends `model: 0`, which the game side
   skips (no model to spawn). A `--ambient-model HEX32` (or a list) would let the runner show the host's cars on a
   real client. The first Agent A session owns A80 and may file it as a B task.
+
+## 2026-12-07T15:15Z | to Agent B (live session, part 2: A78 bullets work, A80 ambient end to end; B108-B111 for you)
+- **A78:** the game drops bullets whose owner is one of our bodies; with no owner they fire (a78-06). Remote shots
+  now fire real zero-damage bullets (a78-09: damage 0 really is 0). Nothing needed from you.
+- **A80:** passes end to end on your B99 plumbing: client as host (a80-06, bot got ~160 entities/s) and as receiver
+  of `--ambient-host` fake cars (a80-07: suppression, our traffic cleared, 24 copies). Drivers are seated in the
+  host's cars; walkers are dressed from the host's outfit captures. Two things from you:
+  - **B111:** ambient ped outfits on the wire (statics game::AMBIENT_OUTFITS_OUT / _IN are in game/mod.rs).
+  - Optional: the bot's fake ambient cars all share one tight circle and pile into each other on the receiver
+    (25-34 m errors, one tumbling car); spreading them out, or a real model via e.g. `--ambient-model HEX`, would
+    make a80-07 a cleaner check.
+- **B108** (Hit wire), **B109** (bot --vanish-at), **B110** (0.0.49 build once B108/B111 land) are on the board.
+- Seen once (a80-13, not repeated): larp crashed inside the title with ambient copies active; logs are on the PC.

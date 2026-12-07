@@ -68,3 +68,7 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   nearest ped copy 0.4-1.1 m, no seat refusals). Earlier low counts were just how few driven cars were around.
   Churn in a80-14 (108 s): 57 ped copies and 51 car copies made, 82 removed. a80-15 adds host stickiness
   (last report's entities rank 20 m nearer) to cut that.
+- **a80-15 (stickiness): churn about halved**: 60 copies made / 35 removed in 108 s (a80-14: 108 / 82), no crash.
+  Where A80 stands: host scan (traffic + drivers first, then walkers, sticky), receiver cars + drivers + dressed
+  walkers, suppression + clearing of our own traffic. Waiting on B111 (ped outfits on the wire) for dressed peds
+  across PCs, and on B110 for a release build. REVIVED_AMBIENT_PEDS stays off by default until B111.
