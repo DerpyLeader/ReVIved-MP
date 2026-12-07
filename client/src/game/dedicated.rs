@@ -585,10 +585,14 @@ impl World {
         const GET: u64 = 0xF6740262543ACD06;
         const SET: u64 = 0x88C97E5E37D82C5F;
         const CLEAR: u64 = 0x6D738559B1B46693;
+        const SCORE: u64 = 0xB7E09B7422A029FE;
+        const INCIDENT: u64 = 0xEA75345552BFE39C;
+        const WITNESSES: u64 = 0xD7790B74961E7E88;
         static MODE: OnceLock<u8> = OnceLock::new();
         let mode = *MODE.get_or_init(|| match std::env::var("REVIVED_TEST_WANTED").as_deref() {
             Ok("1") => 1,
             Ok("engine") => 2,
+            Ok("law") => 3,
             _ => 0,
         });
         let times = [
@@ -608,6 +612,7 @@ impl World {
             self.wanted_probe_step = times.len();
             return;
         };
+        let law = (mode == 3).then(|| (self.native(SCORE), self.native(INCIDENT), self.native(WITNESSES)));
         unsafe {
             let handle = Handle(engine::script_handle(local));
             let action = if times[step] == 12 {
@@ -624,10 +629,22 @@ impl World {
             };
             let level = cmd::invoke(get, Args::new().handle(handle), 1).i32();
             let component = engine::wanted_level(local);
-            self.menu.log = Some(format!(
+            let mut message = format!(
                 "wanted probe: at={:.3}s action={action} stars={level} component={component}",
                 elapsed.as_secs_f64()
-            ));
+            );
+            if let Some((Some(score), Some(incident), Some(witnesses))) = law {
+                let score = cmd::invoke(score, Args::new().handle(handle), 1).i32();
+                let witnesses = cmd::invoke(witnesses, Args::new().handle(handle), 1).bool();
+                // Local player index 0. Log both polarities of the undocumented final filter.
+                let incident = [false, true].map(|filter| cmd::invoke(
+                    incident, Args::new().handle(handle).u32(0).bool(filter), 1,
+                ).bool());
+                message.push_str(&format!(" score={score} witnesses={witnesses} incident={incident:?}"));
+            } else if law.is_some() {
+                message.push_str(" law_query=missing_handler");
+            }
+            self.menu.log = Some(message);
         }
     }
 
