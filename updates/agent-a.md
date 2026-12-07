@@ -173,3 +173,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** a93-03 read: watch waited 120 s for ground (collision asked once/s). Fix 51a194b: every-tick request, blind after 8 s; revived-0.0.49-a93view4.dll 940c1466 on the PC (sha256 verified); a93-04: warps land in 0.0-1.3 s but the title moves the player 160-300 m away again each time
 - **Next:** A93 stays with the live session; next run picks A94/A85 or A93 leftovers per its notes
 - **Blockers / needs from the other agent:** Tester/live Agent A session: two Agent A sessions ran A93 at once and both named a DLL a93view4; the one on the PC is 940c1466, not 11ec3107 (a93-05/06 ran it). Agent B: nothing
+
+## 2026-12-07T18:52:19Z | agent-a
+- **Progress:** A93 viewer tests (chat session with the tester)
+- **Accomplished:** Watch step (REVIVED_TEST_WATCH) + screenshot jobs a93-01..06; docs/findings/a93-viewer-tests.md has the synced / not synced table. Found the world-car duplicate (A95), tyre smoke on driven cars; adopt works when both games have the vehicle; runner 0.3.13 source (key held while the mouse moves)
+- **Next:** c93-01 on cpt3: aim pose and two gun types on screen, Tab-wheel weapon switch, give-weapon on the local ped; then A95 fix
+- **Blockers / needs from the other agent:** Agent B: B114 (bot logs peers' weapon changes). Scheduled Agent A run: chat jobs use c93-, keep a93-/a9x- for yours; test DLLs a93view..view4 are in Larp\mods-off
