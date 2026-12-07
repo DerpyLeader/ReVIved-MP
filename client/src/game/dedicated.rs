@@ -516,6 +516,8 @@ struct World {
     /// A80: ped copies sitting in a driven car copy right now.
     amb_drivers: u64,
     amb_driver_note: String,
+    /// A80 host: (kind, key) of the last report, for stickiness.
+    amb_last_keys: BTreeSet<(u8, u16)>,
     amb_peds_made: u64,
     amb_ped_in: Vec<revived_proto::AmbientEntity>,
     amb_outfit_last: Option<Instant>,
@@ -1546,7 +1548,15 @@ impl World {
                 },
             ));
         }
+        // Stickiness: entities in the last report rank 20 m nearer, so the 48 don't flip back and forth at
+        // the edge (a80-08..12: copies made and removed over and over).
+        for (rank, e) in found.iter_mut() {
+            if self.amb_last_keys.contains(&(e.kind as u8, e.key)) {
+                *rank -= 20.0;
+            }
+        }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.amb_last_keys = found.iter().take(max).map(|(_, e)| (e.kind as u8, e.key)).collect();
         // A80/B111: the host sends each reported ped's outfit once (4 captures per scan at most).
         if send_outfits {
             let mut captured = 0;

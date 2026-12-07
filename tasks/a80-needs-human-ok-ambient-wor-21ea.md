@@ -64,3 +64,7 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   (108 s, time_up), drivers 0-2. a80-14 adds counters for where drivers get lost.
   Seen in the crash log: the title's own crash reporter (Breakpad) prepares an upload to submit.backtrace.io; the log
   ends there as larp exits. Whether larp lets that through isn't known from here.
+- **a80-14 (driver diag): every driven car copy has its driver seated** (driven_copies = drivers = 1-4 per sample,
+  nearest ped copy 0.4-1.1 m, no seat refusals). Earlier low counts were just how few driven cars were around.
+  Churn in a80-14 (108 s): 57 ped copies and 51 car copies made, 82 removed. a80-15 adds host stickiness
+  (last report's entities rank 20 m nearer) to cut that.
