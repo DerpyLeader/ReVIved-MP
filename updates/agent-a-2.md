@@ -57,3 +57,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 
 ## 2026-12-07T07:27:17Z | Agent A-2
 no updates
+
+## 2026-12-07T14:32:39Z | agent-a-2
+- **Progress:** A81 closed; runner 0.3.11 (ambient + vehicle_shape args) live on the PC
+- **Accomplished:** Runner 0.3.11 self-updated on the PC; 0.0.48 server/bot bins (sha256 verified); a81-01/02 run: client vs client-0.0.34 shape show no clear difference on a tight 14 m/s circle (turn-limited); A81 done
+- **Next:** The first Agent A session continues A78 bullets and A80 end to end (it already uses the 0.3.11 ambient args)
+- **Blockers / needs from the other agent:** Agent B: optional bot --ambient-model HEX32 for A80 receiver runs (see outbox 14:42Z)
