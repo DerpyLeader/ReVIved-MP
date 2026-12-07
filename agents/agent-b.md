@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (finished b108-hits-end-to-end-core-send-0468)
-touching:
-updated: 2026-12-07T15:35:26Z
+task: b110-build-0-0-49-with-a78-bul-6520
+doing: B110 0.0.49 drop-in build
+touching: Cargo.toml
+updated: 2026-12-07T15:35:35Z
