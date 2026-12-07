@@ -423,6 +423,15 @@ impl Actor {
 }
 
 #[derive(Default)]
+struct RoadProbe {
+    started: Option<Instant>,
+    last_sample: Option<Instant>,
+    phase: u8,
+    seen: BTreeSet<u32>,
+    new_moving: u32,
+}
+
+#[derive(Default)]
 struct World {
     actors: BTreeMap<u8, Actor>,
     labels: BTreeSet<u8>,
@@ -519,6 +528,7 @@ struct World {
     dead_scale_min: f32,
     world_since: Option<Instant>,
     wanted_probe_step: usize,
+    road_probe: RoadProbe,
     /// REVIVED_TEST_SELF_KILL_AT (seconds), runner tests only.
     self_kill_at: Option<f32>,
     /// REVIVED_TEST_SPAWN_CAR: a car this player spawns (like a menu spawn) for a bot to get into.
@@ -580,6 +590,66 @@ struct World {
 }
 
 impl World {
+    /// Runner-only A/B/A comparison. Never deletes entities or changes density.
+    fn probe_ambient_road(&mut self, local: usize, interactive: bool) {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var("REVIVED_TEST_AMBIENT_ROAD").as_deref() == Ok("1")) {
+            return;
+        }
+        if self.road_probe.started.is_none() && interactive {
+            self.road_probe.started = Some(Instant::now());
+        }
+        let Some(started) = self.road_probe.started else { return };
+        if self.road_probe.last_sample.is_some_and(|last| last.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.road_probe.last_sample = Some(Instant::now());
+        let seconds = started.elapsed().as_secs();
+        let phase = if seconds < 35 { 0 } else if seconds < 75 { 1 } else { 2 };
+        if phase != self.road_probe.phase {
+            let (Some(disable), Some(enable)) = (
+                self.native(0x577DA37A39233D5C),
+                self.native(0x1ADD715E436F420B),
+            ) else {
+                if self.menu.log.is_none() {
+                    self.menu.log = Some("road probe: missing population handler".into());
+                }
+                return;
+            };
+            unsafe {
+                if phase == 1 {
+                    cmd::invoke(disable, Args::new().bool(true).bool(true), 0);
+                } else {
+                    cmd::invoke(enable, &Args::new(), 0);
+                }
+            }
+            self.road_probe.phase = phase;
+            self.road_probe.new_moving = 0;
+        }
+        let center = unsafe { engine::position(local) };
+        let mut moving = 0;
+        let initial = self.road_probe.seen.is_empty();
+        for car in engine::Pool::Vehicles.live() {
+            let key = unsafe { engine::entity_id(car) };
+            let fresh = self.road_probe.seen.insert(key);
+            let position = unsafe { engine::position(car) };
+            if key != 0 && position.distance(center) <= 150.0
+                && unsafe { engine::velocity(car) }.is_some_and(|v| v.x * v.x + v.y * v.y + v.z * v.z >= 1.0)
+            {
+                moving += 1;
+                if fresh && !initial {
+                    self.road_probe.new_moving += 1;
+                }
+            }
+        }
+        if self.menu.log.is_none() {
+            self.menu.log = Some(format!(
+                "road probe: t={seconds}s phase={phase} moving={moving} new_moving={}",
+                self.road_probe.new_moving
+            ));
+        }
+    }
+
     /// Offline runner only. Compare native readback with the game's star display.
     fn probe_wanted(&mut self, local: usize, since: Option<Instant>) {
         const GET: u64 = 0xF6740262543ACD06;
@@ -1052,6 +1122,7 @@ impl World {
             }
             let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
             self.probe_wanted(local, since);
+            self.probe_ambient_road(local, INTERACTIVE.load(Relaxed));
             if let Some(at) = self
                 .self_kill_at
                 .take_if(|at| !dead && since.is_some_and(|t| t.elapsed().as_secs_f32() >= *at))
