@@ -234,6 +234,7 @@ pub fn install(base: usize) -> Result<(), String> {
             }),
             paint: paint::PaintProbe::from_env(),
             test_suppress: std::env::var("REVIVED_TEST_SUPPRESS").is_ok_and(|v| v == "1"),
+            test_ambient_echo: std::env::var("REVIVED_TEST_AMBIENT_ECHO").is_ok_and(|v| v == "1"),
             test_ambient_scan: std::env::var("REVIVED_TEST_AMBIENT_SCAN").is_ok_and(|v| v == "1"),
             test_damage_body: std::env::var("REVIVED_TEST_DAMAGE_BODY").ok().and_then(|v| {
                 let (d, e) = v.split_once(',')?;
@@ -500,6 +501,14 @@ struct World {
     suppressed: bool,
     /// REVIVED_TEST_SUPPRESS=1 (runner tests only): suppress as if another player hosted.
     test_suppress: bool,
+    /// A80 receiver: the host's traffic cars here, by key (car, the newest state, when last relayed).
+    amb_cars: BTreeMap<u16, (Car, revived_proto::AmbientEntity, Instant)>,
+    amb_made: u64,
+    amb_gone: u64,
+    amb_err_max: f32,
+    /// REVIVED_TEST_AMBIENT_ECHO=1 (runner tests only): feed our own traffic scan back in, as if a host
+    /// had sent it, so copies follow the real cars (offset 6 m to the side).
+    test_ambient_echo: bool,
     /// A80: host reports made / entities in them, and what the last scan saw.
     ambient_reports: u64,
     ambient_reported: u64,
@@ -507,6 +516,7 @@ struct World {
     /// REVIVED_TEST_AMBIENT_SCAN=1 (runner tests only): scan every 5 s without a session.
     test_ambient_scan: bool,
     ambient_scan_last: Option<Instant>,
+    ambient_echo_last: Option<Instant>,
     /// A86: paint discovery probe (REVIVED_PAINT_PROBE, off by default).
     paint: paint::PaintProbe,
 }
@@ -749,6 +759,19 @@ impl World {
                     }
                 }
                 self.suppressed = false;
+            }
+            self.ambient_cars_tick(suppress);
+            if self.test_ambient_echo && self.ambient_echo_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(200)) {
+                self.ambient_echo_last = Some(Instant::now());
+                let mut echo = self.ambient_scan(48);
+                for e in echo.iter_mut() {
+                    // 6 m to the car's right, so copy and original don't collide.
+                    let (sz, cw) = (e.rot[2], e.rot[3]);
+                    let h = 2.0 * sz.atan2(cw);
+                    e.pos[0] += (h.cos() * 6.0) as f64;
+                    e.pos[1] += (h.sin() * 6.0) as f64;
+                }
+                ambient_apply(&echo);
             }
             if self.test_ambient_scan && self.ambient_scan_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 self.ambient_scan_last = Some(Instant::now());
@@ -1401,6 +1424,7 @@ impl World {
             .chain(self.cars.values().map(|c| c.ptr))
             .chain(self.parked.iter().map(|c| c.ptr))
             .chain(self.test_cars.iter().map(|c| c.ptr))
+            .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
             .chain(std::iter::once(local))
             .chain(mine_car)
             .collect();
@@ -1474,6 +1498,90 @@ impl World {
         self.ambient_seen = format!("cars={cars} peds={peds} moving={moving} driven={} parked_skipped={parked_skipped}", driven.len());
         found.into_iter().take(max).map(|(_, e)| e).collect()
     }
+
+    /// A80 receiver, vehicles: spawn a car for each relayed traffic entry (at most 24), steer it to the
+    /// host's transform with the host's velocity (as A70's drive_car), and remove it ~1.5 s after the
+    /// host stops sending it. Only while another player hosts (or the echo test runs).
+    fn ambient_cars_tick(&mut self, suppress: bool) {
+        use revived_proto::AmbientKind;
+        let incoming: Vec<revived_proto::AmbientEntity> = AMBIENT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        let active = suppress || self.test_ambient_echo;
+        let now = Instant::now();
+        if active {
+            for e in incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle) {
+                if let Some(slot) = self.amb_cars.get_mut(&e.key) {
+                    slot.1 = e;
+                    slot.2 = now;
+                    continue;
+                }
+                if self.amb_cars.len() >= 24 || e.model == 0 {
+                    continue;
+                }
+                let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                let req_id = 200 + (e.key % 50) as u8;
+                let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
+                if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
+                    let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
+                    self.models.done(req_id);
+                    let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    self.amb_cars.insert(e.key, (car, e, now));
+                    self.amb_made += 1;
+                }
+            }
+        }
+        // Gone: not relayed for 1.5 s, removed by the game, or ambient sync no longer applies here.
+        let stale: Vec<u16> = self
+            .amb_cars
+            .iter()
+            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_millis(1500))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some((car, _, _)) = self.amb_cars.remove(&k) {
+                car.remove();
+                self.amb_gone += 1;
+            }
+        }
+        let n_spin = self.native(N_SET_ENTITY_ANGULAR_VELOCITY);
+        let mut err_max = self.amb_err_max;
+        for (car, e, _) in self.amb_cars.values_mut() {
+            car.params_cleanup();
+            unsafe {
+                if !car.awake {
+                    car.awake = engine::add_entity_to_world_and_wake(car.ptr);
+                    if !car.awake && car.born.elapsed() < Duration::from_secs(3) {
+                        continue;
+                    }
+                }
+                let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+                let heading = quat_heading(e.rot);
+                let cur = engine::position(car.ptr);
+                let err = cur.distance(at);
+                err_max = err_max.max(err);
+                if err > 20.0 {
+                    engine::set_entity_position(car.ptr, at, true);
+                    engine::set_entity_heading(car.ptr, heading);
+                    continue;
+                }
+                engine::set_velocity(
+                    car.ptr,
+                    Vec3::new(e.vel[0] + (at.x - cur.x) * 2.0, e.vel[1] + (at.y - cur.y) * 2.0, e.vel[2] + (at.z - cur.z).clamp(-2.0, 2.0)),
+                );
+                let mut herr = heading - engine::heading(car.ptr);
+                while herr > std::f32::consts::PI { herr -= std::f32::consts::TAU; }
+                while herr < -std::f32::consts::PI { herr += std::f32::consts::TAU; }
+                match n_spin {
+                    Some(f) if herr.abs() < 0.6 => {
+                        cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(car.ptr))).vec3(Vec3::new(0.0, 0.0, (herr * 4.0).clamp(-4.0, 4.0))), 0);
+                    }
+                    _ => {
+                        engine::set_entity_heading(car.ptr, heading);
+                    }
+                }
+            }
+        }
+        self.amb_err_max = err_max;
+    }
 }
 
 pub fn report() -> String {
@@ -1482,9 +1590,10 @@ pub fn report() -> String {
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
+    let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} amb_cars={} amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.amb_cars.len(), w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -1960,6 +2069,17 @@ const N_SET_VEHICLE_DENSITY_MULTIPLIER: u64 = 0x03D8_4ECC_9F9C_8B14;
 
 /// A80: the ambient host (player id, 0 = none) and whether it's us, set by `RealGame::ambient_host`.
 static AMBIENT_HOST: AtomicU32 = AtomicU32::new(0);
+
+/// A80: relayed ambient entities waiting for the game tick (filled by `RealGame::ambient_apply`).
+static AMBIENT_IN: Mutex<Vec<revived_proto::AmbientEntity>> = Mutex::new(Vec::new());
+
+pub fn ambient_apply(entities: &[revived_proto::AmbientEntity]) {
+    if let Ok(mut q) = AMBIENT_IN.lock() {
+        if q.len() < 256 {
+            q.extend_from_slice(entities);
+        }
+    }
+}
 
 pub fn set_ambient_host(host: u8, is_me: bool) {
     AMBIENT_HOST.store(host as u32 | if is_me { 0x100 } else { 0 }, Relaxed);
