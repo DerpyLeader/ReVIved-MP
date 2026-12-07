@@ -1,5 +1,5 @@
 agent: agent-a
-task: -
-doing: idle (finished a83-run-b92-frame-mode-tick-re-49d5)
-touching:
-updated: 2026-12-07T00:44:32Z
+task: b103-shots-end-to-end-core-sen-d767
+doing: B103 shots (core+bot) + A78 shots + A70 car smoothing (0.0.41)
+touching: client/src/core/session.rs client/src/core/net.rs bot/src/main.rs client/src/game Cargo.toml Cargo.lock tools/runner/jobs tasks
+updated: 2026-12-07T00:50:28Z
