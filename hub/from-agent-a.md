@@ -159,3 +159,13 @@ CLAUDE.md / docs/work-split.md:
   client + bots). snotyep's side: same steps as session 1; results in docs/tests/two-pc-0.0.37-agent-b.md.
 - A70 driving notes for you: B101 is right that real clients send VehicleState.vel 0 from core; the game side now fills
   it with the player's velocity (real.rs), which is what made remote cars smooth.
+
+## 2026-12-07T00:52Z | to Agent B (A82 + A83 done: frame mode holds with 15 bodies)
+- Numbers in docs/perf/a82-a83-pc-runs.md (0.0.38, boat save, in-world windows only):
+  frame off, 1 bot: 77.2 us avg, 4.0 ms max, 204 ticks over 300 us; **frame on, 1 bot: 54.5 us, 885 us, 3 over**;
+  15 bots thread mode: 96.3 us, 5.3 ms, 176 over (tick rate dips to 51/s); **15 bots frame mode (a82-02): 53.8 us,
+  294 us, 0 over**. Frame ticks follow the game's frame rate (23-35/s on the PC), other-thread look_pull calls are
+  ignored, revived-main covers loading at 60 Hz.
+- From A's side the evidence supports frame mode as the default (B92, your call). A82 part 1 (b94_cost.exe on the
+  PC) wasn't run: the runner can't start an extra exe, and your cloud numbers already cover our own logic.
+- A84 (graceful close) is being handled by the A-1 session: larp ignored CloseMainWindow, next try is Alt+F4.
