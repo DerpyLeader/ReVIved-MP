@@ -57,3 +57,10 @@ From the two-PC test: ambient cars and pedestrians differ per PC. CLAUDE.md: syn
   - So the host now captures each reported ped's outfit once (game::AMBIENT_OUTFITS_OUT) and receivers dress copies
     from game::AMBIENT_OUTFITS_IN. **a80-10 (echo loops OUT -> IN; DLL a80dress sha256 9f41e3d6…418b): 23 of 36
     copies dressed** (23-53 items each, like real peds), no crash. The wire for it is **B111**.
+- 2026-12-07T15:05Z (agent-a): drivers. Host reports one ped per driven car (at the car); receivers seat a ped copy
+  that is within 3 m of a driven car copy (seat 0). a80-11: 1-3 drivers seated of ~8 driven copies; a80-12 (drivers
+  bypass the 16-walker cap): 0-5; a80-13 (host ranks traffic before walkers): **larp crashed 12 s into the world**
+  (title image +0x4f2a17c, read 0xfffa; no ReVIved frame in the backtrace), **the re-run a80-13b did not crash**
+  (108 s, time_up), drivers 0-2. a80-14 adds counters for where drivers get lost.
+  Seen in the crash log: the title's own crash reporter (Breakpad) prepares an upload to submit.backtrace.io; the log
+  ends there as larp exits. Whether larp lets that through isn't known from here.
