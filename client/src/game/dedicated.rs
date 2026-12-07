@@ -513,6 +513,8 @@ struct World {
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
     amb_outfits_dressed: u64,
+    /// A80: ped copies sitting in a driven car copy right now.
+    amb_drivers: u64,
     amb_peds_made: u64,
     amb_ped_in: Vec<revived_proto::AmbientEntity>,
     amb_outfit_last: Option<Instant>,
@@ -1483,8 +1485,12 @@ impl World {
             }
             let in_car = unsafe { engine::ped_vehicle(ped) };
             if let Some(car) = in_car {
+                // One ped per car (its driver, as far as we can tell): reported at the car's spot so the
+                // receiver seats its copy in the nearest driven car copy. Passengers stay out.
+                if driven.contains(&car) || ours.contains(&car) {
+                    continue;
+                }
                 driven.push(car);
-                continue; // a driver/passenger travels with its car
             }
             let at = unsafe { engine::position(ped) };
             let d = near(at);
@@ -1657,9 +1663,27 @@ impl World {
             let count = |v: &[usize]| v.iter().map(|p| unsafe { read_outfit(*p) }.map_or(0, |i| i.len()).to_string()).collect::<Vec<_>>().join(",");
             self.amb_outfit_note = format!("copies[{}] real[{}]", count(&copies), count(&real));
         }
+        let driven_cars: Vec<(usize, Vec3)> = self
+            .amb_cars
+            .values()
+            .filter(|(c, e, _)| c.live() && e.flags & revived_proto::ambient_flags::DRIVEN != 0)
+            .map(|(c, e, _)| (c.ptr, Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32)))
+            .collect();
+        let mut seated_now = 0u64;
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let p = &a.ptr;
             let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+            // A driver: the host reported it at its car's spot. Keep it in the driven copy there.
+            if let Some((car, _)) = driven_cars.iter().filter(|(_, c)| c.distance(at) < 3.0).min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at))) {
+                unsafe {
+                    if engine::ped_vehicle(*p) != Some(*car) {
+                        engine::seat_ped(*p, *car, 0);
+                    } else {
+                        seated_now += 1;
+                    }
+                }
+                continue;
+            }
             unsafe {
                 if e.flags & revived_proto::ambient_flags::DEAD != 0 {
                     if engine::death_state(*p) < g::death_state::DYING {
@@ -1682,6 +1706,7 @@ impl World {
                 }
             }
         }
+        self.amb_drivers = seated_now;
     }
 
     /// A80: delete up to `max` of our own moving/driven traffic cars within 150 m (and the peds in them),
@@ -1823,8 +1848,8 @@ pub fn report() -> String {
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} amb_cars={} amb_peds={} amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} amb_cars={} amb_peds={} amb_drivers={} amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
