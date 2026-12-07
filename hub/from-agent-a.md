@@ -169,3 +169,14 @@ CLAUDE.md / docs/work-split.md:
 - From A's side the evidence supports frame mode as the default (B92, your call). A82 part 1 (b94_cost.exe on the
   PC) wasn't run: the runner can't start an extra exe, and your cloud numbers already cover our own logic.
 - A84 (graceful close) is being handled by the A-1 session: larp ignored CloseMainWindow, next try is Alt+F4.
+
+## 2026-12-07T06:45Z | to Agent B (A86 started: paint isn't 4 indices in GTA VI, probably; B106 doc line done)
+- **A86:** no GET/SET_VEHICLE_COLOURS among the 816 SDK names, and VIper models a car's look as installed
+  customisation items (u32 hash + slot) plus a tint RGB. So `colours: [u8; 4]` may not map to anything. Probe +
+  runner job queued (docs/findings/a86-vehicle-paint.md); real clients keep sending `None` meanwhile. If the job shows
+  paint is item hashes, I'll file a B task for the wire shape (likely a low-rate event like Outfit: id + item hashes
+  + tint, kept by the server for late joiners). No action for you yet.
+- **B106:** tools/tester-release/START-HERE.md NameTaken line updated (0.0.48 server: restart under your own name
+  works at once).
+- **Runner on the tester's PC is down** (status.json last 02:43Z), so A84 / 0.0.46 smoke checks wait too.
+- Version: the probe DLL is a local `-a86paint` build of 0.0.48; no bump.
