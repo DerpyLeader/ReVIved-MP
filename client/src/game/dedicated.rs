@@ -385,6 +385,8 @@ struct World {
     weapons_unknown: u64,
     /// Remote players' cars that already existed on this PC and were used instead of a spawn.
     cars_adopted: u64,
+    /// When each player's vehicle entry was first seen (before a spawn we wait for theirs to stream).
+    entry_wait: BTreeMap<u8, Instant>,
     /// Occupancy transitions observed (ped_vehicle == the car), and seat calls made (A70).
     seated: u64,
     unseated: u64,
@@ -459,8 +461,19 @@ impl World {
                     .filter(|(d, _)| *d < 3.5)
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, ptr)) = found {
-                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now() - Duration::from_secs(1), awake: true, seated: false, adopted: true });
+                    // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
+                    // velocity we set takes (a70-08: stop-start movement).
+                    self.cars.insert(id, Car { ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true });
+                    self.entry_wait.remove(&id);
                     self.cars_adopted += 1;
+                    return;
+                }
+            }
+            // Their car may not have streamed in here yet (just after a load): give it 1.5 s to
+            // appear before spawning one, so we don't end up with two cars in one spot (a70-08).
+            if v.model != 0 {
+                let since = *self.entry_wait.entry(id).or_insert_with(Instant::now);
+                if since.elapsed() < Duration::from_millis(1500) {
                     return;
                 }
             }
@@ -477,6 +490,7 @@ impl World {
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
             self.cars.insert(id, Car { ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false });
+            self.entry_wait.remove(&id);
             self.cars_made += 1;
         }
         let Some(car) = self.cars.get_mut(&id) else { return };
@@ -780,7 +794,7 @@ impl World {
                     p.tag = cam.and_then(|c| c.project(head));
                     p.behind_x = None;
                     continue;
-                } else if let Some(car) = self.cars.remove(&p.id) {
+                } else if let Some(car) = { self.entry_wait.remove(&p.id); self.cars.remove(&p.id) } {
                     // Out of the vehicle: the game's own exit (animation), and the car stays parked where
                     // they left it, as it does on their PC. Still inside after 2.5 s: warped out.
                     self.exits += 1;
