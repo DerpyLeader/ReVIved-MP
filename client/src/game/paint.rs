@@ -40,6 +40,8 @@ pub struct PaintProbe {
     parked_only: bool,
     /// Mode 3: cars whose shader parameters were dumped already.
     dumped: Vec<usize>,
+    /// Mode 4: writes done.
+    writes: u32,
     /// Mode 3: lines for the menu log (one per car), taken by `take_log`.
     pub log: Vec<String>,
 }
@@ -63,6 +65,10 @@ impl PaintProbe {
         self.last_read = Some(Instant::now());
         if self.mode == 3 {
             self.dump_near(local);
+            return;
+        }
+        if self.mode == 4 {
+            self.write_own(local);
             return;
         }
         // SAFETY: a live human ped (the caller checked); vehicles come from the live pool.
@@ -205,6 +211,65 @@ impl PaintProbe {
             self.log.push(format!("paint dump car={model:08x} ptr={car:x} dist={d:.0}m params+0..0x200: {}", vals.join(" ")));
         }
         self.note = format!("dumped {} cars", self.dumped.len());
+    }
+
+    /// The shader parameter block of a car's drawable (VIper's `ENTITY_SHADER_PARAMS`), if any.
+    fn params_of(car: usize) -> Option<usize> {
+        // SAFETY: `car` is a live vehicle; pointers are checked before use.
+        let drawable = unsafe { engine::rd::<usize>(car + g::ENTITY_DRAWABLE) };
+        if !crate::game::mem::ptr_ok(drawable) {
+            return None;
+        }
+        let f = unsafe {
+            core::mem::transmute::<usize, extern "C" fn(usize) -> usize>(viper_rt::link::game_addr(g::ENTITY_SHADER_PARAMS.rva))
+        };
+        let params = f(drawable);
+        crate::game::mem::ptr_ok(params).then_some(params)
+    }
+
+    /// Mode 4 (a86-04): 8 s after the local player is in a car, write the two RGB triples at
+    /// +0x1e4 and +0x1f0 of its shader parameters (REVIVED_PAINT_WRITE "r,g,b,r,g,b", 0..1; default red
+    /// then blue), keep writing every 2 s, and log what was there and what reads back before each write.
+    fn write_own(&mut self, local: usize) {
+        // SAFETY: a live ped.
+        let Some(car) = (unsafe { engine::ped_vehicle(local) }) else {
+            self.note = "not in a car".into();
+            return;
+        };
+        if self.car.map(|(p, _)| p) != Some(car) {
+            self.car = Some((car, Instant::now()));
+        }
+        let Some(params) = Self::params_of(car) else {
+            self.note = "no shader params".into();
+            return;
+        };
+        let read6 = |at: usize| -> [f32; 6] {
+            let mut raw = [0u8; 28];
+            crate::game::mem::read_into(at + 0x1e4, &mut raw);
+            let f = |i: usize| f32::from_le_bytes([raw[i], raw[i + 1], raw[i + 2], raw[i + 3]]);
+            [f(0), f(4), f(8), f(12), f(16), f(20)]
+        };
+        let now = read6(params);
+        let since = self.car.map_or(Duration::ZERO, |(_, t)| t.elapsed());
+        if since < Duration::from_secs(8) {
+            self.note = format!("car in {:.0}s: +0x1e4..0x1f8 = {:.3?}", since.as_secs_f32(), now);
+            return;
+        }
+        let want: Vec<f32> = std::env::var("REVIVED_PAINT_WRITE")
+            .ok()
+            .map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+            .filter(|v: &Vec<f32>| v.len() == 6)
+            .unwrap_or_else(|| vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let mut bytes = Vec::with_capacity(28);
+        // +0x1f0 follows +0x1ec directly: six packed floats.
+        for v in &want {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        // SAFETY: inside the parameter block we just read (0x200 bytes long in a86-03).
+        let ok = unsafe { crate::game::mem::write_bytes(params + 0x1e4, &bytes) };
+        let held = (now[0] - want[0]).abs() < 1e-3 && (now[5] - want[5]).abs() < 1e-3;
+        self.writes += 1;
+        self.note = format!("writes={} write_ok={ok} before_this_write={:.3?} kept_since_last={held}", self.writes, now);
     }
 
     /// ` paint=...` for the report line, or nothing while off.
