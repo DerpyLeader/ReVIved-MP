@@ -586,11 +586,14 @@ impl World {
         const SET: u64 = 0x88C97E5E37D82C5F;
         const CLEAR: u64 = 0x6D738559B1B46693;
         static ENABLED: OnceLock<bool> = OnceLock::new();
-        let times = [8, 12, 17, 30, 35];
+        let times = [
+            8, 12, 13, 15, 20, 25, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 45, 50, 60,
+        ];
         let step = self.wanted_probe_step;
+        let Some(elapsed) = since.map(|since| since.elapsed()) else { return };
         if !*ENABLED.get_or_init(|| std::env::var("REVIVED_TEST_WANTED").as_deref() == Ok("1"))
             || self.menu.log.is_some()
-            || !times.get(step).is_some_and(|&t| since.is_some_and(|s| s.elapsed().as_secs() >= t))
+            || !times.get(step).is_some_and(|&t| elapsed.as_secs() >= t)
         {
             return;
         }
@@ -602,13 +605,21 @@ impl World {
         };
         unsafe {
             let handle = Handle(engine::script_handle(local));
-            if step == 1 {
-                cmd::invoke(set, Args::new().handle(handle).u32(2).bool(false), 0);
-            } else if step == 3 {
+            let action = if times[step] == 12 {
+                cmd::invoke(set, Args::new().handle(handle).u32(2), 0);
+                "raise"
+            } else if times[step] == 30 {
                 cmd::invoke(clear, Args::new().handle(handle), 0);
-            }
+                "clear"
+            } else {
+                "sample"
+            };
             let level = cmd::invoke(get, Args::new().handle(handle), 1).i32();
-            self.menu.log = Some(format!("wanted probe: step={step} stars={level}"));
+            let component = engine::wanted_level(local);
+            self.menu.log = Some(format!(
+                "wanted probe: at={:.3}s action={action} stars={level} component={component}",
+                elapsed.as_secs_f64()
+            ));
         }
     }
 
