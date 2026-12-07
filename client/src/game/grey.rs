@@ -1,0 +1,190 @@
+//! A92: probes for the README's grey areas. Off by default; runner jobs only (`REVIVED_GREY=...`).
+//!
+//! What each mode measures comes from reading the 1.0.2.1 handlers with `tools/analysis/natdis.py`
+//! (docs/findings/a92-grey-areas.md). Addresses are RVAs in `game_scarlett_master.exe` 1.0.2.1.
+//!
+//! - `aim`: from 14 s in the world, bodies get `TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` (aim point: the
+//!   local player) instead of the nav task; from 45 s they stand still and aim.
+//! - `density`: logs the per-frame density multipliers as the game left them at the start of our tick,
+//!   then 30-60 s calls the density natives with 0 every tick, 60-90 s sets the title's own persistent
+//!   override instead, then restores it. Pool sizes are logged all along.
+//! - `paint`: logs `_GET_VEHICLE_CUSTOMIZATION_VALUE_BY_KEY` for keys 0..120 on the three nearest cars.
+use super::*;
+
+pub(super) const N_GO_TO_COORD_WHILE_AIMING_AT_COORD: u64 = 0xC7A4_753F_EECE_A54C;
+const N_SET_VEHICLE_DENSITY_THIS_FRAME: u64 = 0x03D8_4ECC_9F9C_8B14;
+const N_SET_PED_DENSITY_THIS_FRAME: u64 = 0x20E1_0293_D13A_DD21;
+const N_SET_SCENARIO_PED_DENSITY_THIS_FRAME: u64 = 0x5E3F_C767_85AA_9EBC;
+const N_SET_AMBIENT_PED_DENSITY_THIS_FRAME: u64 = 0x1DF5_91DA_54F2_AAC0;
+const N_GET_VEHICLE_CUSTOMIZATION_VALUE_BY_KEY: u64 = 0x5F92_5840_40AF_FA8B;
+
+/// Per-frame multipliers (f32, 1.0 = unset; the game resets them every frame).
+const RANDOM_VEHICLE_MULT: u32 = 0x0a4a_7d14;
+const PARKED_VEHICLE_MULT: u32 = 0x0a4a_7d20;
+const PED_MULT: u32 = 0x06dd_5880;
+const AMBIENT_PED_MULT: u32 = 0x06dd_5888;
+const SCENARIO_PED_MULT: u32 = 0x06dd_588c;
+/// The title's persistent override, applied by the vehicle reset (0x95c690) right after it resets:
+/// if the i32 is non-zero, the two f32 (random, parked) are min-ed into this frame's multipliers.
+const OVERRIDE_ON: u32 = 0x0a21_0c54;
+const OVERRIDE_RANDOM: u32 = 0x0a21_0c68;
+const OVERRIDE_PARKED: u32 = 0x0a21_0c6c;
+
+/// Set while the aim test runs: (handler, aim point, stand still).
+pub(super) static AIM: Mutex<Option<(usize, Vec3, bool)>> = Mutex::new(None);
+
+#[derive(Default)]
+pub(super) struct Grey {
+    pub log: Vec<String>,
+    last: Option<Instant>,
+    phase: u8,
+    saved: Option<(i32, f32, f32)>,
+    paint_done: bool,
+    aim_calls: u64,
+}
+
+fn mode() -> &'static str {
+    static MODE: OnceLock<String> = OnceLock::new();
+    MODE.get_or_init(|| std::env::var("REVIVED_GREY").unwrap_or_default())
+}
+
+unsafe fn f(rva: u32) -> f32 {
+    crate::game::mem::read(viper_rt::link::game_addr(rva))
+}
+
+unsafe fn put_f(rva: u32, v: f32) -> bool {
+    crate::game::mem::write_bytes(viper_rt::link::game_addr(rva), &v.to_le_bytes())
+}
+
+impl World {
+    /// The aim task for one body, in place of the nav task. Layout read from the handler (13 cells):
+    /// ped, go-to xyz, aim xyz, move blend ratio, f32 -> task+0x234, i32 -> task+0x268,
+    /// flags (u16, 0x40 = use the next cell) -> task+0x280, u32 -> task+0x250, optional entity
+    /// (go-to relative to it; zero = none).
+    pub(super) unsafe fn grey_aim_task(handler: usize, body: Handle, goal: Vec3, at: Vec3, gait: f32) {
+        cmd::invoke(
+            handler,
+            Args::new().handle(body).vec3(goal).vec3(at).f32(gait.max(1.0)).f32(0.5).i32(0).i32(0).u32(0).handle(Handle([0, 0])),
+            0,
+        );
+    }
+
+    pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>) {
+        let mode = mode();
+        if mode.is_empty() {
+            return;
+        }
+        let Some(t) = since.map(|s| s.elapsed().as_secs_f32()) else {
+            if let Ok(mut a) = AIM.lock() {
+                *a = None;
+            }
+            return;
+        };
+        let sample = self.grey.last.is_none_or(|l| l.elapsed() >= Duration::from_secs(2));
+        if sample {
+            self.grey.last = Some(Instant::now());
+        }
+        match mode {
+            "aim" => {
+                let handler = self.native(N_GO_TO_COORD_WHILE_AIMING_AT_COORD);
+                let mut at = unsafe { engine::position(local) };
+                at.z += 0.5;
+                let on = t >= 14.0;
+                if let Ok(mut a) = AIM.lock() {
+                    *a = handler.filter(|_| on).map(|h| (h, at, t >= 45.0));
+                }
+                self.grey.aim_calls = AIM_CALLS.load(Relaxed);
+                if sample {
+                    self.grey.log.push(format!(
+                        "grey aim: t={t:.0}s handler={} on={on} stand={} calls={} bodies={}",
+                        handler.is_some(),
+                        t >= 45.0,
+                        self.grey.aim_calls,
+                        self.actors.len()
+                    ));
+                }
+            }
+            "density" => unsafe {
+                // What the game left since our last tick (before we write anything this tick).
+                let seen = [f(RANDOM_VEHICLE_MULT), f(PARKED_VEHICLE_MULT), f(PED_MULT), f(AMBIENT_PED_MULT), f(SCENARIO_PED_MULT)];
+                let phase = if t < 30.0 { 0 } else if t < 60.0 { 1 } else if t < 90.0 { 2 } else { 3 };
+                if phase != self.grey.phase {
+                    self.grey.phase = phase;
+                    let on = viper_rt::link::game_addr(OVERRIDE_ON);
+                    if phase == 2 {
+                        self.grey.saved = Some((crate::game::mem::read(on), f(OVERRIDE_RANDOM), f(OVERRIDE_PARKED)));
+                        let ok = put_f(OVERRIDE_RANDOM, 0.0) & put_f(OVERRIDE_PARKED, 0.0) & crate::game::mem::write_bytes(on, &1i32.to_le_bytes());
+                        self.grey.log.push(format!("grey density: override set ok={ok} was={:?}", self.grey.saved));
+                    } else if let Some((was, r, p)) = self.grey.saved.take() {
+                        let ok = crate::game::mem::write_bytes(on, &was.to_le_bytes()) & put_f(OVERRIDE_RANDOM, r) & put_f(OVERRIDE_PARKED, p);
+                        self.grey.log.push(format!("grey density: override restored ok={ok}"));
+                    }
+                }
+                if phase == 1 {
+                    for hash in [
+                        N_SET_VEHICLE_DENSITY_THIS_FRAME,
+                        N_SET_PED_DENSITY_THIS_FRAME,
+                        N_SET_SCENARIO_PED_DENSITY_THIS_FRAME,
+                        N_SET_AMBIENT_PED_DENSITY_THIS_FRAME,
+                    ] {
+                        if let Some(h) = self.native(hash) {
+                            cmd::invoke(h, Args::new().f32(0.0), 0);
+                        }
+                    }
+                }
+                if sample {
+                    let after = [f(RANDOM_VEHICLE_MULT), f(PARKED_VEHICLE_MULT), f(PED_MULT), f(AMBIENT_PED_MULT), f(SCENARIO_PED_MULT)];
+                    let here = engine::position(local);
+                    let cars = engine::Pool::Vehicles.live();
+                    let near_cars = cars.iter().filter(|&&c| engine::position(c).distance(here) <= 150.0).count();
+                    let moving = cars
+                        .iter()
+                        .filter(|&&c| engine::velocity(c).is_some_and(|v| v.x * v.x + v.y * v.y + v.z * v.z >= 1.0))
+                        .count();
+                    let peds = engine::Pool::Peds.live();
+                    let near_peds = peds.iter().filter(|&&p| engine::position(p).distance(here) <= 150.0).count();
+                    self.grey.log.push(format!(
+                        "grey density: t={t:.0}s phase={phase} at_tick_start={seen:?} after_calls={after:?} override=({},{:.2},{:.2}) cars={} near={near_cars} moving={moving} peds={} near={near_peds}",
+                        crate::game::mem::read::<i32>(viper_rt::link::game_addr(OVERRIDE_ON)),
+                        f(OVERRIDE_RANDOM),
+                        f(OVERRIDE_PARKED),
+                        cars.len(),
+                        peds.len(),
+                    ));
+                }
+            },
+            "paint" => unsafe {
+                if self.grey.paint_done || t < 12.0 {
+                    return;
+                }
+                self.grey.paint_done = true;
+                let Some(get) = self.native(N_GET_VEHICLE_CUSTOMIZATION_VALUE_BY_KEY) else {
+                    self.grey.log.push("grey paint: handler missing".into());
+                    return;
+                };
+                let here = engine::position(local);
+                let mut cars: Vec<(f32, usize)> =
+                    engine::Pool::Vehicles.live().iter().map(|&c| (engine::position(c).distance(here), c)).collect();
+                cars.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (d, car) in cars.into_iter().take(3) {
+                    let handle = Handle(engine::script_handle(car));
+                    let mut found = String::new();
+                    for key in 0..120 {
+                        let v = cmd::invoke(get, Args::new().handle(handle).i32(key), 1).i32();
+                        if v != -1 {
+                            found.push_str(&format!(" {key}:{v:#x}"));
+                        }
+                    }
+                    self.grey.log.push(format!(
+                        "grey paint: car model={:08x} dist={d:.1} keys_set=[{}]",
+                        engine::model_of(car) as u32,
+                        found.trim()
+                    ));
+                }
+            },
+            _ => {}
+        }
+    }
+}
+
+pub(super) static AIM_CALLS: AtomicU64 = AtomicU64::new(0);

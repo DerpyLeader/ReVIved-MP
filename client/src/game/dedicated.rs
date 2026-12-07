@@ -9,6 +9,8 @@ use crate::core::{hook, session::GhostView};
 
 #[path = "paint.rs"]
 mod paint;
+#[path = "grey.rs"]
+mod grey;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -596,6 +598,8 @@ struct World {
     ambient_echo_last: Option<Instant>,
     /// A86: paint discovery probe (REVIVED_PAINT_PROBE, off by default).
     paint: paint::PaintProbe,
+    /// A92: grey-area probes (REVIVED_GREY, off by default).
+    grey: grey::Grey,
 }
 
 impl World {
@@ -1151,6 +1155,10 @@ impl World {
             let since = INTERACTIVE.load(Relaxed).then(|| *self.world_since.get_or_insert_with(Instant::now));
             self.probe_wanted(local, since);
             self.probe_ambient_road(local, INTERACTIVE.load(Relaxed));
+            self.probe_grey(local, since);
+            if self.menu.log.is_none() && !self.grey.log.is_empty() {
+                self.menu.log = Some(self.grey.log.remove(0));
+            }
             if let Some(at) = self
                 .self_kill_at
                 .take_if(|at| !dead && since.is_some_and(|t| t.elapsed().as_secs_f32() >= *at))
@@ -1508,7 +1516,16 @@ impl World {
                     goal.x += (p.velocity[0] * 0.45).clamp(-2.0, 2.0);
                     goal.y += (p.velocity[1] * 0.45).clamp(-2.0, 2.0);
                 }
-                if pos.distance(goal) > 0.45
+                // A92 (runner only, REVIVED_GREY=aim): the aim task in place of the nav task.
+                let grey_aim = grey::AIM.lock().ok().and_then(|a| *a);
+                if let Some((handler, at, stand)) = grey_aim {
+                    if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(1000)) {
+                        let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
+                        unsafe { Self::grey_aim_task(handler, handle, if stand { pos } else { goal }, at, p.gait) };
+                        actor.last_goal = Some((goal, Instant::now()));
+                        grey::AIM_CALLS.fetch_add(1, Relaxed);
+                    }
+                } else if pos.distance(goal) > 0.45
                     && actor.last_goal.is_none_or(|(last, time)| {
                         time.elapsed() >= Duration::from_millis(450)
                             && (last.distance(goal) > 0.65
