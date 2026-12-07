@@ -602,6 +602,7 @@ struct World {
     park_made_last: Option<Instant>,
     /// A101 host: where the next report's window of parked cars starts.
     park_cursor: usize,
+    amb_made_last: Option<Instant>,
     /// A95: cars removed from the spot where a player's car was about to be made.
     spot_cleared: u64,
     /// A101: vehicles the local player has been in (never cleared as "our own parked cars").
@@ -1064,7 +1065,7 @@ impl World {
                 self.suppress_ticks += 1;
                 // Density multipliers only stop new spawns: clear our own traffic already near us (up to 2
                 // cars, with their occupants, every 0.5 s) so the host's cars aren't doubled by ours.
-                if clear_local_traffic() && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                if clear_local_traffic() && TEST_AMB_PARTS_OFF.load(Relaxed) & 4 == 0 && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                     self.clear_last = Some(Instant::now());
                     crumb("clear-traffic");
                     self.clear_local_traffic(local, 2);
@@ -2030,6 +2031,7 @@ impl World {
         let mut parked_skipped = 0u32;
         let mut ped_by_key: Vec<(u16, usize)> = Vec::new();
         let send_outfits = AMBIENT_HOST.load(Relaxed) & 0x100 != 0 || self.test_ambient_echo;
+        let send_peds = ambient_peds_on();
         for ped in engine::Pool::Peds.live() {
             if ours.contains(&ped) || !super::puppet::human_ped(ped) {
                 continue;
@@ -2046,6 +2048,11 @@ impl World {
             let at = unsafe { engine::position(ped) };
             let d = near(at);
             if d.is_nan() || d > radius {
+                continue;
+            }
+            // Ped copies are off unless REVIVED_AMBIENT_PEDS=1; unsent, they leave the report's places to cars
+            // (c93-19: 25 drivers and 15 walkers pushed moving cars in and out of the 48).
+            if !send_peds {
                 continue;
             }
             ped_by_key.push(((unsafe { engine::entity_id(ped) } & 0xffff) as u16, ped));
@@ -2567,9 +2574,10 @@ impl World {
         let (parked_in, incoming): (Vec<_>, Vec<_>) =
             incoming.into_iter().filter(|e| e.kind == AmbientKind::Vehicle).partition(|e| e.flags & AMB_PARKED != 0 && ambient_parked_on());
         crumb("parked-tick");
-        self.ambient_parked_tick(active, parked_in, now);
+        let parts_off = TEST_AMB_PARTS_OFF.load(Relaxed);
+        self.ambient_parked_tick(active && parts_off & 1 == 0, parked_in, now);
         crumb("traffic-copies");
-        if active {
+        if active && parts_off & 2 == 0 {
             for e in incoming.into_iter() {
                 if let Some(slot) = self.amb_cars.get_mut(&e.key) {
                     slot.1 = e;
@@ -2597,6 +2605,11 @@ impl World {
                 if players_car {
                     continue;
                 }
+                // c93-19: 19 copies made and 11 removed in 4 s at a busy road, then the title's main thread
+                // stopped. One new traffic copy per 300 ms at most.
+                if self.amb_made_last.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
+                    continue;
+                }
                 let req_id = 200 + (e.key % 50) as u8;
                 let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
@@ -2605,6 +2618,7 @@ impl World {
                     let car = Car { ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_cars.insert(e.key, (car, e, now));
                     self.amb_made += 1;
+                    self.amb_made_last = Some(now);
                 }
             }
         }
@@ -2612,7 +2626,7 @@ impl World {
         let stale: Vec<u16> = self
             .amb_cars
             .iter()
-            .filter(|(_, (c, _, seen))| !active || !c.live() || seen.elapsed() > Duration::from_millis(1500))
+            .filter(|(_, (c, _, seen))| !active || parts_off & 2 != 0 || !c.live() || seen.elapsed() > Duration::from_millis(3000))
             .map(|(k, _)| *k)
             .collect();
         for k in stale {
@@ -3191,6 +3205,8 @@ fn foot_vel() -> bool {
 /// Test switches (command file): stop the watch step's warps; stop applying the host's ambient entities.
 pub(crate) static TEST_WATCH_OFF: AtomicBool = AtomicBool::new(false);
 pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
+/// Bits: 1 = no parked copies, 2 = no traffic copies, 4 = don't clear our own traffic/parked cars.
+pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
 
 /// Crash breadcrumb: the step the game thread is in, shown in the 5 s status line (which another thread
 /// keeps writing after the game thread stops), so a crash names the step it happened in.

@@ -263,6 +263,16 @@ impl World {
                     if verb == "watch" { TEST_WATCH_OFF.store(off, Relaxed) } else { TEST_AMBIENT_OFF.store(off, Relaxed) }
                     format!("{verb} off = {off}")
                 }
+                "amb" => {
+                    // amb parked|traffic|clear on|off: parts of ambient sync on this client (test only).
+                    let bit = match a { Some("parked") => 1, Some("traffic") => 2, Some("clear") => 4, _ => 0 };
+                    if b == Some("off") {
+                        TEST_AMB_PARTS_OFF.fetch_or(bit, Relaxed);
+                    } else {
+                        TEST_AMB_PARTS_OFF.fetch_and(!bit, Relaxed);
+                    }
+                    format!("parts off = {:#b}", TEST_AMB_PARTS_OFF.load(Relaxed))
+                }
                 "footvel" => {
                     let on = a == Some("on");
                     FOOT_VEL.store(on as u32, Relaxed);
