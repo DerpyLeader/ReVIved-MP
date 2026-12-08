@@ -348,6 +348,11 @@ struct Actor {
     ptr: usize,
     generation: u32,
     outfit: Option<(u32, Instant)>,
+    /// A115: when the outfit request was applied to the ped. The outfit (and with it the request's assets)
+    /// is released only [`OUTFIT_KEEP_S`] after that: released in the same tick, as it was until 0.0.63, a
+    /// copy kept the items whose assets other peds already held and lost the rest (15 of 30, 29 of 39, 35 of
+    /// 46 equipped instances in c93-53).
+    outfit_applied: Option<Instant>,
     origin: Vec3,
     last_goal: Option<(Vec3, Instant)>,
     dressed: bool,
@@ -385,6 +390,7 @@ impl Actor {
             && engine::Pool::Peds.slot_of(self.ptr) == Some(self.generation)
     }
     fn release_outfit(&mut self) {
+        self.outfit_applied = None;
         if let Some((h, _)) = self.outfit.take() {
             unsafe {
                 cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
@@ -438,6 +444,12 @@ impl Actor {
     }
     fn dress(&mut self) {
         let Some((h, at)) = self.outfit else { return };
+        if let Some(t) = self.outfit_applied {
+            if t.elapsed() > Duration::from_secs(OUTFIT_KEEP_S) {
+                self.release_outfit();
+            }
+            return;
+        }
         if at.elapsed() > Duration::from_secs(10) {
             self.release_outfit();
             return;
@@ -456,7 +468,7 @@ impl Actor {
                     1,
                 )
                 .bool();
-                self.release_outfit();
+                self.outfit_applied = Some(Instant::now());
             }
         }
     }
@@ -1702,6 +1714,7 @@ impl World {
                             ptr,
                             generation,
                             outfit: None,
+                        outfit_applied: None,
                             origin: p.at,
                             last_goal: None,
                             off_since: None,
@@ -2539,6 +2552,7 @@ impl World {
                         ptr,
                         generation,
                         outfit: None,
+                        outfit_applied: None,
                         origin: at,
                         last_goal: None,
                         off_since: None,
@@ -2704,6 +2718,8 @@ impl World {
             if e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { engine::ped_vehicle(*p) }.is_none() {
                 let hd = Handle(unsafe { engine::script_handle(*p) });
                 let ask = |n: Option<usize>| n.is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(hd), 1).bool() });
+                // c93-53: the writhe query reads a component unchecked; only a ped that has it is asked.
+                let n_writhe = n_writhe.filter(|_| unsafe { ped_has_writhe(*p) });
                 let down_here = unsafe { engine::death_state(*p) } == g::death_state::DOWNED || ask(n_writhe) || ask(n_ragdoll);
                 // What the host is told: the title's own "downed" state or writhing. A copy that only went
                 // limp for a moment (bumped by a car copy, put on a spot) is not a reason to knock the
@@ -3458,7 +3474,7 @@ impl World {
         }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
         // a ragdoll (knocked over).
-        if unsafe { engine::death_state(ped) } == g::death_state::DOWNED || yes(self, N_IS_PED_IN_WRITHE, None) || yes(self, N_IS_PED_RAGDOLL, None) {
+        if unsafe { engine::death_state(ped) } == g::death_state::DOWNED || (unsafe { ped_has_writhe(ped) } && yes(self, N_IS_PED_IN_WRITHE, None)) || yes(self, N_IS_PED_RAGDOLL, None) {
             flags |= act::DOWN;
         }
         let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(0.0, |r| r.f32());
@@ -3590,7 +3606,7 @@ let full = ped_has_health(ped);
             let carry = q(self, N_GET_FIRST_ENTITY_PED_IS_CARRYING, None).map_or(0, |r| r.u64());
             let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(-1.0, |r| r.f32());
             let gait: String = [b(self, N_IS_PED_STILL, None), b(self, N_IS_PED_WALKING, None), b(self, N_IS_PED_RUNNING, None)].iter().collect();
-            let down: String = [b(self, N_IS_PED_IN_WRITHE, None), b(self, N_IS_PED_RAGDOLL, None), b(self, N_WAS_PED_KNOCKED_OUT, None), b(self, N_IS_PED_GETTING_UP, None), b(self, N_IS_PED_FATALLY_INJURED, None)].iter().collect();
+            let down: String = [if unsafe { ped_has_writhe(*ped) } { b(self, N_IS_PED_IN_WRITHE, None) } else { '-' }, b(self, N_IS_PED_RAGDOLL, None), b(self, N_WAS_PED_KNOCKED_OUT, None), b(self, N_IS_PED_GETTING_UP, None), b(self, N_IS_PED_FATALLY_INJURED, None)].iter().collect();
             let dstate = unsafe { engine::death_state(*ped) };
             let v = unsafe { engine::velocity(*ped) }.map_or(0.0, |v| v.x.hypot(v.y));
             let at = unsafe { engine::position(*ped) };
@@ -3690,6 +3706,8 @@ let full = ped_has_health(ped);
                 .live()
                 .into_iter()
                 .filter(|p| !taken.contains(p) && super::puppet::human_ped(*p) && engine::model_of(*p) as u32 == model && engine::ped_vehicle(*p).is_some() == in_car)
+                // c93-53: a ped without the components the copy code asks about stays the title's own.
+                .filter(|p| ped_claimable(*p))
                 .map(|p| (engine::position(p).distance(at), p))
                 .filter(|(d, _)| *d <= 3.0)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -3703,6 +3721,7 @@ let full = ped_has_health(ped);
             ptr,
             generation,
             outfit: None,
+            outfit_applied: None,
             origin: at,
             last_goal: None,
             off_since: None,
@@ -5107,6 +5126,34 @@ pub(super) unsafe fn ped_cloth(ped: usize) -> Option<(u32, u8, u32)> {
     };
     Some((bodies, kind, super::mem::read::<u32>(comp + 0x160)))
 }
+/// Whether a ped has the component the title's writhe query reads (lookup fn 0x4FA1860). c93-53: the title's
+/// IS_PED_IN_WRITHE (fn 0x44C06E0 -> 0x44F4190) reads `[component + 0xE5D]` without checking the lookup's
+/// result; asked about a ped that has none, right after the area changed hands, it took the old host's game
+/// down. The same lookup is checked by IS_PED_SHOOTING (fn 0x2144960). No writhe query for such a ped, and
+/// no such ped is taken over as a copy.
+pub(super) unsafe fn ped_has_writhe(ped: usize) -> bool {
+    ped_comp(0, ped)
+}
+/// The ped component lookups asked directly (each `fn(entity id) -> component or null`, checked by its first
+/// 14 bytes before the first call): [0] fn 0x4FA1860, the writhe query's; [1] fn 0x4E371C0 and [2] fn
+/// 0x4EF6280, read by the title's task-giving helper (fn 0x1A5F680, the first unchecked at 0x1A5F984); [3] fn
+/// 0x4E59150, read unchecked by CLEAR_PED_TASKS_IMMEDIATELY's worker (fn 0x44CB70 at 0x44CBD8).
+const PED_COMPS: [(u32, u8); 4] = [(0x04FA_1860, 0x3A), (0x04E3_71C0, 0x34), (0x04EF_6280, 0x3A), (0x04E5_9150, 0x3A)];
+unsafe fn ped_comp(i: usize, ped: usize) -> bool {
+    static OK: [OnceLock<bool>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let (rva, jne) = PED_COMPS[i];
+    let at = viper_rt::link::game_addr(rva);
+    let ok = *OK[i].get_or_init(|| {
+        let mut a = [0u8; 14];
+        super::mem::read_into(at, &mut a) && a == [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, jne]
+    });
+    ok && super::mem::ptr_ok(core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped)))
+}
+/// A118: whether one of this game's own peds can be driven as a copy: it has every component the queries and
+/// tasks used on copies read (c93-53).
+pub(super) unsafe fn ped_claimable(ped: usize) -> bool {
+    ped_has_tasks(ped) && (0..PED_COMPS.len()).all(|i| ped_comp(i, ped))
+}
 /// The component of the ped `ped_task_list` was last asked about (0: it has none).
 static PED_TASK_COMP: AtomicU64 = AtomicU64::new(0);
 /// Whether a ped has the component the title's task queries read (its component 0x46). c93-36: the title's
@@ -5214,6 +5261,8 @@ unsafe fn outfit_fill(h: u32, items: &[[u32; 2]]) -> bool {
     done
 }
 pub(super) static OUTFITS_FILLED: AtomicU64 = AtomicU64::new(0);
+/// A115: seconds an applied outfit is kept before it is released.
+const OUTFIT_KEEP_S: u64 = 8;
 /// A115: OUTFIT_ADD_ITEM calls that returned false while building a copy's outfit.
 pub(super) static OUTFIT_ADD_REFUSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SCARED_BY_AIM: AtomicU64 = AtomicU64::new(0);
