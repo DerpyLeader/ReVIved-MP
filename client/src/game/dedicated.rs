@@ -621,6 +621,9 @@ struct World {
     amb_ped_scn: BTreeMap<u16, u32>,
     /// A110: copies whose death here was reported to the host.
     amb_ped_kill_sent: BTreeSet<u16>,
+    /// A111: the local player's last position (jolt meter) and the last jolt counted.
+    jolt_last: Option<(Vec3, Instant)>,
+    jolt_at: Option<Instant>,
     /// A110 (host): kills and knock-outs waiting for the ped to have the component they need.
     amb_kill_wait: Vec<(u16, u8, Instant)>,
     /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
@@ -1066,6 +1069,28 @@ impl World {
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
             if !dead && car_guard_on() {
                 self.car_guard(local);
+            }
+            // A111: is the local player thrown about? On foot, a jump of more than 1.5 m between two ticks or
+            // a speed no walker has (over 9 m/s flat, over 6 m/s up) counts as a jolt, with what was nearest.
+            if !dead && unsafe { engine::ped_vehicle(local) }.is_none() {
+                let here = unsafe { engine::position(local) };
+                let v = unsafe { engine::velocity(local) }.unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+                let jumped = self.jolt_last.is_some_and(|(p, t)| t.elapsed() < Duration::from_millis(150) && p.distance(here) > 1.5);
+                let thrown = v.x.hypot(v.y) > 9.0 || v.z > 6.0;
+                if (jumped || thrown) && self.jolt_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(700)) {
+                    self.jolt_at = Some(Instant::now());
+                    let near = |it: &mut dyn Iterator<Item = usize>| it.map(|p| unsafe { engine::position(p) }.distance(here)).fold(f32::INFINITY, f32::min);
+                    let car = near(&mut self.amb_cars.values().map(|(c, _, _)| c.ptr).chain(self.amb_parked.values().map(|(c, _, _)| c.ptr)).chain(self.cars.values().map(|c| c.ptr)));
+                    let ped = near(&mut self.amb_peds.values().map(|(a, _, _, _)| a.ptr).chain(self.actors.values().map(|a| a.ptr)));
+                    JOLTS.fetch_add(1, Relaxed);
+                    if let Ok(mut n) = JOLT_NOTE.lock() {
+                        *n = format!("{} speed={:.1} up={:.1} nearest_car_copy={car:.1}m nearest_ped_copy={ped:.1}m", if jumped { "jump" } else { "thrown" }, v.x.hypot(v.y), v.z);
+                    }
+                    if car < 4.0 { JOLTS_BY_CAR.fetch_add(1, Relaxed); } else if ped < 1.5 { JOLTS_BY_PED.fetch_add(1, Relaxed); }
+                }
+                self.jolt_last = Some((here, Instant::now()));
+            } else {
+                self.jolt_last = None;
             }
             // A70 diagnostics: the three nearest vehicles (model low 32 bits, position), every 5 s.
             if self.near_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
@@ -2463,6 +2488,7 @@ impl World {
             .join(",");
         let act_on = ACT_ON.load(Relaxed);
         let n_force_death = self.native(N_FORCE_PED_DEATH);
+        let me_pos = unsafe { engine::position(engine::local_ped()) };
         let n_scn = self.native(N_TASK_START_SCENARIO_IN_PLACE_HASH);
         let n_clear = self.native(N_CLEAR_PED_TASKS);
         let mut scn_started = std::mem::take(&mut self.amb_ped_scn);
@@ -2603,6 +2629,9 @@ impl World {
                 // Too far to walk it off without it showing: put on the spot (was 8 m: copies trailed for
                 // seconds behind a group that had turned a corner).
                 if err > 3.5 {
+                    if at.distance(me_pos) < 1.2 {
+                        continue; // not onto the local player
+                    }
                     engine::set_entity_position(*p, at, true);
                     engine::set_entity_heading(*p, ped_yaw(e));
                     PED_WARPS.fetch_add(1, Relaxed);
@@ -3101,8 +3130,9 @@ impl World {
                 if players_car {
                     continue;
                 }
-                if at.distance(unsafe { engine::position(engine::local_ped()) }) > TEST_AMB_RADIUS.load(Relaxed) as f32 {
-                    continue;
+                let from_me = at.distance(unsafe { engine::position(engine::local_ped()) });
+                if from_me > TEST_AMB_RADIUS.load(Relaxed) as f32 || from_me < 4.0 {
+                    continue; // too far, or it would be made on top of the local player
                 }
                 // c93-19: 19 copies made and 11 removed in 4 s at a busy road, then the title's main thread
                 // stopped. One new traffic copy per 300 ms at most.
@@ -3144,6 +3174,14 @@ impl World {
         let mut err_max = self.amb_err_max;
         let no_steer = parts_off & 8 != 0;
         let no_spin = parts_off & 16 != 0;
+        // A111: the local player on foot (alive). A traffic copy only follows the host's car; it does not see
+        // the player in its way (c93-39: with the test's own repositioning off, player 2 was moved 21 m in
+        // one 10 s span and 1-8 m in most others while standing by the road).
+        let me_foot = {
+            let local = engine::local_ped();
+            let ok = engine::Pool::Peds.slot_of(local).is_some() && unsafe { engine::ped_vehicle(local).is_none() && engine::death_state(local) < g::death_state::DYING };
+            ok.then(|| unsafe { engine::position(local) })
+        };
         for (car, e, _) in self.amb_cars.values_mut() {
             car.params_cleanup();
             if no_steer {
@@ -3164,6 +3202,27 @@ impl World {
                 let cur = engine::position(car.ptr);
                 let err = cur.distance(at);
                 err_max = err_max.max(err);
+                // The local player stands in its way (within its next 1.2 s of travel plus 4 m, under 1.9 m to
+                // the side), touches it, or stands where it would be put: the copy holds still instead of
+                // driving or being placed into the player. It catches up or is re-placed once the way is clear.
+                if let Some(me) = me_foot {
+                    let (vx, vy) = (e.vel[0], e.vel[1]);
+                    let speed = vx.hypot(vy);
+                    let (dx, dy) = (me.x - cur.x, me.y - cur.y);
+                    let near = dx.hypot(dy);
+                    let level = (me.z - cur.z).abs() < 2.5;
+                    let ahead = speed > 0.5 && {
+                        let along = (dx * vx + dy * vy) / speed;
+                        let side = (dx * vy - dy * vx).abs() / speed;
+                        along > 0.0 && along < speed * 1.2 + 4.0 && side < 1.9
+                    };
+                    if level && (near < 2.6 || ahead || at.distance(me) < 3.0) {
+                        let v = engine::velocity(car.ptr).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+                        engine::set_velocity(car.ptr, Vec3::new(0.0, 0.0, v.z.min(0.0)));
+                        AMB_YIELDS.fetch_add(1, Relaxed);
+                        continue;
+                    }
+                }
                 // Far off, or under/over the host's spot by more than 3 m (it hit something): warp, rather than
                 // ramming it there at speed (tester, 2026-12-07: "cars flying everywhere through buildings").
                 if err > 12.0 || (at.z - cur.z).abs() > 3.0 {
@@ -4046,6 +4105,11 @@ pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
 /// Per copy (host key): warps, and the last one's error, height difference and the host ped's speed.
 pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static AMB_YIELDS: AtomicU64 = AtomicU64::new(0);
+pub(super) static JOLTS_BY_CAR: AtomicU64 = AtomicU64::new(0);
+pub(super) static JOLTS_BY_PED: AtomicU64 = AtomicU64::new(0);
+pub(super) static JOLT_NOTE: Mutex<String> = Mutex::new(String::new());
 pub(super) static JACKS_BLOCKED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_APPLIED: AtomicU64 = AtomicU64::new(0);

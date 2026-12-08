@@ -434,6 +434,10 @@ impl World {
                         "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} unseated={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} downs_sent={} kos_applied={} kos_copied={} kills_waiting={} kills_dropped={} forced_deaths={} host_down={host_down} warp_top=[{warp_top}] host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={} {outfit_line}",
                         a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), PED_UNSEATED.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), NPC_FORCED_DEATHS.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
                     ));
+                    self.cmd.log.push(format!(
+                        "jolts: label={} total={} near_a_car_copy={} near_a_ped_copy={} last=[{}] car_rest_ticks={} jacks_blocked={} traffic_yield_ticks={}",
+                        a.unwrap_or("-"), JOLTS.load(Relaxed), JOLTS_BY_CAR.load(Relaxed), JOLTS_BY_PED.load(Relaxed), JOLT_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), CAR_REST_TICKS.load(Relaxed), JACKS_BLOCKED.load(Relaxed), AMB_YIELDS.load(Relaxed)
+                    ));
                     "logged".into()
                 }
                 "world" => {

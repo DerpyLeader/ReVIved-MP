@@ -1,4 +1,4 @@
-# ReVIved 0.0.55: multi-player test (2 to 16 players)
+# ReVIved 0.0.56: multi-player test (2 to 16 players)
 
 **Everyone needs this exact build**, client and server from this ZIP: the server refuses older clients with a
 "please update" message, and an older server can't read what this client sends.
@@ -10,8 +10,8 @@
 - Parked cars: the same cars stand in the same places for everyone.
 - **World sync (new, the host chooses it in Host-Server):** one player's game supplies the traffic and
   pedestrians for everybody, so you all see the same cars and people. That player is the **world host**: the
-  first player to join the server. Pedestrians wear the same clothes on every screen (measured: 6 to 8 of 10
-  match item for item, the rest miss a few items), walk at the original's pace, stand and lean where the
+  first player to join the server. Pedestrians get the original's clothes, but dressing a new copy takes up to a
+  minute (measured: at any moment the copies wear 65 to 90 % of the original's items), walk at the original's pace, stand and lean where the
   original does, and one that is **killed or knocked down on any screen** dies or goes down on every screen.
 - Fixed: the game froze after about 100 cars had been created by the mod (30 to 60 seconds at a busy road with
   world sync, sooner or later in any long session). Found in the game's own code and fixed in 0.0.51
@@ -35,7 +35,7 @@ What's in the ZIP:
 
 | Path | What |
 |---|---|
-| `mods\revived-0.0.55-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `mods\revived-0.0.56-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
 | `server\revived-server.exe` | the session server (host only) |
 | `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab |
 | `Host-Server.cmd` | host: starts the server on your VPN address |
@@ -65,7 +65,7 @@ If the ping fails: on every PC, make sure Windows set the Radmin/Hamachi network
 
 ## 2. Unzip
 
-Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.55`. Don't run it from inside the ZIP.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.56`. Don't run it from inside the ZIP.
 
 ## 3. Host: start the server
 
@@ -118,7 +118,7 @@ Logs to send after a session (every player):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.55-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\mods\revived-0.0.56-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
 `Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting

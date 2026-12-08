@@ -1,4 +1,4 @@
-# ReVIved 0.0.55 multi-player tests
+# ReVIved 0.0.56 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
