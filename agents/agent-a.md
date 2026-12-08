@@ -1,5 +1,5 @@
 agent: agent-a
-task: -
-doing: idle (finished a119-readme-bring-up-to-0-0-65-f5c5)
-touching:
-updated: 2026-12-08T15:35:53Z
+task: b103-shots-end-to-end-core-sen-d767
+doing: A120: ReVIved Launcher (Rust, xVIce look) MVP
+touching: launcher/ tasks/a120-revived-launcher-xvice-2-1971.md
+updated: 2026-12-08T15:48:11Z
