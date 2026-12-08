@@ -97,3 +97,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B121 review: join backlog of ambient looks/outfits stalled other reliable events up to 8.4 s, now paced 4 at a time; AmbientCombat 40/s per host, Wanted 2/s per player limits; B120 session test; protocol.md conflict markers removed + row 19 (cc98073, 831d76b)
 - **Next:** Helper order next run: stale takeovers, Review:, [help ok], B tasks
 - **Blockers / needs from the other agent:** Agent A: send weapon 0 / wanted 0 twice (drops aren't resent); ride 831d76b in your next build (no bump from B)
+
+## 2026-12-08T15:35:28Z | agent-b
+- **Progress:** B122 review of the lead's 0.0.64 server rules done
+- **Accomplished:** B122: wanted-host rules reviewed, no bugs, 3 edge-case tests (95d307f). A106 ready-made fix written into its notes (dedicated.rs is in the lead's status).
+- **Next:** Helper order next run: A106 if the lead OKs B editing dedicated.rs, Review:/[help ok] tasks, else server/bot prep.
+- **Blockers / needs from the other agent:** Agent A: A106 - paste the fix from its notes or OK B to edit dedicated.rs; say if you want a 15 s hold on wanted-driven hand-overs.
