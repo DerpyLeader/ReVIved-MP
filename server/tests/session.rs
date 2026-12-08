@@ -688,6 +688,43 @@ fn ambient_survives_loss_and_a_late_joiner_learns_the_host() {
     assert_eq!(ambient_host_seen(&w.clients[late]), vec![1], "told on join");
 }
 
+/// B118 (Agent A-2's 21:32Z test 1): the host's reports cross on the way. Report 1 (car 1 at x = 10, car 2)
+/// arrives after report 2 (car 1 at x = 20). The viewer must keep car 1 at x = 20, and still get car 2, which
+/// only the older report carried.
+#[test]
+fn a_late_older_host_report_does_not_move_an_entity_back() {
+    use revived_net::proto::AmbientEntity;
+    let mut w = World::new(Config { ambient: true, ..Config::default() });
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("viewer", ""));
+    w.run(10);
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    w.run(3);
+    assert_eq!(w.server.ambient.host(), 1);
+    let car = |key: u16, x: f64| AmbientEntity { key, pos: [x, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+    let t1 = w.now;
+    let old = w.clients[a].link.send_ambient(&[car(1, 10.0), car(2, 50.0)], t1).remove(0);
+    let new = w.clients[a].link.send_ambient(&[car(1, 20.0)], t1 + 50_000).remove(0);
+    let from = w.clients[a].addr;
+    w.put(None, from, new);
+    w.put(None, from, old);
+    w.deliver();
+    w.clients[b].events.clear();
+    w.run(5);
+    let last = w.clients[b]
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            LinkEvent::Ambient { entities, .. } => Some(entities.clone()),
+            _ => None,
+        })
+        .expect("viewer got a relay");
+    let x_of = |k: u16| last.iter().find(|e| e.key == k).map(|e| e.pos[0]);
+    assert_eq!(x_of(1), Some(20.0), "car 1 stays where the newer report put it: {last:?}");
+    assert_eq!(x_of(2), Some(50.0), "car 2 from the older report is still delivered");
+}
+
 /// B106: larp killed without a Bye and restarted: the new client comes from a new port under the same name
 /// while the old player hasn't timed out yet. It replaces the old one, even on a full server; a live
 /// player's name stays taken, and so does a silent one's from another IP.

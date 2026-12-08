@@ -111,7 +111,10 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
   once per join. The host keeps the role while it offers; when it stops or leaves, the lowest id still
   offering takes over. The server sends AmbientHost to everyone on every change and to joiners.
 - **Host → server:** the host's client reports its entities near any player at 5 Hz (at most 48 per report,
-  nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too.
+  nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too. The server
+  orders samples **per entity** by the report's `time` (B118): a report that arrives after a newer one doesn't
+  move an entity back, but its other entities still count. After 250 ms without a newer sample any report wins
+  (a host that restarted its clock). Messages of one scan share a `time`, so they all count.
 - **Server → others:** at 5 Hz each other player gets the host's entities within **150 m** of their own
   position, nearest first, at most 36 (3 messages of 12, about 11 KB/s). An entity not reported for 1 s is
   dropped from the relay; receivers treat an entity missing from the relays for ~1 s as gone. A host change

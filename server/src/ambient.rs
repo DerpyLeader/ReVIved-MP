@@ -24,6 +24,9 @@ pub const MAX_PARKED_PER_PLAYER: usize = 24;
 pub const PARKED_TTL_US: u64 = 5_000_000;
 /// Most entities the server keeps from the host at once.
 pub const MAX_STORED: usize = 512;
+/// B118: a stored entity whose sample arrived longer ago than this takes any report, even one stamped older by
+/// the host's clock (a host that restarted under its old id starts its clock again).
+pub const REORDER_WINDOW_US: u64 = 250_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbientStats {
@@ -34,6 +37,8 @@ pub struct AmbientStats {
     pub not_host: u64,
     /// Entities refused: not finite, or the store was full.
     pub bad_entities: u64,
+    /// B118: entity samples older (by the host's `time_us`) than the one stored, from a report that arrived late.
+    pub stale_entities: u64,
     /// Entities sent out, summed over players.
     pub entities_out: u64,
     pub host_changes: u64,
@@ -43,8 +48,8 @@ pub struct AmbientStats {
 pub struct Ambient {
     host: u8,
     offers: BTreeSet<u8>,
-    /// key -> (server time it arrived, entity).
-    entities: HashMap<u16, (u64, AmbientEntity)>,
+    /// key -> (server time it arrived, entity, the host's `time_us` of its report).
+    entities: HashMap<u16, (u64, AmbientEntity, u64)>,
     last_relay_us: Option<u64>,
     pub stats: AmbientStats,
 }
@@ -86,8 +91,10 @@ impl Ambient {
         Some(next)
     }
 
-    /// An Ambient message from player `from` at server time `now_us`. Only the host's are kept.
-    pub fn report(&mut self, from: u8, entities: &[AmbientEntity], now_us: u64) -> bool {
+    /// An Ambient message from player `from` at server time `now_us`, stamped `host_time_us` by its sender.
+    /// Only the host's are kept. B118: per entity, a sample from a report older than the stored one (reports
+    /// cross on the way) is dropped, while the other entities in that report still count.
+    pub fn report(&mut self, from: u8, entities: &[AmbientEntity], host_time_us: u64, now_us: u64) -> bool {
         if from == 0 || from != self.host {
             self.stats.not_host += 1;
             return false;
@@ -99,7 +106,13 @@ impl Ambient {
                 self.stats.bad_entities += 1;
                 continue;
             }
-            self.entities.insert(e.key, (now_us, *e));
+            if let Some((arrived, _, t)) = self.entities.get(&e.key) {
+                if host_time_us < *t && now_us.saturating_sub(*arrived) <= REORDER_WINDOW_US {
+                    self.stats.stale_entities += 1;
+                    continue;
+                }
+            }
+            self.entities.insert(e.key, (now_us, *e, host_time_us));
         }
         true
     }
@@ -111,7 +124,7 @@ impl Ambient {
             return false;
         }
         self.last_relay_us = Some(now_us);
-        self.entities.retain(|_, (t, e)| now_us.saturating_sub(*t) <= if is_parked(e) { PARKED_TTL_US } else { ENTITY_TTL_US });
+        self.entities.retain(|_, (t, e, _)| now_us.saturating_sub(*t) <= if is_parked(e) { PARKED_TTL_US } else { ENTITY_TTL_US });
         true
     }
 
@@ -122,7 +135,7 @@ impl Ambient {
         let mut v: Vec<(f64, AmbientEntity)> = self
             .entities
             .values()
-            .map(|(_, e)| {
+            .map(|(_, e, _)| {
                 let d = [e.pos[0] - pos[0], e.pos[1] - pos[1], e.pos[2] - pos[2]];
                 (d[0] * d[0] + d[1] * d[1] + d[2] * d[2], *e)
             })
@@ -171,11 +184,11 @@ mod tests {
         let mut a = Ambient::default();
         a.offer(1, true);
         a.offer(2, true);
-        assert!(!a.report(2, &[car(1, 0.0)], 0));
-        assert!(a.report(1, &[car(1, 0.0), car(2, 5.0)], 0));
+        assert!(!a.report(2, &[car(1, 0.0)], 0, 0));
+        assert!(a.report(1, &[car(1, 0.0), car(2, 5.0)], 0, 0));
         let mut nan = car(3, 0.0);
         nan.vel[0] = f32::NAN;
-        a.report(1, &[nan], 0);
+        a.report(1, &[nan], 0, 0);
         assert_eq!((a.stored(), a.stats.not_host, a.stats.bad_entities), (2, 1, 1));
         a.remove(1);
         assert_eq!((a.host(), a.stored()), (2, 0));
@@ -187,7 +200,7 @@ mod tests {
         a.offer(1, true);
         // 50 cars 10 m apart along x, plus one far away.
         let cars: Vec<_> = (0..50).map(|i| car(i, i as f64 * 10.0)).chain([car(999, 5000.0)]).collect();
-        a.report(1, &cars, 1_000_000);
+        a.report(1, &cars, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
         assert!(!a.relay_due(1_100_000), "100 ms later: not yet");
         let near = a.near([0.0, 0.0, 0.0]);
@@ -197,12 +210,12 @@ mod tests {
         assert_eq!(mid.len(), 31, "100..400 m");
         assert_eq!(mid[0].key, 25, "nearest first");
         // The host keeps reporting only car 0; the rest go stale after 1 s.
-        a.report(1, &[car(0, 0.0)], 2_100_000);
+        a.report(1, &[car(0, 0.0)], 2_100_000, 2_100_000);
         assert!(a.relay_due(2_200_000));
         assert_eq!(a.stored(), 1);
         // The cap.
         let crowd: Vec<_> = (0..100).map(|i| car(1000 + i, 1.0)).collect();
-        a.report(1, &crowd, 2_300_000);
+        a.report(1, &crowd, 2_300_000, 2_300_000);
         assert_eq!(a.near([0.0, 0.0, 0.0]).len(), MAX_PER_PLAYER);
     }
 
@@ -214,7 +227,7 @@ mod tests {
         // 40 moving cars and 40 parked ones, the parked ones nearer.
         let mut all: Vec<_> = (0..40).map(|i| car(i, 50.0 + i as f64)).collect();
         all.extend((0..40).map(|i| parked(100 + i, i as f64)));
-        a.report(1, &all, 1_000_000);
+        a.report(1, &all, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
         let near = a.near([0.0, 0.0, 0.0]);
         assert_eq!(near.len(), MAX_PER_PLAYER + MAX_PARKED_PER_PLAYER);
@@ -226,5 +239,24 @@ mod tests {
         assert_eq!(a.stored(), 40);
         assert!(a.relay_due(6_100_000));
         assert_eq!(a.stored(), 0);
+    }
+
+    #[test]
+    fn a_late_older_report_loses_per_entity_but_its_other_entities_count() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        // Report 2 (host time 2) arrives first, then report 1 (host time 1).
+        a.report(1, &[car(1, 20.0)], 2, 1_000_000);
+        a.report(1, &[car(1, 10.0), car(2, 50.0)], 1, 1_000_100);
+        let x = |a: &mut Ambient, k: u16| a.near([0.0, 0.0, 0.0]).iter().find(|e| e.key == k).map(|e| e.pos[0]);
+        assert_eq!(x(&mut a, 1), Some(20.0));
+        assert_eq!(x(&mut a, 2), Some(50.0));
+        assert_eq!(a.stats.stale_entities, 1);
+        // Same host time (one scan split into messages): the later one counts.
+        a.report(1, &[car(1, 21.0)], 2, 1_000_200);
+        assert_eq!(x(&mut a, 1), Some(21.0));
+        // The host restarted its clock: after the reorder window its reports count again.
+        a.report(1, &[car(1, 30.0)], 0, 1_000_200 + REORDER_WINDOW_US + 1);
+        assert_eq!(x(&mut a, 1), Some(30.0));
     }
 }

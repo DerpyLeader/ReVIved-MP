@@ -164,9 +164,9 @@ impl Server {
                 self.remove(id, "bye");
                 return out;
             }
-            Message::Ambient { entities, .. } => {
+            Message::Ambient { time_us, entities } => {
                 if self.cfg.ambient {
-                    self.ambient.report(id, &entities, now_us);
+                    self.ambient.report(id, &entities, time_us, now_us);
                 } else {
                     self.ambient.stats.not_host += 1;
                 }
