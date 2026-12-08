@@ -860,6 +860,16 @@ impl World {
                 self.cars.insert(id, car);
                 return;
             }
+            // Never make their car inside ours or on top of us (both players load the same save at the same
+            // spot): wait until one of the two has moved.
+            {
+                let local = engine::local_ped();
+                let mine = unsafe { engine::ped_vehicle(local) };
+                let near_me = unsafe { engine::position(local) }.distance(at) < 3.0 || mine.is_some_and(|c| unsafe { engine::position(c) }.distance(at) < 3.5);
+                if near_me {
+                    return;
+                }
+            }
             let Some(model_id) = self.models.vehicle(v.model, id, at) else { return };
             // A95: nothing of ours may stand where their car goes (c93-16: a parked car of this game was
             // tipped over by the copy made inside it). Empty, still cars within 3 m of the spot go first.
@@ -3011,6 +3021,12 @@ impl Car {
                 // Too young to delete safely: the tick deletes it once it is old enough (if that slot still
                 // holds this very car: c93-22 went down at load with pointer-only bookkeeping).
                 g.push((self.ptr, slot, self.born));
+                // Out of the way meanwhile (c93-22/23: a young car left standing inside the local player's
+                // own car at load took the game down): 300 m straight up, it is gone before it lands.
+                unsafe {
+                    let at = engine::position(self.ptr);
+                    engine::set_entity_position(self.ptr, Vec3::new(at.x, at.y, at.z + 300.0), true);
+                }
             }
         }
         // Params freed only once the world is done with them.
