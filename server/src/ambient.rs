@@ -580,6 +580,66 @@ mod tests {
         assert_eq!(b.place(&[(1, HOME), (2, [5.0, 0.0, 0.0])], 12_100_000), vec![(1, 2)]);
     }
 
+    /// B122 review: two wanted followers. The most wanted takes over; when the host's own level ends while
+    /// another follower is still wanted, the area moves on to that one (one more hand-over per such change).
+    #[test]
+    fn wanted_hand_over_goes_to_the_most_wanted_and_moves_on_when_the_host_is_clear() {
+        let mut a = Ambient::default();
+        for id in 1..=3 {
+            a.offer(id, true);
+        }
+        a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0]), (3, [20.0, 0.0, 0.0])], 0);
+        assert_eq!((a.source_of(1), a.source_of(2), a.source_of(3)), (1, 1, 1));
+        // Same moment, two wanted followers: the higher level hosts (here 3 over 2).
+        a.wanted.insert(2, 1);
+        assert_eq!(a.set_wanted(3, 4), vec![(1, 3), (2, 3), (3, 3)]);
+        // Tie on level: the lower id. Rebuild from 1 hosting.
+        let mut t = Ambient::default();
+        for id in 1..=3 {
+            t.offer(id, true);
+        }
+        t.place(&[(1, HOME), (2, [10.0, 0.0, 0.0]), (3, [20.0, 0.0, 0.0])], 0);
+        t.wanted.insert(3, 2);
+        assert_eq!(t.set_wanted(2, 2), vec![(1, 2), (2, 2), (3, 2)]);
+        // 2's level ends while 3 is still wanted: 3 hosts now.
+        assert_eq!(t.set_wanted(2, 0), vec![(1, 3), (2, 3), (3, 3)]);
+        // 3's ends too: nobody wanted, no further hand-over.
+        assert_eq!(t.set_wanted(3, 0), vec![]);
+        assert_eq!(t.hosts(), 1);
+    }
+
+    /// B122 review: a wanted follower at the edge of its host's area takes it over; a follower on the far side of
+    /// the old host is now out of reach of the new one and hosts its own area.
+    #[test]
+    fn wanted_take_over_at_the_area_edge_splits_off_a_far_follower() {
+        let mut a = Ambient::default();
+        for id in 1..=3 {
+            a.offer(id, true);
+        }
+        // 2 and 3 join 1's area within 100 m, then walk out to 150 m on opposite sides (still within 160 m).
+        a.place(&[(1, HOME), (2, [50.0, 0.0, 0.0]), (3, [-50.0, 0.0, 0.0])], 0);
+        a.place(&[(1, HOME), (2, [150.0, 0.0, 0.0]), (3, [-150.0, 0.0, 0.0])], 1_000_000);
+        assert_eq!((a.source_of(1), a.source_of(2), a.source_of(3)), (1, 1, 1));
+        // 2 becomes wanted: 1 (150 m away) follows it, 3 (300 m away) hosts on its own.
+        assert_eq!(a.set_wanted(2, 1), vec![(1, 2), (2, 2), (3, 3)]);
+        assert_eq!(a.hosts(), 2);
+    }
+
+    /// B122 review: a wanted level does not outlive the player: after leaving and joining again it is clear
+    /// until the client says otherwise (the client resends its level every 10 s).
+    #[test]
+    fn a_wanted_level_is_forgotten_when_the_player_leaves() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0])], 0);
+        assert_eq!(a.set_wanted(2, 3), vec![(1, 2), (2, 2)]);
+        assert_eq!(a.remove(2), vec![(1, 1)]);
+        a.offer(2, true);
+        a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0])], 1_000_000);
+        assert_eq!((a.source_of(1), a.source_of(2)), (1, 1), "2 comes back as a follower, not as the wanted host");
+    }
+
     #[test]
     fn vehicle_looks_are_kept_per_host_for_later_followers() {
         let mut a = Ambient::default();
