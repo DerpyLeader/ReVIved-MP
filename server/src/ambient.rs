@@ -41,6 +41,10 @@ pub const REORDER_WINDOW_US: u64 = 250_000;
 /// B119: most AmbientKill events the server passes on from one player per second (a ped dies once; a burst
 /// from one grenade stays well under this, a looping client doesn't flood the host's reliable queue).
 pub const MAX_KILLS_PER_SEC: u32 = 16;
+/// B123: most A119 hits (AmbientKill with how >= 0x80) passed on from one player per second, counted apart from
+/// deaths, so a follower spraying a crowd (one hit per ped per 200 ms) can never use up the budget of the death
+/// report that follows (sent once).
+pub const MAX_HITS_PER_SEC: u32 = 48;
 /// A118 (area hosting): a player this near a host gets its world from it; two hosts this near become one.
 pub const AREA_JOIN_M: f64 = 100.0;
 /// A118: a player farther than this from its host hosts its own area (its copies of the host's NPCs stay
@@ -116,6 +120,8 @@ pub struct Ambient {
     outfit_seq: u64,
     /// B119: per player, (start of the current 1 s window, kills passed on in it).
     kill_rate: HashMap<u8, (u64, u32)>,
+    /// B123: the same for hits (how >= 0x80), a budget of their own.
+    hit_rate: HashMap<u8, (u64, u32)>,
     pub stats: AmbientStats,
 }
 
@@ -187,6 +193,7 @@ impl Ambient {
         self.offers.remove(&id);
         self.wanted.remove(&id);
         self.kill_rate.remove(&id);
+        self.hit_rate.remove(&id);
         self.track.remove(&id);
         self.assign()
     }
@@ -477,7 +484,7 @@ impl Ambient {
     /// B119/A110: an AmbientKill from player `from` about its host's ped `key`. Returns the host to pass it to,
     /// or None to drop it: `from` has no host or is one itself, `how` not 1 (died) or 2 (went down), a key the
     /// server doesn't hold as a ped of that host (a kill aimed at the previous host's keys after a handover,
-    /// or made up), or more than [`MAX_KILLS_PER_SEC`] from that player.
+    /// or made up), or more than [`MAX_KILLS_PER_SEC`] deaths/downs (or [`MAX_HITS_PER_SEC`] hits) from that player.
     pub fn kill(&mut self, from: u8, key: u16, how: u8, now_us: u64) -> Option<u8> {
         let host = self.source_of(from);
         let ok = host != 0
@@ -486,11 +493,13 @@ impl Ambient {
             // 1 died, 2 went down; from 0x80 a hit (A119: the low 7 bits are the damage in steps of 2).
             && matches!(how, 1 | 2 | 0x80..=0xFF)
             && self.areas.get(&host).is_some_and(|a| a.entities.contains_key(&(AmbientKind::Ped as u8, key)));
-        let rate = self.kill_rate.entry(from).or_insert((now_us, 0));
+        // B123: hits and deaths have separate budgets: a burst of hits must not drop the one death report.
+        let (rates, max) = if how >= 0x80 { (&mut self.hit_rate, MAX_HITS_PER_SEC) } else { (&mut self.kill_rate, MAX_KILLS_PER_SEC) };
+        let rate = rates.entry(from).or_insert((now_us, 0));
         if now_us.saturating_sub(rate.0) >= 1_000_000 {
             *rate = (now_us, 0);
         }
-        if !ok || rate.1 >= MAX_KILLS_PER_SEC {
+        if !ok || rate.1 >= max {
             self.stats.kills_dropped += 1;
             return None;
         }
@@ -670,6 +679,27 @@ mod tests {
         assert!(a.kill(2, 39, 1, 1_600_000).is_some(), "a new second");
         a.remove(2);
         assert_eq!(a.kill_rate.len(), 1, "a leaver's budget goes with it");
+    }
+
+    #[test]
+    fn a_burst_of_hits_never_drops_the_death_that_follows() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        let peds: Vec<_> = (0..40).map(|k| ped(k, 0.0)).collect();
+        a.report(1, &peds, 0, 0);
+        // A follower sprays 40 peds: one hit each, several times within the second.
+        let hits = (0..3).flat_map(|_| 0..40u16).filter(|&k| a.kill(2, k, 0x80 | 10, 100_000).is_some()).count();
+        assert_eq!(hits, MAX_HITS_PER_SEC as usize, "hits have their own cap");
+        // Every one of them dies in the same second: all deaths still reach the host, up to the death cap.
+        let deaths = (0..40u16).filter(|&k| a.kill(2, k, 1, 200_000) == Some(1)).count();
+        assert_eq!(deaths, MAX_KILLS_PER_SEC as usize);
+        assert!(a.kill(2, 0, 2, 300_000).is_none(), "downs share the death budget");
+        assert!(a.kill(2, 0, 0x81, 1_200_000).is_some(), "a new second for hits");
+        assert!(a.kill(2, 0, 0x7f, 1_200_000).is_none(), "0x03..=0x7f stay refused");
+        assert!(a.kill(1, 0, 0x90, 1_200_000).is_none(), "the host doesn't report hits on its own peds");
+        a.remove(2);
+        assert!(!a.hit_rate.contains_key(&2) && !a.kill_rate.contains_key(&2), "a leaver's budgets go with it");
     }
 
     const FAR: [f64; 3] = [2000.0, 0.0, 0.0];
