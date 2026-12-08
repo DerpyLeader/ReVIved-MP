@@ -68,7 +68,7 @@ pub enum ToNet {
 
 /// B99: how often the host reports its ambient entities, and the most per report.
 pub const AMBIENT_REPORT_EVERY_US: u64 = 100_000;
-pub const MAX_AMBIENT_REPORT: usize = 96;
+pub const MAX_AMBIENT_REPORT: usize = 128;
 /// B99: relay messages kept for the game between two ticks (36 entities per relay = 3 messages).
 const MAX_AMBIENT_INBOX: usize = 12;
 /// B111: ped outfits kept for the game between two ticks, and most taken from the game per tick as host.
@@ -1013,7 +1013,7 @@ mod tests {
         let mut s = Session::new();
         s.ambient.on = true;
         let mut g = MockGame::new();
-        g.ambient = (0..120).map(car).collect();
+        g.ambient = (0..MAX_AMBIENT_REPORT as u16 + 24).map(car).collect();
         assert!(!s.tick(&mut g, 0).iter().any(|m| matches!(m, ToNet::AmbientOffer(_))), "not joined yet");
         s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
         let out = s.tick(&mut g, 10_000);

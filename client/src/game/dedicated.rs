@@ -657,6 +657,8 @@ struct World {
     wanted_sent: Option<(u8, Instant)>,
     wanted_at: Option<Instant>,
     law_sent_at: Option<Instant>,
+    /// A116 host: police peds (entity id) we sent after a player's body, which player and when.
+    law_tasked: BTreeMap<u32, (u8, Instant)>,
     /// A116 follower: what the host says its armed peds do (weapon, target player, flags, shots), by key, and
     /// the shot count we have played for each.
     amb_combat: BTreeMap<u16, (u32, u8, u8, u8)>,
@@ -2497,7 +2499,10 @@ impl World {
                     .any(|(_, c, _)| c.flags & revived_proto::ambient_flags::DRIVEN != 0 && Vec3::new(c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32).distance(at0) < 3.0);
                 // 0.0.58: 40 walkers (was 16) and up to 64 with drivers (was 32): the tester saw NPCs on the
                 // host's screen that the other players did not have; the server now relays up to 60 per player.
-                if self.amb_peds.len() >= if is_driver { 64 } else { 40 } {
+                // 0.0.63: 60 walkers and up to 88 with drivers (40 and 64 before): with the server no longer
+                // losing a ped that shares its key with a vehicle, the host's 62-66 peds on foot within 100 m
+                // (c93-48) fit; the server relays up to 96 per player.
+                if self.amb_peds.len() >= if is_driver { 88 } else { 60 } {
                     continue;
                 }
                 let req_id = 150 + (e.key % 40) as u8;
@@ -3087,17 +3092,19 @@ impl World {
                         continue;
                     }
                     let at = engine::position(ped);
-                    if !centres.iter().any(|c| c.distance(at) <= 100.0) || engine::death_state(ped) != 0 || !ped_has_tasks(ped) || !ped_has_health(ped) {
+                    if !centres.iter().any(|c| c.distance(at) <= 100.0) || engine::death_state(ped) != 0 || !ped_has_tasks(ped) {
                         continue;
                     }
                     let hd = Handle(engine::script_handle(ped));
                     // Police: the "COP" relationship group (c93-47: 4 peds with it arrived 70 s after the host
                     // got a wanted level; none before). In their car or on foot.
                     let law = n_group.is_some_and(|n| cmd::invoke(n, Args::new().handle(hd), 1).u32() == REL_GROUP_COP);
+                    // c93-49: 10 police peds within 60 m were all skipped here because they have no health
+                    // component (peds sitting in vehicles don't); only the on-foot work below needs it.
                     if law {
                         self.law_peds.push(ped);
                     }
-                    if engine::ped_vehicle(ped).is_some() {
+                    if engine::ped_vehicle(ped).is_some() || !ped_has_health(ped) {
                         continue;
                     }
                     let weapon = held_item(ped);
@@ -3165,6 +3172,7 @@ impl World {
         if self.law_sent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) && !self.law_peds.is_empty() {
             self.law_sent_at = Some(Instant::now());
             let Some(n_combat) = self.native(N_TASK_COMBAT_PED) else { return };
+            self.law_tasked.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(60));
             for (id, body) in &bodies {
                 if self.wanted.get(id).is_none_or(|(l, _)| *l == 0) {
                     continue;
@@ -3178,7 +3186,7 @@ impl World {
                         if sent >= 4 {
                             break;
                         }
-                        if engine::position(cop).distance(at) > 80.0 {
+                        if engine::position(cop).distance(at) > 80.0 || !ped_has_tasks(cop) {
                             continue;
                         }
                         let hc = Handle(engine::script_handle(cop));
@@ -3186,6 +3194,13 @@ impl World {
                         if !t.is_none() && cmd::entity_from_handle(t) == *body {
                             continue;
                         }
+                        // Once per officer and player in 20 s: asked again every 2 s (c93-47: 8 times in 15 s
+                        // for one officer) the task starts over each time and never gets anywhere.
+                        let cop_id = engine::entity_id(cop);
+                        if self.law_tasked.get(&cop_id).is_some_and(|(p, t)| p == id && t.elapsed() < Duration::from_secs(20)) {
+                            continue;
+                        }
+                        self.law_tasked.insert(cop_id, (*id, Instant::now()));
                         cmd::invoke(n_combat, Args::new().handle(hc).handle(hb).u32(0).i32(16).i32(0).i32(0), 0);
                         LAW_SENT.fetch_add(1, Relaxed);
                         sent += 1;
@@ -3435,11 +3450,19 @@ impl World {
                     continue;
                 }
                 let d = engine::position(ped).distance(me);
-                if d > 120.0 || !ped_has_tasks(ped) || !ped_has_health(ped) {
+                if d > 120.0 || !ped_has_tasks(ped) {
                     continue;
                 }
                 let hd = Handle(engine::script_handle(ped));
                 let group = cmd::invoke(n_group, Args::new().handle(hd), 1).u32();
+                if !ped_has_health(ped) {
+                    // No health component (a ped sitting in a vehicle, as far as seen): group and place only.
+                    if group == REL_GROUP_COP {
+                        out.push(format!("law #{:04x} m={:08x} grp={group:08x} d={d:.0} in_car={} no health component: weapon and target not read",
+                            copy_key.map_or(engine::entity_id(ped) & 0xffff, u32::from), engine::model_of(ped) as u32, engine::ped_vehicle(ped).is_some()));
+                    }
+                    continue;
+                }
                 let model = engine::model_of(ped) as u32;
                 let hud = engine::held_weapon(ped) as u64 & 0x1_ffff_ffff;
                 let item = held_item(ped);
@@ -4998,7 +5021,10 @@ unsafe fn outfit_fill(h: u32, items: &[[u32; 2]]) -> bool {
             && super::mem::read_into(free_at, &mut b)
             && b == [0xe8, 0x75, 0xde, 0x00, 0x03]
     });
-    if !ok || items.is_empty() || items.len() > 255 || !*ON.get_or_init(|| std::env::var("REVIVED_OUTFIT_FILL").map_or(true, |v| v != "0")) {
+    // Off unless REVIVED_OUTFIT_FILL=1: c93-49 showed the same result as the add-item command (a copy keeps
+    // about half of its original's items either way: the model's own items do not take), so the direct write
+    // buys nothing yet.
+    if !ok || items.is_empty() || items.len() > 255 || !*ON.get_or_init(|| std::env::var("REVIVED_OUTFIT_FILL").is_ok_and(|v| v == "1")) {
         return false;
     }
     let alloc: extern "C" fn(u32, usize) -> usize = core::mem::transmute(viper_rt::link::game_addr(0x04D9_C140));

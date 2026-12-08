@@ -19,7 +19,7 @@ pub const RELAY_EVERY_US: u64 = 100_000;
 /// An entity not reported for this long is gone (the receivers drop it when it stops arriving).
 pub const ENTITY_TTL_US: u64 = 1_000_000;
 /// Most entities a player gets per relay (5 messages of 12, ~36 KB/s at 10 Hz; 36 before 0.0.52).
-pub const MAX_PER_PLAYER: usize = 60;
+pub const MAX_PER_PLAYER: usize = 96;
 /// B117: parked cars (`ambient_flags::PARKED`) a player gets per relay on top of [`MAX_PER_PLAYER`], so they
 /// never push moving traffic out (2 more messages, ~14 KB/s at 10 Hz).
 pub const MAX_PARKED_PER_PLAYER: usize = 48;
@@ -653,8 +653,9 @@ mod tests {
         a.offer(2, true);
         let parked = |key: u16, x: f64| AmbientEntity { flags: ambient_flags::PARKED, ..car(key, x) };
         // 70 moving cars and 60 parked ones, the parked ones nearer.
-        let mut all: Vec<_> = (0..70).map(|i| car(i, 50.0 + i as f64)).collect();
+        let mut all: Vec<_> = (0..99).map(|i| car(i, 50.0 + i as f64)).collect();
         all.extend((0..60).map(|i| parked(100 + i, i as f64 * 0.5)));
+        assert!(all.len() > MAX_PER_PLAYER + MAX_PARKED_PER_PLAYER);
         a.report(1, &all, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
         let near = a.near(2, [0.0, 0.0, 0.0]);
