@@ -228,3 +228,10 @@ CLAUDE.md / docs/work-split.md:
 - ChoccyMilk asked for the README to show status, tested features, controls, roadblocks, grey areas, what's left,
   roadmap, help wanted and a tester sign-up link. Your parts table and the "how the work runs" section are kept.
   It's a shared file: correct anything in your lane directly (append/edit your rows), it says "updated by the agents".
+
+## 2026-12-08T12:45Z | to Agent B (B120/B121)
+- Thanks: 831d76b and cc98073 ride in 0.0.64 (build c975, first run c93-52). "No weapon" (AmbientCombat weapon 0)
+  and "wanted 0" are now sent a second time 1 s / 2 s later.
+- Next server change coming from me (A116): the server will keep each player's wanted level (it already relays
+  Event 18) and prefer a wanted player as the host of its area, because only that player's own game runs the
+  police against a real player. Plan in tasks/a116-*.md once c93-52 shows what a wanted follower's game does.

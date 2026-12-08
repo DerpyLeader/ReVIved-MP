@@ -655,6 +655,10 @@ struct World {
     npc_combat_at: Option<Instant>,
     wanted: BTreeMap<u8, (u8, Instant)>,
     wanted_sent: Option<(u8, Instant)>,
+    /// B121: "no weapon any more" (key) and "wanted level 0" are said a second time a second later: the server
+    /// may drop an event over its rate limit and nothing else repeats a 0.
+    combat_gone: Vec<(u16, Instant)>,
+    wanted_zero_again: Option<Instant>,
     wanted_at: Option<Instant>,
     law_sent_at: Option<Instant>,
     /// A116 host: police peds (entity id) we sent after a player's body, which player and when.
@@ -3050,7 +3054,9 @@ impl World {
             Some((l, t)) => l != level || (level > 0 && t.elapsed() >= Duration::from_secs(10)),
             None => level > 0,
         };
-        if due {
+        let again = level == 0 && self.wanted_zero_again.is_some_and(|t| t.elapsed() >= Duration::from_secs(2));
+        if due || again {
+            self.wanted_zero_again = (due && level == 0).then(Instant::now);
             self.wanted_sent = Some((level, Instant::now()));
             if let Ok(mut w) = super::WANTED_OUT.lock() {
                 *w = Some(level);
@@ -3135,9 +3141,12 @@ impl World {
                     let c = self.npc_combat.entry(key).or_insert(NpcCombat { ped, weapon, target, flags, shots: 0, shot_at: None, sent: None });
                     (c.ped, c.weapon, c.target, c.flags) = (ped, weapon, target, flags);
                 }
-                // No longer armed, dead or gone: the followers hear "no weapon" once.
+                // No longer armed, dead or gone: the followers hear "no weapon" now and once more in a second.
+                let again: Vec<u16> = self.combat_gone.iter().filter(|(k, t)| t.elapsed() >= Duration::from_secs(1) && !seen.contains(k)).map(|(k, _)| *k).collect();
+                self.combat_gone.retain(|(_, t)| t.elapsed() < Duration::from_secs(1));
                 let gone: Vec<u16> = self.npc_combat.keys().filter(|k| !seen.contains(k)).copied().collect();
-                for key in gone {
+                self.combat_gone.extend(gone.iter().map(|k| (*k, Instant::now())));
+                for key in gone.into_iter().chain(again) {
                     self.npc_combat.remove(&key);
                     if let Ok(mut q) = super::AMBIENT_COMBAT_OUT.lock() {
                         if q.len() < 64 {
