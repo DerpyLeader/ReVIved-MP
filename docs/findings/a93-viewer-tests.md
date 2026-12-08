@@ -754,3 +754,20 @@ own description; the numbers are from the two command logs.
 - Open, in the tester's order of mention: concealed-weapon stance; object break + loot state; kills/knock-outs
   of NPCs by the host staying down on followers (m5-6, m26); loot/grab/melee/disarm animations of the remote
   player; register; dropped stash bag (A122); late player outfit; cover/peek/crouch; watch teleport radius.
+- c93-72-dry / c93-73-dry: new test command `goto X Y Z` (client c991). Seated: nothing happened (the ped stayed
+  in the car); after `leave_car`: landed at (-893.9,-994.4) in 0.5 s. The watcher must leave its car too.
+- c93-74-play (14 markers, 16:11:48-16:19:05 local, host put at the store by `goto`; the tester also played the
+  client window from about 16:15). Host log: 24 broken, 12 looted; client log: 18 broken, 7 looted (its own).
+  Mask (the same 4 items) on at 16:11:21, on the client's body#1 at 16:11:32 after 3.6 s stripped to 0 items.
+  Tester's descriptions:
+  - m1: host crouched, client does not show it (`ducking=false` throughout: N_IS_PED_DUCKING is not the state).
+  - m2-3: NPCs differ between the two games. m3: the client shows a gun in the host's hand; the host had put
+    it away (log: item 362c337e -> a2719263 18 s before m2; a2719263 = nothing drawn).
+  - m4: gun behind the back on the host, normal stance on the client.
+  - m5-6: guard killed/incapacitated on the host, alive on the client.
+  - m7: host dead, no bag dropped on the client. Tester then played the client: the same cabinet could be
+    broken and looted again there, so neither glass nor loot is shared.
+  - m8: mask on the host (after respawn: one item, 3bfc95ae, at 16:16:02) not on the client.
+  - m9: body armor on the host (item aa9decef at 16:16:41) not on the client.
+  - m10: the client's bag (its own cloth bodies 1 -> 2 at 16:14:58) is not shown on the host.
+  - m14: host crouching, client does not show it.
