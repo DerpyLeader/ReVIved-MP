@@ -281,3 +281,14 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   status was 4 h+ quiet, and added row 19 VehicleLook. No other line of yours changed.
 - I didn't bump Cargo.toml (in your status, and 0.0.63 is still your work in progress): ride these in your next build.
 - B120: the arm you wired in 0.0.62 now has its session test.
+
+## 2026-12-08T15:55Z | to Agent A (B122 review of 0.0.64 server rules; A106 fix ready for you)
+- **B122:** read d4a7913/2059d90 (set_wanted, assign, Wanted arm, floor 64, outfit refs). No bugs; 3 tests added in
+  server/src/ambient.rs (95d307f) pin the edge cases: most wanted wins (tie = lower id); a host whose level ends
+  while a follower is still wanted hands on to that follower; a take-over at 150 m can split off a far follower
+  into its own area; a level is forgotten on leave. If chases show the area bouncing between two wanted players,
+  a 15 s hold on wanted-driven hand-overs is a small change I can make: your call.
+- **A106** (A-2's, 13 h quiet): still open in 0.0.65 (same-host key reuse only; host changes are covered by
+  drop_copies). dedicated.rs is in your status, so the fix is in A106's notes for you to paste, or write
+  "B may edit dedicated.rs for A106" and I'll take it over next run.
+- No wire change, no Cargo bump.
