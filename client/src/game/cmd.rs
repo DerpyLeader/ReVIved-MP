@@ -251,6 +251,29 @@ impl World {
                         .collect();
                     let models: Vec<String> = self.amb_cars.values().map(|(c, _, _)| format!("{:08x}", c.model)).collect();
                     self.cmd.log.push(format!("traffic-models: label={} {}", a.unwrap_or("-"), models.join(" ")));
+                    let owned = self
+                        .amb_cars
+                        .values()
+                        .filter(|(c, _, _)| c.live())
+                        .filter(|(c, _, _)| {
+                            let f = core::mem::transmute::<usize, extern "C" fn(usize) -> usize>(viper_rt::link::game_addr(g::ENTITY_SCRIPT_OWNER.rva));
+                            f(c.ptr) != 0
+                        })
+                        .count();
+                    let perr: Vec<f32> = self
+                        .amb_peds
+                        .values()
+                        .filter(|(p, _, _, _)| p.live())
+                        .map(|(p, e, _, _)| {
+                            let at = engine::position(p.ptr);
+                            (at.x - e.pos[0] as f32).hypot(at.y - e.pos[1] as f32)
+                        })
+                        .collect();
+                    let pmean = if perr.is_empty() { 0.0 } else { perr.iter().sum::<f32>() / perr.len() as f32 };
+                    self.cmd.log.push(format!(
+                        "peds: label={} copies={} mean_err={pmean:.2} max_err={:.2} made={} drivers={} script_owned_cars={owned} cap={}",
+                        a.unwrap_or("-"), perr.len(), perr.iter().copied().fold(0.0f32, f32::max), self.amb_peds_made, self.amb_drivers, TEST_AMB_CAP.load(Relaxed)
+                    ));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().map(|e| e.0).sum::<f32>() / errs.len() as f32 };
                     let max = errs.iter().map(|e| e.0).fold(0.0f32, f32::max);
                     let list: Vec<String> = errs.iter().map(|(e, v)| format!("{e:.1}m@{v:.0}mps")).collect();
@@ -264,6 +287,11 @@ impl World {
                     let off = a == Some("off");
                     if verb == "watch" { TEST_WATCH_OFF.store(off, Relaxed) } else { TEST_AMBIENT_OFF.store(off, Relaxed) }
                     format!("{verb} off = {off}")
+                }
+                "amb" if a == Some("cap") => {
+                    let n = b.and_then(|v| v.parse::<u32>().ok()).unwrap_or(24);
+                    TEST_AMB_CAP.store(n, Relaxed);
+                    format!("traffic copies capped at {n}")
                 }
                 "amb" => {
                     // amb parked|traffic|clear on|off: parts of ambient sync on this client (test only).
@@ -448,12 +476,14 @@ impl World {
         let la = crate::game::LOCAL_AIM.load(Relaxed);
         let cam = crate::game::real::live_camera_aim().map(|(_, f)| ((-f[0]).atan2(f[1]).to_degrees(), f[2].clamp(-1.0, 1.0).asin().to_degrees()));
         s.push_str(&format!(
-            " aim=[sent={} cam_yaw={:.0} cam_pitch={:.0} body_heading={:.0}] last_shot_seen=[{}]",
+            " aim=[sent={} cam_yaw={:.0} cam_pitch={:.0} body_heading={:.0}] last_shot_seen=[{}] bodies_fired_real={} body_ammo={}",
             la >> 63,
             cam.map_or(f32::NAN, |c| c.0),
             cam.map_or(f32::NAN, |c| c.1),
             engine::heading(local).to_degrees(),
             LAST_SHOT_SEEN.lock().map(|l| l.clone()).unwrap_or_default(),
+            self.shots_fired_real,
+            self.gunner_ammo,
         ));
         for p in peers {
             s.push_str(&format!(

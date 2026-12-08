@@ -2649,7 +2649,7 @@ impl World {
                     self.amb_cars.insert(e.key, (car, e, now));
                     continue;
                 }
-                if self.amb_cars.len() >= 24 {
+                if self.amb_cars.len() >= TEST_AMB_CAP.load(Relaxed) as usize {
                     continue;
                 }
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
@@ -3302,6 +3302,8 @@ pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 /// Bits: 1 = no parked copies, 2 = no traffic copies, 4 = don't clear our own traffic/parked cars,
 /// 8 = traffic copies made but not steered, 16 = steered without the angular-velocity native.
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
+/// How many traffic copies this client keeps at most (24; lowered by the test command `amb cap N`).
+pub(super) static TEST_AMB_CAP: AtomicU32 = AtomicU32::new(24);
 
 /// c93-24 (opt-in, REVIVED_AMB_MISSION=1): traffic copies are marked as mission entities so the title's
 /// population code leaves them alone (it removes, reuses or takes over empty random cars on a road), and
