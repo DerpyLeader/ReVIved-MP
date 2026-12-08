@@ -373,6 +373,8 @@ struct Actor {
     /// A98: when the body's gun was last checked against what it should hold, and retries made.
     arm_check: Option<Instant>,
     arm_retries: u8,
+    /// A105: the aim point and goal of the last aim task given.
+    aim_at: Option<(Vec3, Vec3)>,
 }
 
 impl Actor {
@@ -1495,6 +1497,7 @@ impl World {
                             was_climb: false,
                             arm_check: None,
                             arm_retries: 0,
+                            aim_at: None,
                             held: None,
                             dressed: false,
                             killed: None,
@@ -1812,8 +1815,13 @@ impl World {
                     grey_aim = Some((aim_handler, at, None));
                 }
                 if let Some((handler, at, spot)) = grey_aim {
-                    let every = if aiming_now { 400 } else { 1000 };
-                    if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(every)) {
+                    // c93-26: asked again every 0.4 s the body never got its gun up (the task starts over each
+                    // time). Ask again only when the aim point or the goal has really moved, else every 3 s.
+                    let moved = actor.aim_at.is_none_or(|(a, g)| a.distance(at) > 1.5 || g.distance(spot.unwrap_or(goal)) > 0.6);
+                    let due = actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(if aiming_now { 3000 } else { 1000 }));
+                    let settle = actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(350));
+                    if due || (aiming_now && moved && settle) {
+                        actor.aim_at = Some((at, spot.unwrap_or(goal)));
                         let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
                         unsafe { Self::grey_aim_task(handler, handle, spot.unwrap_or(goal), at, p.gait) };
                         actor.last_goal = Some((goal, Instant::now()));
@@ -2255,6 +2263,7 @@ impl World {
                             was_climb: false,
                             arm_check: None,
                             arm_retries: 0,
+                            aim_at: None,
                         held: None,
                         dressed: false,
                         killed: None,
