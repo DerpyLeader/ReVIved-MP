@@ -848,7 +848,7 @@ impl World {
                     self.amb_parked.retain(|_, (c, _, _)| c.ptr != ptr);
                     // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
                     // velocity we set takes (a70-08: stop-start movement).
-                    self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
+                    self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
                     self.entry_wait.remove(&id);
                     self.cars_adopted += 1;
                     return;
@@ -903,7 +903,7 @@ impl World {
             };
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+            self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
             self.entry_wait.remove(&id);
             self.cars_made += 1;
         }
@@ -920,6 +920,9 @@ impl World {
         unsafe {
             // The game finishes a new vehicle over its first frames: wake its physics until it takes,
             // and seat the body only once that's done (as VIper's own spawner does).
+            if !car.settle() {
+                return; // the world entity manager is still registering it
+            }
             if !car.awake {
                 car.awake = engine::add_entity_to_world_and_wake(car.ptr);
                 if !car.awake && car.born.elapsed() < Duration::from_secs(3) {
@@ -1300,7 +1303,7 @@ impl World {
                         self.models.done(254);
                         if let Some((ptr, params)) = engine::create_vehicle(model_id, at, h) {
                             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
-                            self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+                            self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
                             self.detail = format!("test: spawned car {low:08x} at ({:.1},{:.1})", at.x, at.y);
                         }
                     }
@@ -2548,7 +2551,7 @@ impl World {
                     .filter(|(d, _)| *d < 2.5)
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, ptr)) = same {
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_adopted += 1;
                     continue;
@@ -2568,7 +2571,7 @@ impl World {
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_made += 1;
                     self.park_made_last = Some(now);
@@ -2589,7 +2592,7 @@ impl World {
         }
         for (car, _, _) in self.amb_parked.values_mut() {
             car.params_cleanup();
-            if !car.awake {
+            if !car.awake && car.settled.is_some() {
                 car.awake = unsafe { engine::add_entity_to_world_and_wake(car.ptr) };
             }
         }
@@ -2711,7 +2714,7 @@ impl World {
                 if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     if amb_mission() {
                         if let Some(n) = self.native(N_SET_ENTITY_AS_MISSION_ENTITY) {
                             unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).bool(true).bool(true), 0) };
@@ -2747,6 +2750,9 @@ impl World {
                 continue;
             }
             unsafe {
+                if car.settled.is_none() && !car.adopted {
+                    continue; // not steered, moved or added before the world entity manager is done with it
+                }
                 if !car.awake {
                     car.awake = engine::add_entity_to_world_and_wake(car.ptr);
                     if !car.awake && car.born.elapsed() < Duration::from_secs(3) {
@@ -3082,6 +3088,8 @@ impl Models {
 struct Car {
     /// Pool slot and generation when the record was made.
     slot: Option<u32>,
+    /// When the world entity manager was first seen to be done registering it (see `Car::settle`).
+    settled: Option<Instant>,
     ptr: usize,
     model: u32,
     params: Option<Box<engine::VehicleParams>>,
@@ -3108,11 +3116,35 @@ impl Car {
     /// (`KEEP_MS`): at a busy road copies came and went within 1.5-3 s and the title's main thread stopped,
     /// even with the copies standing still. Cars we did not make are never deleted by us, so they pass.
     fn old_enough(&self) -> bool {
-        self.adopted || self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 2000)
+        self.adopted || (self.settled_for(2000) && self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 2000))
     }
-    /// The create params must outlive the world's use of them (`vehicle_params::KEEP_MS`).
+    /// c93-33: at the busy-road freeze the title's main thread waits for the world entity manager's async
+    /// work while worker jobs wait for the manager's lock. The manager keeps a pointer to a new vehicle's
+    /// create params "until it has processed the new entity"; we freed them after a fixed 3.5 s, steered,
+    /// re-added and deleted cars whether or not it was done. Now nothing touches a car we made until the
+    /// manager no longer lists it as pending (the title's own check) and its physics instance is attached.
+    fn settle(&mut self) -> bool {
+        if self.adopted {
+            return true;
+        }
+        if self.settled.is_none() && self.live() {
+            // SAFETY: a live vehicle; the check is the one the title's update scheduler uses.
+            let done = unsafe { !world_pending(self.ptr) && super::mem::read::<usize>(self.ptr + g::entity::PHYSICS_INST) != 0 };
+            if done {
+                self.settled = Some(Instant::now());
+            } else {
+                UNSETTLED_TICKS.fetch_add(1, Relaxed);
+            }
+        }
+        self.settled.is_some()
+    }
+    fn settled_for(&self, ms: u64) -> bool {
+        self.adopted || self.settled.is_some_and(|t| t.elapsed() >= Duration::from_millis(ms))
+    }
+    /// The create params must outlive the world's use of them: freed only 3 s after the manager is done.
     fn params_cleanup(&mut self) {
-        if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
+        self.settle();
+        if self.settled_for(3000) && self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
             if let Some(p) = self.params.take() {
                 p.cleanup();
             }
@@ -3125,7 +3157,7 @@ impl Car {
             } else if let (Some(slot), Ok(mut g)) = (engine::Pool::Vehicles.slot_of(self.ptr), CAR_GRAVE.lock()) {
                 // Too young to delete safely: the tick deletes it once it is old enough (if that slot still
                 // holds this very car: c93-22 went down at load with pointer-only bookkeeping).
-                g.push((self.ptr, slot, self.born));
+                g.push((self.ptr, slot, self.born, self.settled));
                 // Out of the way meanwhile (c93-22/23: a young car left standing inside the local player's
                 // own car at load took the game down): 300 m straight up, it is gone before it lands.
                 unsafe {
@@ -3135,7 +3167,7 @@ impl Car {
             }
         }
         // Params freed only once the world is done with them.
-        if self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
+        if self.settled_for(3000) && self.born.elapsed() >= Duration::from_millis(g::vehicle_params::KEEP_MS + 500) {
             if let Some(p) = self.params.take() {
                 p.cleanup();
             }
@@ -3388,16 +3420,49 @@ const N_SET_PED_INFINITE_AMMO_CLIP: u64 = 0x4943_58BE_0455_E1F9;
 const N_REFILL_AMMO_IN_CURRENT_PED_WEAPON: u64 = 0x543F_AA0B_F5D5_4848;
 const N_IS_PED_SHOOTING: u64 = 0x32F8_0E5E_CB9E_97D7;
 
+/// Whether the world entity manager still lists `ent` as pending registration: the title's own check
+/// (fn 0x3DBB70(manager, entity), which its update scheduler calls before it lets an entity update; it
+/// dispatches on the entity type and takes that type's table lock for reading).
+pub(super) unsafe fn world_pending(ent: usize) -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x003D_BB70);
+    // `movzx eax, byte [rdx+0x30]; cmp eax, 4`: the build this was read from.
+    let ok = *OK.get_or_init(|| {
+        let mut b = [0u8; 7];
+        super::mem::read_into(at, &mut b) && b == [0x0F, 0xB6, 0x42, 0x30, 0x83, 0xF8, 0x04]
+    });
+    if !ok {
+        return false;
+    }
+    let mgr = super::mem::read::<usize>(viper_rt::link::game_addr(g::WORLD_ENTITY_MANAGER as _));
+    if !super::mem::ptr_ok(mgr) {
+        return false;
+    }
+    core::mem::transmute::<usize, extern "C" fn(usize, usize) -> u8>(at)(mgr, ent) != 0
+}
+
 /// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
-static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant)>> = Mutex::new(Vec::new());
+static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant, Option<Instant>)>> = Mutex::new(Vec::new());
+pub(super) static UNSETTLED_TICKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static GRAVE_LEFT: AtomicU64 = AtomicU64::new(0);
 pub(super) static GRAVE_DELETED: AtomicU64 = AtomicU64::new(0);
 fn bury_cars() {
     let Ok(mut g) = CAR_GRAVE.lock() else { return };
-    g.retain(|(ptr, slot, born)| {
+    g.retain_mut(|(ptr, slot, born, settled)| {
         if engine::Pool::Vehicles.slot_of(*ptr) != Some(*slot) {
             return false;
         }
-        if born.elapsed() < Duration::from_millis(g::vehicle_params::KEEP_MS + 2000) {
+        if settled.is_none() {
+            // SAFETY: the slot still holds this very vehicle.
+            if unsafe { !world_pending(*ptr) && super::mem::read::<usize>(*ptr + g::entity::PHYSICS_INST) != 0 } {
+                *settled = Some(Instant::now());
+            } else if born.elapsed() > Duration::from_secs(180) {
+                GRAVE_LEFT.fetch_add(1, Relaxed);
+                return false; // never finished registering: left where it is rather than deleted
+            }
+        }
+        let ready = settled.is_some_and(|t| t.elapsed() >= Duration::from_millis(2000));
+        if !ready || born.elapsed() < Duration::from_millis(g::vehicle_params::KEEP_MS + 2000) {
             return true;
         }
         unsafe { release_and_delete(*ptr) };
