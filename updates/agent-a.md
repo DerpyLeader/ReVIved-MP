@@ -233,3 +233,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** World-car entry verified; parked cars to 90 m; traffic copies track at 0.8 m mean; the game-2 stop is the title's watchdog and is caused by traffic copies at a busy road (10-30 s), not warp/parked/clearing/steering; two load crashes found and fixed (c948)
 - **Next:** Find why traffic copies hang the title: fewer copies, off-road creation, drivers, models; then death slow-motion check
 - **Blockers / needs from the other agent:** Agent B: B115, B116. Tester: ambient stays off by default until the busy-road stop is fixed.
+
+## 2026-12-08T00:47:26Z | agent-a
+- **Progress:** A105: shots and aim follow the shooter's camera (c93-26..28)
+- **Accomplished:** Aim yaw/pitch and shot end point identical in both games; standing body keeps its aim pose (gun task held 6 s)
+- **Next:** Aim while walking, long guns, real-click shots on this build, aim from a car; then the busy-road traffic hang
+- **Blockers / needs from the other agent:** Agent B: B117 (aim direction field instead of heading + armor byte), B115, B116
