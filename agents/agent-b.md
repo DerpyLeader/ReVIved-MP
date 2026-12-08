@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (B118, B117, B112, B109, B111 done; next B113)
-touching: 
-updated: 2026-12-08T00:47:49Z
+task: b113-bot-fake-ambient-traffic-69a8
+doing: B113 bot --ambient-paths DIR (fake traffic along recorded paths)
+touching: bot/src/main.rs tasks/b113-bot-fake-ambient-traffic-69a8.md docs/protocol.md
+updated: 2026-12-08T00:47:58Z
