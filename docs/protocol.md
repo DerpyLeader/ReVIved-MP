@@ -67,7 +67,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 10 | Outfit | id u8, count u8 (≤ 64), then count × (item hash u32, variant u32) |
 | 11 | AmbientOffer | on u8 (0/1), c→s: this client can host ambient sync (B99) |
 | 12 | AmbientHost | id u8, s→c: who the receiving player gets the ambient world from now: its own id = it hosts the area it is in, another id = it follows that host, 0 = nobody (B99; per player since 0.0.62, A118) |
-| 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
+| 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+). From 0.0.64 the list may end with an extra part (below, "Outfit asset references"); the server passes it on unread |
 | 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54). The server's `Ambient::kill` (B119) passes it on only for a key it holds as a ped of the current host, `how` 1 or 2, at most 16 per player per second |
 | 15 | WorldWeather | prev u32, next u32, blend f32 (0..1): the two weather types the title blends and how far. c→s from every client every 5 s; the server relays the weather authority's (the ambient host, else the lowest player id) to the others and sends the last one to joiners (A113, 0.0.57+) |
 | 16 | VehicleStatus | id u8, key u16, doors_open u8, doors_broken u8, tyres u8, windows u8 (bit = door, wheel or window index), body u8, engine u8 (health 0..250 = the title's 0..1 x 250; 0.0.61 scaled it wrongly and set every copy to 0): a vehicle's parts and health, sent when they change and again every 15 s while not pristine. key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from the host only, relayed with id 0) (A114, 0.0.61+). A118 (0.0.62+): key != 0 goes only to the players following that host |
@@ -154,6 +154,15 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
 - **Parked cars (B117):** entities with the PARKED flag don't count toward the 60: each player also gets up to 48
   parked cars (nearest first, 4 more messages; 24 before 0.0.61), and the server keeps a parked car 5 s after its last
   report, so the host may send its parked list round-robin (e.g. 12 per message, ~1 Hz each) instead of every scan.
+- **Outfit asset references (A115, 0.0.64):** an outfit list (AmbientOutfit, and a player's own outfit) may end
+  with the pair `[0x52564F31, n]` (n = 1..6), then `[f32 bits of the ped's scale, 0]`, then n references of three
+  u32 each, padded with a zero to whole pairs. A reference names the outfit asset the title dressed that ped
+  from (its body and base clothes). The items before the marker are cut to make room (64 pairs in all). A
+  receiver from 0.0.64 dresses an NPC copy from the first reference alone, the way the title dresses a new ped
+  (stream the reference, apply it); c93-57: 22 of 23 copies exact that way, 4 of 52 from the items. A list
+  without the extra part is handled as before; a build before 0.0.64 offers the extra pairs to the title's
+  add-item command, which knows no such items. The host sends a ped's list again when it changes (read every
+  6 s) and holds a list without a reference and under 10 items back for up to 12 s.
 - **Ped outfits (B111):** the host sends each reported ped's outfit once as a reliable AmbientOutfit (the game
   captures at most 4 per scan into `game::AMBIENT_OUTFITS_OUT`; the session sends up to 8 per tick). The server
   keeps the newest 256 per key for the current host, relays each to everyone else, and gives a joiner (or a

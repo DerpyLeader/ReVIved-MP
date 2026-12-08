@@ -10,10 +10,12 @@ pub mod record;
 
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117; 0.0.62: VehicleStatus health on the title's 0..1 scale, a 0.0.61
-/// client sets every car copy to health 0; 0.0.63: vehicle presets in the ambient rot slots, AmbientCombat, Wanted).
+/// client sets every car copy to health 0; 0.0.63: vehicle presets in the ambient rot slots, AmbientCombat, Wanted;
+/// 0.0.64: outfit lists end with outfit asset references and NPC copies are dressed from those alone, a wanted
+/// player hosts its area: a 0.0.63 client next to 0.0.64 ones would dress and host differently).
 /// Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 63;
+pub const MIN_PATCH_0_0: u16 = 64;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};

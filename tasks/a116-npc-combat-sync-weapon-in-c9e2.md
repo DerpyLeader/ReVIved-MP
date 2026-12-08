@@ -44,3 +44,20 @@ HANDOFF (Agent A, 2026-12-08)
   are already there (host not wanted, so it is not arrested); (3) stop a follower's own game from dispatching
   police of its own (not looked at); (4) cover flags are only read on peds with the health component.
 - Next step: job with host `weapon` + `shoot` at an officer at t=95, law/combat every 5 s.
+- 2026-12-08 morning (Agent A, 0.0.64 c977-c981, jobs c93-53..58; docs/findings/a93-viewer-tests.md):
+  - c93-53 crash fixed (IS_PED_IN_WRITHE on a ped without its component; `ped_has_writhe`, `ped_claimable`).
+  - A wanted player hosts its area (c976): police of that player's own game go after it, the other game sees
+    them armed and aiming (c93-54: 4-6 officers, 4 copies with the same weapon). This is the tester's
+    "police don't target the client".
+  - **Why no shot ever reached a follower:** IS_PED_SHOOTING is a one-frame flag; the per-tick query saw 0
+    of 6 real shots of the local player. c979 counts shots by the drop in the ped's ammo: 53 in c93-56, 117
+    in c93-57, all sent on; the follower played the bullets.
+  - The tester (07:15): officers firing at another player show no firing animation on the client. c978 gives
+    the copy `_TASK_FORCE_FIRE_AT_ENTITY_WHILE_AIMING` (fn 0x44E77E0; burst pattern, 450 ms per shot, blanks
+    via SET_PED_CHANCE_OF_FIRING_BLANKS) for every batch of shots. 151 given in c93-57; whether the copy
+    visibly fires is still to be seen in a screenshot (c93-58 puts game 2 next to the fight).
+  - A watching player got a wanted level of its own (c93-51/54/55). c981: a follower's maximum wanted level
+    is 0 while its host is wanted (`REVIVED_WANTED_CAP=0` off). Side effect: a follower cannot become wanted
+    while the host already is.
+  HANDOFF: next = read c93-58 (combat lines, screenshots cops*), then cover; `copyfire N` plays N shots on
+  every armed copy without the host.

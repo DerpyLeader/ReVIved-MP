@@ -609,9 +609,51 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   two peds of model 16d4dbc0 had 30799ed4 and 55bc59e1 with 39 and 46 items), a float (0.973-1.055, the
   ped's scale) and one property (5c6a2490 -> b2f35c25). Only the items were ever sent.
 - c979 wrote the reference and the float into the copy's own outfit, as the capture does. **Game 2 went down
-  about ten seconds after it entered the world** (12 copies dressed): 0xC0000005 at image+0x50B42E7, read of
+  about ten seconds after it entered the world** (12 copies dressed): 0xC0000005 at image+0x50B42E7 (the A107 address, seen before without this change), read of
   address 0, in a title worker thread (stack 0xC207E6, 0xC205C5, 0xC204D2, 0x256FB83). That way of passing
   the reference is off again (opt-in `REVIVED_OUTFIT_REFS=1`).
 - **Officers' shots are seen now.** Game 1 alone, wanted 4, fired at the police at t=80: between t=80 and
   t=90 the ammo of 5 officers dropped by 53 rounds in all (28, 16, 4, 3, 2), all counted (`by_ammo=53`).
   The player was down ten seconds later.
+
+## c93-57 (0.0.64 c980, 2026-12-08 07:48 local): copies dressed from the original's outfit asset — exact
+
+The title's own way of dressing a ped it has just made: stream the outfit asset behind the 12-byte reference
+(`OutfitRef_Stream`, fn 0x7A0E80: out, reference, owner 6, 16 zero bytes, two empty completion functors; the
+request id is the reference itself), wait for OUTFIT_REQUEST_IS_LOADED, then PED_APPLY_OUTFIT_REQUEST. A/B on
+game 2 by key parity:
+
+| | copies compared | exactly the original's outfit | items original / copy / shared |
+|---|---|---|---|
+| asset alone (even keys), t=27 | 23 | **22** | 738 / 738 / 737 |
+| asset, then the loose items (odd keys), t=27 | 18 | 7 | 550 / 396 / 396 |
+| asset alone, t=110 | 22 | **21** | 724 / 724 / 723 |
+| items only (c93-55, 0.0.63's way) | 52 | 4 | 1593 / 951 / 951 |
+
+- The asset carries everything: body, base clothes, the ped's scale (copy 0.973 = original 0.973). Applying
+  the item outfit afterwards replaces it with the half that resolves. c981 uses the asset alone.
+- 105-113 references streamed, 102-110 applied, none given up; no crash in 5 minutes with two games.
+- A ped the host has far from its player has no body and no reference yet (host: 23 of 60 within 100 m at
+  t=26, 0 of 26 at t=110): 19-30 copies had nothing from the host and stayed hidden. c981 gives such a copy
+  one of its model's own outfits (`Ped_BuildDefaultOutfitRef`) when it is within 75 m of the player, until
+  the host's arrives.
+- One ped had a second reference (7f16cd91.44e21c90.ff030401, kind 1: a single item); only the first is used.
+- Police fire, host side: 117 shots counted by ammo between t=70 and t=110, sent on; game 2 heard 231
+  updates, played the bullets and gave 151 fire tasks. Whether the copies visibly fire is not shown by this
+  run (game 2's camera was on the ground behind a car; the title's "is shooting" query cannot be used).
+- Game 2 kept wanted level 0 this time while standing among the armed copies (c93-51/54/55: 1-3).
+- Not released by us yet: the stream requests we make (one per copy).
+
+## c93-58 (0.0.64 c981, 2026-12-08 07:56 local): clothes identical, officers' shots played, watcher not wanted
+
+Ran to the end (`live_end`, 335 s).
+- **Clothes: every compared copy wore exactly its original's outfit**: 36 of 36 right after game 2 entered
+  the world (1207 of 1207 items), 32 of 32 at t=27, 36 of 36 at t=47, 36 of 36 at t=103, 14 of 15 at t=143.
+  No copy with under 10 items in any reading (c93-55: 4-6). 12-30 copies wore a provisional outfit of their
+  model because the host had none for them yet. Copies with no body: only ones over 75 m away, as many as
+  the host has itself (game 2: 16-18, host: 17 of 62 within 100 m).
+- **Police fire:** the host counted 109 officers' shots by ammo (t=80 to t=120); game 2 played 109 and gave
+  87 fire tasks; 8 copies armed, 150-226 aim tasks. A screenshot from game 2 at t=120 shows a police copy in
+  full uniform a few metres from the camera; a still cannot show whether it plays the firing animation.
+- **The watcher stayed at wanted level 0** (cap applied once) while the host had 4.
+- After the host was arrested the server made game 2 the host for 11 s and back (game 1 was moved 300 m).

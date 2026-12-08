@@ -1,4 +1,4 @@
-# ReVIved 0.0.63 multi-player tests
+# ReVIved 0.0.64 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -52,9 +52,26 @@ player keeps the pedestrians and cars around him and runs them on his own PC fro
 4. A **joiner** points a gun at a pedestrian on the street. Does the pedestrian run, on every screen?
 5. Police: one player gets a wanted level (the host first, then a joiner). What do the others see: police
    cars arriving, officers on foot, guns drawn, shooting? Do the officers go for the wanted **joiner**?
-   This part could not be tested by the machine (no armed officer turned up in its runs): say exactly what
-   each of you saw.
-6. Known: pedestrians' clothes still differ between screens (about half of a pedestrian's items arrive).
+   See T4d for what changed in 0.0.64.
+
+## T4d. Pedestrians' clothes, police fire (new in 0.0.64)
+1. **Clothes.** Stand together and compare 10 pedestrians near you: same clothes, same hair, same body on
+   every screen? In 0.0.63 a joiner saw pedestrians with clothes missing, with accessories and no body, or
+   as a bare low-detail figure. Now each copy is dressed from the same outfit the game gave the original.
+   Machine result: 36 of 36 compared pedestrians identical (every item). Report any bare or half-dressed one
+   with a screenshot of both screens.
+2. A pedestrian near a **joiner** but far from the player who hosts the area can change clothes once when the
+   host comes closer (it wears an outfit of its kind until the host's game has dressed the original). Note
+   how often you see that.
+3. **Police.** One player gets a wanted level and fights the police (the player with the wanted level hosts
+   the area while it lasts). The others: are the officers armed, aiming, and **do they fire** (flash, sound,
+   bullets)? In 0.0.63 no officer's shot ever reached the other players. Machine result: 109 shots by the
+   officers on the wanted player's screen, 109 played on the other screen; whether the officers' firing
+   animation shows could not be judged from still pictures: say what you see.
+4. A player who only **watches** the fight: do you get a wanted level yourself? You should not (in 0.0.63
+   you got 2-3 stars and were arrested). Known limit: while the player you follow is wanted you cannot
+   become wanted yourself.
+5. The joiner gets the wanted level instead: do the police come for the joiner now?
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?
