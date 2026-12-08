@@ -419,9 +419,16 @@ impl World {
                     let (mut cmp, mut exact, mut no_host, mut host_items, mut copy_items, mut shared) = (0u32, 0u32, 0u32, 0usize, 0usize, 0usize);
                     let mut missing: BTreeMap<u32, u32> = BTreeMap::new();
                     let mut undressed = 0u32;
+                    let mut worst: Option<(usize, String)> = None;
                     for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(10) {
                         let Some(want) = sent.get(k) else { no_host += 1; continue };
                         let have = read_outfit(c.ptr).unwrap_or_default();
+                        // The copy with the most items missing, in full (A115: which items do not take?).
+                        let lacking = want.iter().filter(|i| !have.contains(i)).count();
+                        if lacking > worst.as_ref().map_or(0, |w| w.0) {
+                            let list = |v: &[[u32; 2]]| v.iter().map(|[h, x]| format!("{h:08x}:{x:x}")).collect::<Vec<_>>().join(",");
+                            worst = Some((lacking, format!("#{k:04x} model={:08x} dressed={} host=[{}] copy=[{}]", engine::model_of(c.ptr) as u32, c.dressed, list(want), list(&have))));
+                        }
                         cmp += 1;
                         host_items += want.len();
                         copy_items += have.len();
@@ -435,6 +442,9 @@ impl World {
                     }
                     let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
                     top.sort_by(|x, y| y.1.cmp(&x.1));
+                    if let Some((_, w)) = worst {
+                        self.cmd.log.push(format!("outfit_sample: label={} adds_refused={} {w}", a.unwrap_or("-"), OUTFIT_ADD_REFUSED.load(Relaxed)));
+                    }
                     let outfit_line = format!("outfits[compared={cmp} exact={exact} not_yet_dressed={undressed} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host} missing_top=[{}]]", top.iter().take(6).map(|(h, n)| format!("{h:08x}x{n}")).collect::<Vec<_>>().join(" "));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
                     let over1 = errs.iter().filter(|e| **e > 1.0).count();
@@ -498,6 +508,15 @@ impl World {
                     self.cmd.log.push(format!("vstat: label={} sent={} applied={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed)));
                     "logged".into()
                 }
+                "law" => {
+                    // law LABEL [copies]: the police (and anyone armed) within 120 m, one line each (A116).
+                    let lines = self.law_scan(local, b == Some("copies"));
+                    let n = lines.len();
+                    for l in lines {
+                        self.cmd.log.push(format!("law: label={} {l}", a.unwrap_or("-")));
+                    }
+                    format!("{n} lines")
+                }
                 "wanted" => {
                     // wanted N: raise the local player's wanted level to N (0 clears it). A116 tests.
                     let n: i32 = a.and_then(|v| v.parse().ok()).unwrap_or(1);
@@ -545,7 +564,7 @@ impl World {
                     // sent (A114).
                     let me = engine::position(local);
                     let mine = engine::ped_vehicle(local);
-                    let fold = |v: &[u32]| v.iter().fold(0u32, |a, h| a.rotate_left(5) ^ h);
+                    let fold = |v: &[u32]| look_fold(v);
                     let mut v: Vec<(f32, String)> = engine::Pool::Vehicles.live().into_iter().map(|car| {
                         let d = engine::position(car).distance(me);
                         let kind = if Some(car) == mine {
@@ -568,6 +587,27 @@ impl World {
                             same += (veh_preset(c.ptr) == *want) as u32;
                         }
                     }
+                    // The parts: each copy's fitted items against the list the host sent for that key.
+                    let (mut lists, mut same_items, mut missing, mut extra) = (0u32, 0u32, 0usize, 0usize);
+                    let mut worst: Option<(usize, String)> = None;
+                    for (k, (c, _, _)) in self.amb_cars.iter().chain(self.amb_parked.iter()).filter(|(_, (c, _, _))| c.live()) {
+                        let Some(want) = self.veh_look_want.get(&(0, *k)) else { continue };
+                        let have = veh_items(c.ptr);
+                        lists += 1;
+                        same_items += (have == *want) as u32;
+                        let (m, x) = (want.iter().filter(|i| !have.contains(i)).count(), have.iter().filter(|i| !want.contains(i)).count());
+                        missing += m;
+                        extra += x;
+                        if m + x > worst.as_ref().map_or(0, |w| w.0) {
+                            let list = |v: Vec<&u32>| v.iter().take(8).map(|h| format!("{h:08x}")).collect::<Vec<_>>().join(",");
+                            worst = Some((m + x, format!("#{k:04x} model={:08x} host_has={} copy_has={} lacking=[{}] beyond=[{}]", engine::model_of(c.ptr) as u32, want.len(), have.len(),
+                                list(want.iter().filter(|i| !have.contains(i)).collect()), list(have.iter().filter(|i| !want.contains(i)).collect()))));
+                        }
+                    }
+                    self.cmd.log.push(format!(
+                        "vparts: label={} lists_sent={} lists_heard={} copies_with_list={lists} same_parts={same_items} parts_lacking={missing} parts_beyond={extra} calls={} gave_up={} worst=[{}]",
+                        a.unwrap_or("-"), VEH_LOOKS_SENT.load(Relaxed), self.veh_look_want.len(), VEH_LOOK_CALLS.load(Relaxed), VEH_LOOKS_GIVEN_UP.load(Relaxed), worst.map_or(String::new(), |w| w.1)
+                    ));
                     self.cmd.log.push(format!(
                         "vlook: label={} copies_compared={compared} same_preset={same} applied={} gave_up={} [{}]",
                         a.unwrap_or("-"), VEH_PRESETS_APPLIED.load(Relaxed), VEH_PRESETS_REFUSED.load(Relaxed),

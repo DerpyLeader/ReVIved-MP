@@ -32,6 +32,9 @@ pub const MAX_STORED: usize = 512;
 pub const MAX_OUTFITS_STORED: usize = 256;
 /// B111: most ped outfits a joiner gets at once (only peds the server still holds).
 pub const MAX_OUTFITS_ON_JOIN: usize = 64;
+/// A114: most vehicle looks kept per host, and most a player gets when it starts following one.
+pub const MAX_LOOKS_STORED: usize = 320;
+pub const MAX_LOOKS_ON_JOIN: usize = 120;
 /// B118: a stored entity whose sample arrived longer ago than this takes any report, even one stamped older by
 /// the host's clock (a host that restarted under its old id starts its clock again).
 pub const REORDER_WINDOW_US: u64 = 250_000;
@@ -74,10 +77,15 @@ pub struct AmbientStats {
 /// A118: one host's world: what it reported and its peds' outfits. Keys are that host's own.
 #[derive(Default)]
 struct Area {
-    /// key -> (server time it arrived, entity, the host's `time_us` of its report).
-    entities: HashMap<u16, (u64, AmbientEntity, u64)>,
+    /// (kind, key) -> (server time it arrived, entity, the host's `time_us` of its report). A118/A117: the
+    /// kind is part of the key. A host's keys are the low 16 bits of its game's entity ids, and peds and
+    /// vehicles are numbered separately there: in c93-47 the host had ped 0x0018 and vehicle 0x0018 at once,
+    /// and with the key alone one of the two overwrote the other on every report.
+    entities: HashMap<(u8, u16), (u64, AmbientEntity, u64)>,
     /// B111: key -> (order it arrived in, outfit items).
     outfits: BTreeMap<u16, (u64, Vec<[u32; 2]>)>,
+    /// A114: vehicle key -> (order it arrived in, the parts fitted to it).
+    looks: BTreeMap<u16, (u64, Vec<u32>)>,
 }
 
 /// A118: where a player was, for "who moved here and who was here already" when two hosts meet.
@@ -299,17 +307,18 @@ impl Ambient {
         self.stats.reports += 1;
         for e in entities {
             self.stats.entities_in += 1;
-            if !e.is_finite() || (area.entities.len() >= MAX_STORED && !area.entities.contains_key(&e.key)) {
+            let id = (e.kind as u8, e.key);
+            if !e.is_finite() || (area.entities.len() >= MAX_STORED && !area.entities.contains_key(&id)) {
                 self.stats.bad_entities += 1;
                 continue;
             }
-            if let Some((arrived, _, t)) = area.entities.get(&e.key) {
+            if let Some((arrived, _, t)) = area.entities.get(&id) {
                 if host_time_us < *t && now_us.saturating_sub(*arrived) <= REORDER_WINDOW_US {
                     self.stats.stale_entities += 1;
                     continue;
                 }
             }
-            area.entities.insert(e.key, (now_us, *e, host_time_us));
+            area.entities.insert(id, (now_us, *e, host_time_us));
         }
         true
     }
@@ -343,7 +352,7 @@ impl Ambient {
             })
             .filter(|(d2, _)| *d2 <= r2)
             .collect();
-        v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)));
+        v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)).then((a.1.kind as u8).cmp(&(b.1.kind as u8))));
         let (parked, moving): (Vec<_>, Vec<_>) = v.into_iter().map(|(_, e)| e).partition(is_parked);
         let out: Vec<AmbientEntity> =
             moving.into_iter().take(MAX_PER_PLAYER).chain(parked.into_iter().take(MAX_PARKED_PER_PLAYER)).collect();
@@ -382,9 +391,36 @@ impl Ambient {
     /// first, at most [`MAX_OUTFITS_ON_JOIN`].
     pub fn outfits_for_joiner(&self, host: u8) -> Vec<(u16, Vec<[u32; 2]>)> {
         let Some(area) = self.areas.get(&host) else { return Vec::new() };
-        let mut v: Vec<_> = area.outfits.iter().filter(|(k, _)| area.entities.contains_key(k)).collect();
+        // Held under either kind: the outfit event carries no kind, and a stale one does no harm (the host
+        // sends a new ped's outfit again).
+        let held = |k: u16| [AmbientKind::Ped, AmbientKind::Vehicle].into_iter().any(|kind| area.entities.contains_key(&(kind as u8, k)));
+        let mut v: Vec<_> = area.outfits.iter().filter(|(k, _)| held(**k)).collect();
         v.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
         v.into_iter().take(MAX_OUTFITS_ON_JOIN).map(|(k, (_, items))| (*k, items.clone())).collect()
+    }
+
+    /// A114: a host's list of the parts fitted to its vehicle `key`. Returns true if it's from a host (relay it
+    /// to its followers); kept for players who follow it later, the oldest going first past
+    /// [`MAX_LOOKS_STORED`].
+    pub fn look(&mut self, from: u8, key: u16, items: &[u32]) -> bool {
+        let Some(area) = self.areas.get_mut(&from).filter(|_| from != 0 && key != 0) else { return false };
+        self.outfit_seq += 1;
+        area.looks.insert(key, (self.outfit_seq, items.to_vec()));
+        if area.looks.len() > MAX_LOOKS_STORED {
+            if let Some(oldest) = area.looks.iter().min_by_key(|(_, (n, _))| *n).map(|(k, _)| *k) {
+                area.looks.remove(&oldest);
+            }
+        }
+        true
+    }
+
+    /// A114: host `host`'s vehicle looks for a player who starts following it: only of vehicles still held,
+    /// newest first, at most [`MAX_LOOKS_ON_JOIN`].
+    pub fn looks_for_joiner(&self, host: u8) -> Vec<(u16, Vec<u32>)> {
+        let Some(area) = self.areas.get(&host) else { return Vec::new() };
+        let mut v: Vec<_> = area.looks.iter().filter(|(k, _)| area.entities.contains_key(&(AmbientKind::Vehicle as u8, **k))).collect();
+        v.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+        v.into_iter().take(MAX_LOOKS_ON_JOIN).map(|(k, (_, items))| (*k, items.clone())).collect()
     }
 
     pub fn outfits_stored(&self) -> usize {
@@ -401,7 +437,7 @@ impl Ambient {
             && from != 0
             && from != host
             && matches!(how, 1 | 2)
-            && self.areas.get(&host).and_then(|a| a.entities.get(&key)).is_some_and(|(_, e, _)| e.kind == AmbientKind::Ped);
+            && self.areas.get(&host).is_some_and(|a| a.entities.contains_key(&(AmbientKind::Ped as u8, key)));
         let rate = self.kill_rate.entry(from).or_insert((now_us, 0));
         if now_us.saturating_sub(rate.0) >= 1_000_000 {
             *rate = (now_us, 0);
@@ -452,6 +488,34 @@ mod tests {
         assert_eq!(a.host(), 2);
         a.offer(3, true);
         assert_eq!(a.kill(3, 7, 1, 0), None, "key 7 was the old host's");
+    }
+
+    #[test]
+    fn a_ped_and_a_vehicle_with_the_same_key_are_both_kept() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        a.report(1, &[ped(0x18, 1.0), car(0x18, 2.0)], 0, 0);
+        a.report(1, &[car(0x18, 3.0)], 1, 100);
+        assert_eq!(a.stored(), 2);
+        let near = a.near(2, [0.0, 0.0, 0.0]);
+        assert_eq!(near.iter().map(|e| (e.kind, e.pos[0])).collect::<Vec<_>>(), vec![(AmbientKind::Ped, 1.0), (AmbientKind::Vehicle, 3.0)]);
+        assert_eq!(a.kill(2, 0x18, 1, 0), Some(1), "the ped with that key, not the car");
+    }
+
+    #[test]
+    fn vehicle_looks_are_kept_per_host_for_later_followers() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        assert!(!a.look(2, 5, &[1, 2]), "not a host");
+        assert!(!a.look(1, 0, &[1, 2]), "key 0 is a player's own car, not kept");
+        a.report(1, &[car(5, 1.0), ped(6, 1.0)], 0, 0);
+        assert!(a.look(1, 5, &[10, 11, 12]));
+        assert!(a.look(1, 6, &[7]), "taken, but 6 is held as a ped only");
+        assert!(a.look(1, 9, &[8]), "taken, but not held");
+        assert_eq!(a.looks_for_joiner(1), vec![(5, vec![10, 11, 12])]);
+        assert!(a.looks_for_joiner(2).is_empty());
     }
 
     #[test]

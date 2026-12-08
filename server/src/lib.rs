@@ -226,6 +226,19 @@ impl Server {
                         }
                     }
                 }
+                // A114: the parts fitted to a vehicle. A player's own car (key 0) goes to everyone else under
+                // their id; a host's ambient vehicle goes to its followers under id 0 and is kept for later ones.
+                Event::VehicleLook { key, items, .. } => {
+                    if key == 0 {
+                        self.broadcast(Event::VehicleLook { id, key, items }, Some(id));
+                    } else if self.cfg.ambient && self.ambient.look(id, key, &items) {
+                        for to in self.ambient.dependents(id) {
+                            if let Some(p) = self.players.get_mut(&to) {
+                                p.conn.send_event(Event::VehicleLook { id: 0, key, items: items.clone() });
+                            }
+                        }
+                    }
+                }
                 // A116: a host's armed ped, to the players following that host.
                 Event::AmbientCombat { key, weapon, target, flags, shots } if self.cfg.ambient => {
                     if self.ambient.is_host(id) {
@@ -428,6 +441,9 @@ impl Server {
                 for (key, items) in self.ambient.outfits_for_joiner(host) {
                     conn.send_event(Event::AmbientOutfit { key, items });
                 }
+                for (key, items) in self.ambient.looks_for_joiner(host) {
+                    conn.send_event(Event::VehicleLook { id: 0, key, items });
+                }
             }
         }
     }
@@ -436,11 +452,16 @@ impl Server {
     /// (its own id: it hosts its area), with that host's ped outfits when it starts following one.
     fn tell_sources(&mut self, changed: &[(u8, u8)]) {
         for (id, source) in changed {
-            let outfits = if *source != 0 && source != id { self.ambient.outfits_for_joiner(*source) } else { Vec::new() };
+            let following = *source != 0 && source != id;
+            let outfits = if following { self.ambient.outfits_for_joiner(*source) } else { Vec::new() };
+            let looks = if following { self.ambient.looks_for_joiner(*source) } else { Vec::new() };
             if let Some(p) = self.players.get_mut(id) {
                 p.conn.send_event(Event::AmbientHost { id: *source });
                 for (key, items) in outfits {
                     p.conn.send_event(Event::AmbientOutfit { key, items });
+                }
+                for (key, items) in looks {
+                    p.conn.send_event(Event::VehicleLook { id: 0, key, items });
                 }
             }
             self.log.push(LogLine::AmbientSource { id: *id, source: *source });

@@ -421,7 +421,9 @@ impl Actor {
             }
             self.outfit = Some((h, Instant::now()));
             for [hash, variant] in items {
-                cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1);
+                if !cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1).bool() {
+                    OUTFIT_ADD_REFUSED.fetch_add(1, Relaxed);
+                }
             }
             if !engine::outfit_request(h) {
                 self.release_outfit()
@@ -656,6 +658,12 @@ struct World {
     veh_preset_want: BTreeMap<u16, u32>,
     car_preset_want: BTreeMap<u8, u32>,
     veh_preset_tried: BTreeMap<usize, (u32, Instant, u8)>,
+    /// A114: the parts fitted to vehicles. Sent: per key (0 = the car we sit in), a fold of the list and when.
+    /// Wanted: per (player id or 0 for the host's ambient vehicle, key), the sorted item hashes. Tried: per
+    /// copy, the fold we last worked towards, when, and how often.
+    veh_look_sent: BTreeMap<u16, (u32, Instant)>,
+    veh_look_want: BTreeMap<(u8, u16), Vec<u32>>,
+    veh_look_tried: BTreeMap<usize, (u32, Instant, u8)>,
     veh_preset_at: Option<Instant>,
     /// A118 (area hosting): the ambient host as of the last tick (`AMBIENT_HOST`'s value), and the copies of
     /// another host's NPCs and cars this game took over as its own when it became the host of its area. They
@@ -1195,6 +1203,7 @@ impl World {
             // are its own, so the old copies go and the new host's arrive.
             if host != self.amb_host_prev {
                 let prev = std::mem::replace(&mut self.amb_host_prev, host);
+                self.veh_look_sent.clear();
                 let followed = prev & 0xff != 0 && prev & 0x100 == 0;
                 if followed && host & 0x100 != 0 && handover_on() {
                     crumb("adopt-copies");
@@ -2926,6 +2935,30 @@ impl World {
                 self.veh_status_cursor = (self.veh_status_cursor + 12) % keys.len();
             }
         }
+        // A114: the parts fitted to each of them, sent when the list changed (the car we sit in also every 20 s,
+        // for players who joined since); at most 3 lists per pass.
+        let mut looks = 0;
+        for (key, car) in &read {
+            let items = veh_items(*car);
+            if items.is_empty() || looks >= 3 {
+                continue;
+            }
+            let fold = look_fold(&items);
+            let due = match self.veh_look_sent.get(key) {
+                Some((f, t)) => *f != fold || (*key == 0 && t.elapsed() >= Duration::from_secs(20)),
+                None => true,
+            };
+            if due {
+                if let Ok(mut q) = super::VEHICLE_LOOK_OUT.lock() {
+                    if q.len() < 48 {
+                        q.push((*key, items));
+                        self.veh_look_sent.insert(*key, (fold, Instant::now()));
+                        VEH_LOOKS_SENT.fetch_add(1, Relaxed);
+                        looks += 1;
+                    }
+                }
+            }
+        }
         for (key, car) in read {
             let bits = unsafe { n.read(car) };
             let last = self.veh_status_sent.get(&key).copied();
@@ -3035,7 +3068,7 @@ impl World {
                 let mut seen: BTreeSet<u16> = BTreeSet::new();
                 self.law_peds.clear();
                 for ped in engine::Pool::Peds.live() {
-                    if ours.contains(&ped) || !super::puppet::human_ped(ped) || engine::ped_vehicle(ped).is_some() {
+                    if ours.contains(&ped) || !super::puppet::human_ped(ped) {
                         continue;
                     }
                     let at = engine::position(ped);
@@ -3043,9 +3076,14 @@ impl World {
                         continue;
                     }
                     let hd = Handle(engine::script_handle(ped));
+                    // Police: the "COP" relationship group (c93-47: 4 peds with it arrived 70 s after the host
+                    // got a wanted level; none before). In their car or on foot.
                     let law = n_group.is_some_and(|n| cmd::invoke(n, Args::new().handle(hd), 1).u32() == REL_GROUP_COP);
                     if law {
                         self.law_peds.push(ped);
+                    }
+                    if engine::ped_vehicle(ped).is_some() {
+                        continue;
                     }
                     let weapon = held_item(ped);
                     let armed = weapon != 0 && weapon != UNARMED && engine::weapon_exists(weapon);
@@ -3325,6 +3363,52 @@ impl World {
         ped_act_pack(PedAct { scenario, mbr: if mbr.is_finite() { mbr } else { 0.0 }, flags })
     }
 
+    /// A116: the police within 120 m as this game has them (the title's own peds or, with `copies`, our
+    /// copies of the host's): where, in a car or not, what the weapon readers say, who the target is, the
+    /// task list. For finding out what a police ped that goes after a player looks like to the readers.
+    pub(super) fn law_scan(&mut self, local: usize, copies: bool) -> Vec<String> {
+        let (Some(n_group), Some(n_target)) = (self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH), self.native(N_GET_CURRENT_TARGET_FOR_PED)) else { return vec!["native missing".into()] };
+        let n_shooting = self.native(N_IS_PED_SHOOTING);
+        let bodies: Vec<(u8, usize)> = self.actors.iter().map(|(id, a)| (*id, a.ptr)).collect();
+        let mine: Vec<(u16, usize)> = self.amb_peds.iter().map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
+        let mut out = Vec::new();
+        // SAFETY: live pool peds; natives only on peds with the task and health components.
+        unsafe {
+            let me = engine::position(local);
+            for ped in engine::Pool::Peds.live() {
+                let copy_key = mine.iter().find(|(_, p)| *p == ped).map(|(k, _)| *k);
+                if ped == local || bodies.iter().any(|(_, b)| *b == ped) || copy_key.is_some() != copies || !super::puppet::human_ped(ped) {
+                    continue;
+                }
+                let d = engine::position(ped).distance(me);
+                if d > 120.0 || !ped_has_tasks(ped) || !ped_has_health(ped) {
+                    continue;
+                }
+                let hd = Handle(engine::script_handle(ped));
+                let group = cmd::invoke(n_group, Args::new().handle(hd), 1).u32();
+                let model = engine::model_of(ped) as u32;
+                let hud = engine::held_weapon(ped) as u64 & 0x1_ffff_ffff;
+                let item = held_item(ped);
+                // Police by group; armed peds of any group are listed too (who else has a gun out?).
+                let armed = item != 0 && item != UNARMED && engine::weapon_exists(item);
+                if group != REL_GROUP_COP && !armed {
+                    continue;
+                }
+                let t = cmd::invoke(n_target, Args::new().handle(hd), 2).handle();
+                let tp = if t.is_none() { 0 } else { cmd::entity_from_handle(t) };
+                let who = if tp == 0 { "none".to_string() } else if tp == local { "me".to_string() } else if let Some((id, _)) = bodies.iter().find(|(_, b)| *b == tp) { format!("player{id}") } else { "other".to_string() };
+                let shooting = n_shooting.is_some_and(|n| cmd::invoke(n, Args::new().handle(hd), 1).bool());
+                let tasks: Vec<String> = ped_task_list(ped).iter().filter(|t| t.3).map(|t| t.0.to_string()).collect();
+                out.push(format!(
+                    "law #{:04x} m={model:08x} grp={group:08x} d={d:.0} in_car={} dead={} hud={hud:x} item={item:08x} slots={:x?} armed={armed} target={who} shooting={shooting} tasks=[{}]",
+                    copy_key.map_or(engine::entity_id(ped) & 0xffff, u32::from), engine::ped_vehicle(ped).is_some(), engine::death_state(ped), equip_slots(ped), tasks.join(" ")
+                ));
+            }
+        }
+        out.truncate(10);
+        out
+    }
+
     /// A109: what the NPCs around us are doing, read from the title: each ped's active task list (see
     /// `ped_task_list`) and the answers of the title's own script queries (scenario in use and its type,
     /// phone task, item interaction, group, conversation, carried entity, gait). One line per ped for the
@@ -3520,6 +3604,8 @@ impl World {
         self.amb_ped_ko.clear();
         self.amb_ped_in.clear();
         self.veh_status_want.retain(|(id, key), _| *id != 0 || *key == 0);
+        self.veh_look_want.retain(|(id, _), _| *id != 0);
+        self.veh_preset_want.clear();
         if let Ok(mut q) = AMBIENT_IN.lock() {
             q.clear();
         }
@@ -4829,8 +4915,8 @@ const N_TASK_COMBAT_PED: u64 = 0xF845_3B7B_0E99_1B7B;
 const N_GET_PLAYER_WANTED_LEVEL: u64 = 0xF674_0262_543A_CD06;
 pub(super) const N_VI_RAISE_PLAYER_WANTED_LEVEL: u64 = 0x88C9_7E5E_37D8_2C5F;
 pub(super) const N_CLEAR_PLAYER_WANTED_LEVEL: u64 = 0x6D73_8559_B1B4_6693;
-/// The "COP" relationship group (the series' name hash; the value occurs 4 times in this build's code). Whether
-/// this build's police peds carry it is checked by the `combat` test command (law=...), not assumed proven.
+/// The "COP" relationship group (the series' name hash; the value occurs 4 times in this build's code). c93-47:
+/// no ped near the host had it until 70 s after the host got a wanted level, then 4 did.
 pub(super) const REL_GROUP_COP: u32 = 0xA49E_591C;
 /// A116 host: one armed NPC of ours.
 pub(super) struct NpcCombat {
@@ -4842,6 +4928,8 @@ pub(super) struct NpcCombat {
     shot_at: Option<Instant>,
     sent: Option<((u32, u8, u8, u8), Instant)>,
 }
+/// A115: OUTFIT_ADD_ITEM calls that returned false while building a copy's outfit.
+pub(super) static OUTFIT_ADD_REFUSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static LOCAL_WANTED: AtomicU32 = AtomicU32::new(0);
 pub(super) static NPC_SHOTS_SEEN: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SHOTS_PLAYED: AtomicU64 = AtomicU64::new(0);
@@ -5046,7 +5134,7 @@ pub(super) fn veh_items(veh: usize) -> Vec<u32> {
     // SAFETY: as `veh_preset`; every pointer is checked before it is read.
     unsafe {
         let Some(c) = veh_look_comp(veh) else { return Vec::new() };
-        let n = super::mem::read::<u32>(c + 0x304).min(64) as usize;
+        let n = super::mem::read::<u32>(c + 0x304).min(revived_proto::MAX_LOOK as u32) as usize;
         let list = super::mem::read::<usize>(c + 0x308);
         if n == 0 || !super::mem::ptr_ok(list) {
             return Vec::new();
@@ -5058,6 +5146,18 @@ pub(super) fn veh_items(veh: usize) -> Vec<u32> {
         v
     }
 }
+
+/// A114: one number for a list of item hashes (sorted), to tell two lists apart.
+pub(super) fn look_fold(items: &[u32]) -> u32 {
+    items.iter().fold(items.len() as u32, |a, h| a.rotate_left(5) ^ h)
+}
+/// A114: the title's "add item to vehicle" and "remove item from vehicle" natives, by item hash (workers fn
+/// 0x3D1E490 and fn 0x3D1E200, the two calls its own preset code makes for each part).
+const N_VEHICLE_ADD_ITEM: u64 = 0xF8D9_720A_B963_3C40;
+const N_VEHICLE_REMOVE_ITEM: u64 = 0xBAF4_5734_DD93_7C4E;
+pub(super) static VEH_LOOKS_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_LOOK_CALLS: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_LOOKS_GIVEN_UP: AtomicU64 = AtomicU64::new(0);
 
 /// A114: a preset hash in the two quaternion slots a yaw never uses (low and high 16 bits as whole numbers).
 fn veh_preset_pack(q: [f32; 4], preset: u32) -> [f32; 4] {
@@ -5101,7 +5201,69 @@ impl World {
             .filter(|(_, (c, _, _))| c.live() && c.settled_for(1500))
             .filter_map(|(k, (c, _, _))| self.veh_preset_want.get(k).map(|p| (c.ptr, *p)))
             .chain(self.cars.iter().filter(|(_, c)| c.live() && c.settled_for(1500)).filter_map(|(id, c)| self.car_preset_want.get(id).map(|p| (c.ptr, *p))))
+            // A copy whose part list has arrived is dressed from that list alone (a preset is a named list).
+            .filter(|(car, _)| !self.veh_look_tried.contains_key(car))
             .collect();
+        // The parts themselves: what the host (or the car's player) has fitted goes on our copy, and what our
+        // copy has beyond that comes off, with the title's own add and remove calls; at most 40 calls per pass,
+        // a copy is worked on at most 4 times, 2 s apart (parts can depend on one another).
+        if let Ok(mut q) = super::VEHICLE_LOOK_IN.lock() {
+            for (id, key, mut items) in q.drain(..) {
+                items.sort_unstable();
+                self.veh_look_want.insert((id, key), items);
+            }
+        }
+        if self.veh_look_want.len() > 500 {
+            self.veh_look_want.retain(|(id, k), _| if *id == 0 { self.amb_cars.contains_key(k) || self.amb_parked.contains_key(k) } else { self.cars.contains_key(id) });
+        }
+        self.veh_look_tried.retain(|c, _| engine::Pool::Vehicles.slot_of(*c).is_some());
+        if let (Some(n_add), Some(n_remove)) = (self.native(N_VEHICLE_ADD_ITEM), self.native(N_VEHICLE_REMOVE_ITEM)) {
+            let copies: Vec<(usize, (u8, u16))> = self
+                .amb_cars
+                .iter()
+                .chain(self.amb_parked.iter())
+                .filter(|(_, (c, _, _))| c.live() && c.settled_for(1500))
+                .map(|(k, (c, _, _))| (c.ptr, (0u8, *k)))
+                .chain(self.cars.iter().filter(|(_, c)| c.live() && c.settled_for(1500)).map(|(id, c)| (c.ptr, (*id, 0u16))))
+                .collect();
+            let mut calls = 0;
+            for (car, who) in copies {
+                if calls >= 40 {
+                    break;
+                }
+                let Some(want) = self.veh_look_want.get(&who) else { continue };
+                let have = veh_items(car);
+                if have == *want {
+                    continue;
+                }
+                let fold = look_fold(want);
+                let tried = self.veh_look_tried.entry(car).or_insert((fold, Instant::now() - Duration::from_secs(10), 0));
+                if tried.0 != fold {
+                    *tried = (fold, Instant::now() - Duration::from_secs(10), 0);
+                }
+                if tried.2 >= 4 || tried.1.elapsed() < Duration::from_secs(2) {
+                    continue;
+                }
+                if tried.2 == 3 {
+                    VEH_LOOKS_GIVEN_UP.fetch_add(1, Relaxed);
+                }
+                *tried = (fold, Instant::now(), tried.2 + 1);
+                let h = Handle(unsafe { engine::script_handle(car) });
+                // SAFETY: a live, settled vehicle; both natives take (vehicle, item hash) and look the item up
+                // themselves (an unknown hash does nothing).
+                unsafe {
+                    for item in have.iter().filter(|i| want.binary_search(i).is_err()) {
+                        cmd::invoke(n_remove, Args::new().handle(h).u32(*item), 0);
+                        calls += 1;
+                    }
+                    for item in want.iter().filter(|i| have.binary_search(i).is_err()) {
+                        cmd::invoke(n_add, Args::new().handle(h).u32(*item), 0);
+                        calls += 1;
+                    }
+                }
+            }
+            VEH_LOOK_CALLS.fetch_add(calls, Relaxed);
+        }
         let mut done = 0;
         for (car, want) in todo {
             if done >= 3 {

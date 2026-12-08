@@ -252,6 +252,11 @@ pub enum Event {
     /// 10 s while above 0 (`id` ignored); the server fills `id` and relays it to everyone else, so the host of
     /// their area can turn its police on that player's body.
     Wanted { id: u8, level: u8 },
+    /// A114, both ways: the parts fitted to a vehicle (the title's "installed items": paint, wheels, body
+    /// parts, variant pieces), as item hashes, at most [`MAX_LOOK`]. `key` 0: the car the sender sits in (the
+    /// server fills `id` and relays it); `key` != 0: an ambient host's vehicle `key` (from a host only,
+    /// relayed with `id` 0 to the players following it, and kept for players who start following later).
+    VehicleLook { id: u8, key: u16, items: Vec<u32> },
     /// A113, both ways: the weather as the title holds it (the two weather types it blends and how far,
     /// 0..1). c→s from every client every few seconds; the server relays the weather authority's (the
     /// ambient host, else the lowest player id) to the others and gives the last one to joiners.
@@ -262,6 +267,8 @@ pub enum Event {
 
 /// Most outfit items an [`Event::Outfit`] carries.
 pub const MAX_OUTFIT: usize = 64;
+/// A114: most item hashes in one `VehicleLook` (804 bytes).
+pub const MAX_LOOK: usize = 200;
 
 /// Outfit items: count u8 (at most [`MAX_OUTFIT`], more are cut), then `[hash u32, variant u32]` each.
 fn encode_items(w: &mut Writer, items: &[[u32; 2]]) {
@@ -303,6 +310,7 @@ impl Event {
             Event::VehicleStatus { .. } => 16,
             Event::AmbientCombat { .. } => 17,
             Event::Wanted { .. } => 18,
+            Event::VehicleLook { .. } => 19,
         }
     }
 
@@ -374,6 +382,15 @@ impl Event {
                 w.u8(*id);
                 w.u8(*level);
             }
+            Event::VehicleLook { id, key, items } => {
+                w.u8(*id);
+                w.u16(*key);
+                let n = items.len().min(MAX_LOOK);
+                w.u8(n as u8);
+                for i in &items[..n] {
+                    w.u32(*i);
+                }
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -399,6 +416,15 @@ impl Event {
             16 => Event::VehicleStatus { id: r.u8()?, key: r.u16()?, doors_open: r.u8()?, doors_broken: r.u8()?, tyres: r.u8()?, windows: r.u8()?, body: r.u8()?, engine: r.u8()? },
             17 => Event::AmbientCombat { key: r.u16()?, weapon: r.u32()?, target: r.u8()?, flags: r.u8()?, shots: r.u8()? },
             18 => Event::Wanted { id: r.u8()?, level: r.u8()? },
+            19 => {
+                let (id, key) = (r.u8()?, r.u16()?);
+                let n = (r.u8()? as usize).min(MAX_LOOK);
+                let mut items = Vec::with_capacity(n);
+                for _ in 0..n {
+                    items.push(r.u32()?);
+                }
+                Event::VehicleLook { id, key, items }
+            }
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -568,6 +594,7 @@ mod tests {
             Event::VehicleStatus { id: 3, key: 0x1234, doors_open: 0b101, doors_broken: 1, tyres: 2, windows: 0x80, body: 200, engine: 250 },
             Event::AmbientCombat { key: 0x0102, weapon: 0x7F02_43FE, target: 3, flags: 0b101, shots: 250 },
             Event::Wanted { id: 2, level: 3 },
+            Event::VehicleLook { id: 0, key: 0x0018, items: vec![0xAABB_CCDD, 1, 2, 3] },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },

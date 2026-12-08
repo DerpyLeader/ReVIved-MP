@@ -71,6 +71,10 @@ pub static VEHICLE_STATUS_IN: std::sync::Mutex<Vec<(u8, u16, [u8; 6])>> = std::s
 /// flags, shot counter), and what the host we follow sent about its peds.
 pub static AMBIENT_COMBAT_OUT: std::sync::Mutex<Vec<(u16, u32, u8, u8, u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_COMBAT_IN: std::sync::Mutex<Vec<(u16, u32, u8, u8, u8)>> = std::sync::Mutex::new(Vec::new());
+/// A114: the parts fitted to vehicles, to send (key 0 = the car we sit in, else our ambient vehicle as a host)
+/// and received (player id or 0 for the host's ambient vehicle, key, item hashes).
+pub static VEHICLE_LOOK_OUT: std::sync::Mutex<Vec<(u16, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
+pub static VEHICLE_LOOK_IN: std::sync::Mutex<Vec<(u8, u16, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
 /// A116: our wanted level when it is due to be sent, and other players' (player id, level).
 pub static WANTED_OUT: std::sync::Mutex<Option<u8>> = std::sync::Mutex::new(None);
 pub static WANTED_IN: std::sync::Mutex<Vec<(u8, u8)>> = std::sync::Mutex::new(Vec::new());
