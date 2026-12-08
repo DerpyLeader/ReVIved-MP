@@ -25,6 +25,16 @@ pub const HIT_RANGE_M: f64 = 1000.0;
 /// Most damage one hit may do; more is cut to this (a full health bar is 200).
 pub const DAMAGE_CAP: u16 = 250;
 
+/// B121: AmbientCombat events per second a host may send on average. A116's client sends one per armed ped
+/// on change (at most every 120 ms) and every 3 s while armed: a 20-ped police shootout changing all the time
+/// is ~160/s for a moment, ~7/s once it settles. Past the burst the server drops the rest, and the 3 s
+/// resend repairs an armed ped; a dropped "weapon 0" is only repaired if the client resends it.
+pub const AMBIENT_COMBAT_RATE: f64 = 40.0;
+pub const AMBIENT_COMBAT_BURST: f64 = 120.0;
+/// B121: Wanted events per second a player may send on average (on change and every 10 s while above 0).
+pub const WANTED_RATE: f64 = 2.0;
+pub const WANTED_BURST: f64 = 6.0;
+
 /// Token bucket: `rate` per second, at most `burst` stored.
 #[derive(Clone, Debug)]
 pub struct Bucket {
@@ -60,6 +70,9 @@ pub struct CombatStats {
     pub hits_delivered: u64,
     pub hits_dropped: u64,
     pub damage_capped: u64,
+    /// B121: AmbientCombat (not from a host, or over the rate) and Wanted (over the rate) dropped.
+    pub ambient_combat_dropped: u64,
+    pub wanted_dropped: u64,
 }
 
 pub fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {

@@ -16,7 +16,7 @@ pub mod record;
 pub const MIN_PATCH_0_0: u16 = 63;
 
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 
@@ -62,6 +62,34 @@ struct Player {
     /// these, not today's roster: Join/Leave since then are already queued on the same session, so the
     /// current roster plus those events would announce some players twice.
     roster: Vec<(u8, String)>,
+    /// B121: the ambient host's ped outfits and vehicle looks for a player who starts following it (up to
+    /// 64 + 120 events of up to ~800 bytes). Fed into `conn` a few at a time by `tick` (see
+    /// [`BACKLOG_IN_FLIGHT`]), so a chat, shot or hit queued after them waits ~0.2 s, not the ~8 s the whole
+    /// backlog takes to drain. A live outfit or look for the same key drops the pending one.
+    backlog: VecDeque<Event>,
+    /// B121: AmbientCombat and Wanted from this player, rate-limited (see `combat`).
+    ambient_combat: combat::Bucket,
+    wanted: combat::Bucket,
+}
+
+/// B121: a player's join backlog is fed into its connection while fewer reliable events than this wait there.
+pub const BACKLOG_IN_FLIGHT: usize = 4;
+
+/// B121: the backlog event `ev` is about the same thing as `live` (an ambient ped outfit or vehicle look by key).
+fn same_subject(ev: &Event, live: &Event) -> bool {
+    match (ev, live) {
+        (Event::AmbientOutfit { key: a, .. }, Event::AmbientOutfit { key: b, .. }) => a == b,
+        (Event::VehicleLook { key: a, .. }, Event::VehicleLook { key: b, .. }) => a == b,
+        _ => false,
+    }
+}
+
+impl Player {
+    /// B121: a live ambient outfit or look: drop a pending backlog copy for the same key (it is older), then send.
+    fn send_live(&mut self, ev: Event) {
+        self.backlog.retain(|b| !same_subject(b, &ev));
+        self.conn.send_event(ev);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -207,7 +235,7 @@ impl Server {
                     if self.ambient.outfit(id, key, &items) {
                         for to in self.ambient.dependents(id) {
                             if let Some(p) = self.players.get_mut(&to) {
-                                p.conn.send_event(Event::AmbientOutfit { key, items: items.clone() });
+                                p.send_live(Event::AmbientOutfit { key, items: items.clone() });
                             }
                         }
                     }
@@ -234,14 +262,20 @@ impl Server {
                     } else if self.cfg.ambient && self.ambient.look(id, key, &items) {
                         for to in self.ambient.dependents(id) {
                             if let Some(p) = self.players.get_mut(&to) {
-                                p.conn.send_event(Event::VehicleLook { id: 0, key, items: items.clone() });
+                                p.send_live(Event::VehicleLook { id: 0, key, items: items.clone() });
                             }
                         }
                     }
                 }
                 // A116: a host's armed ped, to the players following that host.
                 Event::AmbientCombat { key, weapon, target, flags, shots } if self.cfg.ambient => {
-                    if self.ambient.is_host(id) {
+                    use combat::{AMBIENT_COMBAT_BURST, AMBIENT_COMBAT_RATE};
+                    // B121: per host, AMBIENT_COMBAT_RATE on average (see combat.rs).
+                    let ok = self.ambient.is_host(id)
+                        && self.players.get_mut(&id).is_some_and(|p| p.ambient_combat.take(now_us, AMBIENT_COMBAT_RATE, AMBIENT_COMBAT_BURST));
+                    if !ok {
+                        self.combat.ambient_combat_dropped += 1;
+                    } else {
                         for to in self.ambient.dependents(id) {
                             if let Some(p) = self.players.get_mut(&to) {
                                 p.conn.send_event(Event::AmbientCombat { key, weapon, target, flags, shots });
@@ -250,7 +284,15 @@ impl Server {
                     }
                 }
                 // A116: a player's wanted level, to everyone else under their id.
-                Event::Wanted { level, .. } => self.broadcast(Event::Wanted { id, level: level.min(6) }, Some(id)),
+                Event::Wanted { level, .. } => {
+                    use combat::{WANTED_BURST, WANTED_RATE};
+                    // B121: a player's wanted level changes a few times a minute; WANTED_RATE caps a looping client.
+                    if self.players.get_mut(&id).is_some_and(|p| p.wanted.take(now_us, WANTED_RATE, WANTED_BURST)) {
+                        self.broadcast(Event::Wanted { id, level: level.min(6) }, Some(id));
+                    } else {
+                        self.combat.wanted_dropped += 1;
+                    }
+                }
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient
                 // host, else the lowest player id) and goes to everyone else.
                 Event::WorldWeather { prev, next, blend } => {
@@ -357,11 +399,12 @@ impl Server {
                 if self.players[&id].conn.heard_from_peer() {
                     let session = self.new_session();
                     let mut conn = Connection::new(session);
-                    self.queue_outfits(&mut conn, id);
+                    let backlog = self.queue_outfits(&mut conn, id);
                     let roster = self.roster_for(id);
                     let pl = self.players.get_mut(&id).unwrap();
                     pl.conn = conn;
                     pl.roster = roster;
+                    pl.backlog = backlog;
                 }
                 let pl = self.players.get_mut(&id).unwrap();
                 pl.salt = joined_salt;
@@ -416,10 +459,10 @@ impl Server {
                 self.log.push(LogLine::AmbientSource { id: p, source });
             }
         }
-        self.queue_outfits(&mut conn, id);
+        let backlog = self.queue_outfits(&mut conn, id);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST) });
         self.by_addr.insert(from, id);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));
@@ -428,7 +471,9 @@ impl Server {
     /// B102: the outfits everyone else has sent so far, queued (reliable) on a new or restarted
     /// session of player `id`, so they don't wait for the next 10 s resend. B111: then the ambient host
     /// (restarted sessions too) and, if `id` isn't it, the host's ped outfits for peds still held.
-    fn queue_outfits(&self, conn: &mut Connection, id: u8) {
+    /// B121: returns the host's outfits and looks as the player's backlog instead of queuing them.
+    fn queue_outfits(&self, conn: &mut Connection, id: u8) -> VecDeque<Event> {
+        let mut backlog = VecDeque::new();
         for p in self.players.values().filter(|p| p.id != id) {
             if let Some(items) = &p.outfit {
                 conn.send_event(Event::Outfit { id: p.id, items: items.clone() });
@@ -439,13 +484,14 @@ impl Server {
             conn.send_event(Event::AmbientHost { id: host });
             if host != id {
                 for (key, items) in self.ambient.outfits_for_joiner(host) {
-                    conn.send_event(Event::AmbientOutfit { key, items });
+                    backlog.push_back(Event::AmbientOutfit { key, items });
                 }
                 for (key, items) in self.ambient.looks_for_joiner(host) {
-                    conn.send_event(Event::VehicleLook { id: 0, key, items });
+                    backlog.push_back(Event::VehicleLook { id: 0, key, items });
                 }
             }
         }
+        backlog
     }
 
     /// A118: tell each player in `changed` (player, its new ambient source) who it gets the world from now
@@ -457,12 +503,10 @@ impl Server {
             let looks = if following { self.ambient.looks_for_joiner(*source) } else { Vec::new() };
             if let Some(p) = self.players.get_mut(id) {
                 p.conn.send_event(Event::AmbientHost { id: *source });
-                for (key, items) in outfits {
-                    p.conn.send_event(Event::AmbientOutfit { key, items });
-                }
-                for (key, items) in looks {
-                    p.conn.send_event(Event::VehicleLook { id: 0, key, items });
-                }
+                // B121: a new source makes the old one's keys meaningless, pending ones too.
+                p.backlog.clear();
+                p.backlog.extend(outfits.into_iter().map(|(key, items)| Event::AmbientOutfit { key, items }));
+                p.backlog.extend(looks.into_iter().map(|(key, items)| Event::VehicleLook { id: 0, key, items }));
             }
             self.log.push(LogLine::AmbientSource { id: *id, source: *source });
         }
@@ -590,6 +634,11 @@ impl Server {
             }
         }
         for p in self.players.values_mut() {
+            // B121: the join backlog, a few events at a time.
+            while p.conn.unacked_events() < BACKLOG_IN_FLIGHT {
+                let Some(ev) = p.backlog.pop_front() else { break };
+                p.conn.send_event(ev);
+            }
             let players: Vec<_> = states
                 .iter()
                 .filter(|(id, _, _)| *id != p.id)

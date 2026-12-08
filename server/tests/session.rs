@@ -860,3 +860,196 @@ fn seq_and_rseq_wrap_in_a_long_lossy_session() {
     assert!(snapshots(&w.clients[b]).len() >= 15, "snapshots still flow after the wrap");
     assert_eq!(w.server.player_count(), 2);
 }
+
+// ---- B120 / B121: ambient kills, vehicle looks on join, combat and wanted limits ----
+
+fn ambient_world() -> (World, usize, usize) {
+    let mut w = World::new(Config { ambient: true, ..Config::default() });
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("viewer", ""));
+    w.run(10);
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    w.run(3);
+    assert_eq!(w.server.ambient.host(), 1);
+    (w, a, b)
+}
+
+/// The host's ped `key` and vehicle `key` (the same number, A117/c93-47), near walker(1).
+fn report_ped_and_car(w: &mut World, host: usize, key: u16) {
+    use revived_net::proto::{AmbientEntity, AmbientKind};
+    let e = |kind| AmbientEntity { key, kind, pos: [100.0, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+    let a = w.clients[host].addr;
+    let now = w.now;
+    for p in w.clients[host].link.send_ambient(&[e(AmbientKind::Ped), e(AmbientKind::Vehicle)], now) {
+        w.put(None, a, p);
+    }
+    w.deliver();
+}
+
+fn kills(c: &Client) -> Vec<(u16, u8)> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::AmbientKill { key, how }) => Some((*key, *how)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// B120: a follower's AmbientKill reaches the host only for a ped the server holds for that host; a made-up
+/// key, a vehicle-only key, a bad `how` and the host's own kill never do.
+#[test]
+fn ambient_kills_reach_the_host_only_for_its_held_peds() {
+    use revived_net::proto::{AmbientEntity, AmbientKind};
+    let (mut w, a, b) = ambient_world();
+    report_ped_and_car(&mut w, a, 7);
+    // Vehicle-only key 9.
+    let car = AmbientEntity { key: 9, kind: AmbientKind::Vehicle, pos: [100.0, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+    let (from, now) = (w.clients[a].addr, w.now);
+    for p in w.clients[a].link.send_ambient(&[car], now) {
+        w.put(None, from, p);
+    }
+    w.deliver();
+    for (key, how) in [(7, 1), (500, 1), (9, 1), (7, 3)] {
+        w.clients[b].link.send_event(Event::AmbientKill { key, how });
+    }
+    w.clients[a].link.send_event(Event::AmbientKill { key: 7, how: 2 });
+    w.run(5);
+    assert_eq!(kills(&w.clients[a]), vec![(7, 1)]);
+    assert!(kills(&w.clients[b]).is_empty());
+    let s = w.server.ambient.stats;
+    assert_eq!((s.kills_in, s.kills_dropped), (1, 4));
+}
+
+fn looks(c: &Client) -> Vec<u16> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::VehicleLook { key, .. }) => Some(*key),
+            _ => None,
+        })
+        .collect()
+}
+
+/// B121 (2): the worst join backlog, 64 full ped outfits and 120 full vehicle looks, drains through the
+/// 20 Hz relay over a lossy link, and a chat line queued behind it still arrives.
+#[test]
+fn a_late_joiner_gets_a_full_backlog_of_looks_and_outfits() {
+    use revived_net::proto::{AmbientEntity, AmbientKind, MAX_LOOK, MAX_OUTFIT};
+    let (mut w, a, b) = ambient_world();
+    let mut ents = Vec::new();
+    for k in 1..=120u16 {
+        let kind = if k <= 64 { AmbientKind::Ped } else { AmbientKind::Vehicle };
+        ents.push(AmbientEntity { key: k, kind, pos: [100.0, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() });
+        ents.push(AmbientEntity { key: k, kind: AmbientKind::Vehicle, ..ents[ents.len() - 1] });
+    }
+    for k in 1..=120u16 {
+        if k <= 64 {
+            w.clients[a].link.send_event(Event::AmbientOutfit { key: k, items: vec![[k as u32, 1]; MAX_OUTFIT] });
+        }
+        w.clients[a].link.send_event(Event::VehicleLook { id: 0, key: k, items: vec![k as u32; MAX_LOOK] });
+    }
+    // Keep the entities held while the host's events drain to the server and the viewer.
+    for _ in 0..400 {
+        let (from, now) = (w.clients[a].addr, w.now);
+        for p in w.clients[a].link.send_ambient(&ents, now) {
+            w.put(None, from, p);
+        }
+        w.run(1);
+        if looks(&w.clients[b]).len() == 120 {
+            break;
+        }
+    }
+    assert_eq!(looks(&w.clients[b]).len(), 120);
+    w.loss = 0.1;
+    let late = w.add(cfg("late", ""));
+    let mut steps = 0;
+    let mut chat_at = None;
+    while looks(&w.clients[late]).len() < 120 && steps < 2000 {
+        let (from, now) = (w.clients[a].addr, w.now);
+        for p in w.clients[a].link.send_ambient(&ents, now) {
+            w.put(None, from, p);
+        }
+        w.run(1);
+        steps += 1;
+        if steps == 5 {
+            w.clients[b].link.send_event(Event::Chat { id: 0, text: "hi".into() });
+        }
+        if chat_at.is_none() && !chat(&w.clients[late]).is_empty() {
+            chat_at = Some(steps);
+        }
+    }
+    let outfits = ambient_outfits(&w.clients[late]).len();
+    eprintln!("B121 join backlog: {} looks + {outfits} outfits in {steps} steps ({} s), chat queued at step 5 arrived at {chat_at:?}",
+        looks(&w.clients[late]).len(), steps as f64 * TICK_US as f64 / 1e6);
+    assert_eq!(looks(&w.clients[late]).len(), 120);
+    assert_eq!(outfits, 64);
+    // Before B121 the chat waited behind the whole backlog (arrived at step 167 of 167).
+    assert!(chat_at.is_some_and(|s| s <= 30), "chat queued at step 5 waited for the backlog: {chat_at:?}");
+}
+
+/// B121: a live look for a key still in a joiner's backlog replaces the pending one (no older look after it).
+#[test]
+fn a_live_look_replaces_the_pending_backlog_copy() {
+    use revived_net::proto::{AmbientEntity, AmbientKind, MAX_LOOK};
+    let (mut w, a, _b) = ambient_world();
+    let ents: Vec<_> = (1..=40u16)
+        .map(|k| AmbientEntity { key: k, kind: AmbientKind::Vehicle, pos: [100.0, 0.0, 10.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() })
+        .collect();
+    let feed = |w: &mut World| {
+        let (from, now) = (w.clients[a].addr, w.now);
+        for p in w.clients[a].link.send_ambient(&ents, now) {
+            w.put(None, from, p);
+        }
+    };
+    for k in 1..=40u16 {
+        w.clients[a].link.send_event(Event::VehicleLook { id: 0, key: k, items: vec![1; MAX_LOOK] });
+    }
+    for _ in 0..80 {
+        feed(&mut w);
+        w.run(1);
+    }
+    let late = w.add(cfg("late", ""));
+    feed(&mut w);
+    w.run(2);
+    // Looks go newest first, so key 1 is last in the backlog.
+    w.clients[a].link.send_event(Event::VehicleLook { id: 0, key: 1, items: vec![2; 3] });
+    for _ in 0..80 {
+        feed(&mut w);
+        w.run(1);
+    }
+    let got: Vec<_> = w.clients[late]
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::VehicleLook { key: 1, items, .. }) => Some(items.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got.last(), Some(&vec![2; 3]), "the newest look for key 1 is the last one heard");
+    assert_eq!(looks(&w.clients[late]).len(), 40);
+}
+
+/// B121: AmbientCombat only from a host and capped per host; Wanted capped per player.
+#[test]
+fn ambient_combat_and_wanted_are_rate_limited() {
+    use revived_server::combat::{AMBIENT_COMBAT_BURST, WANTED_BURST};
+    let (mut w, a, b) = ambient_world();
+    report_ped_and_car(&mut w, a, 7);
+    w.clients[b].link.send_event(Event::AmbientCombat { key: 7, weapon: 1, target: 0, flags: 0, shots: 0 });
+    for n in 0..300u32 {
+        w.clients[a].link.send_event(Event::AmbientCombat { key: 7, weapon: 1, target: 0, flags: 1, shots: n as u8 });
+    }
+    for n in 0..50u8 {
+        w.clients[b].link.send_event(Event::Wanted { id: 0, level: n % 7 });
+    }
+    w.run(120);
+    let combat = w.clients[b].events.iter().filter(|e| matches!(e, LinkEvent::Event(Event::AmbientCombat { .. }))).count();
+    let wanted = w.clients[a].events.iter().filter(|e| matches!(e, LinkEvent::Event(Event::Wanted { .. }))).count();
+    assert!(combat >= AMBIENT_COMBAT_BURST as usize && combat < 300, "{combat}");
+    assert!(wanted >= WANTED_BURST as usize && wanted < 50, "{wanted}");
+    assert!(w.clients[a].events.iter().all(|e| !matches!(e, LinkEvent::Event(Event::AmbientCombat { .. }))));
+    let s = w.server.combat;
+    assert_eq!(s.ambient_combat_dropped as usize, 301 - combat);
+    assert_eq!(s.wanted_dropped as usize, 50 - wanted);
+}
