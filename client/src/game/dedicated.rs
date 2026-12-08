@@ -720,6 +720,9 @@ struct World {
     amb_outfit_state: BTreeMap<u16, (u32, Instant, Instant)>,
     /// A115 (follower): per copy, the fold of the list it was last dressed from.
     amb_outfit_worn: BTreeMap<u16, u32>,
+    /// A115 (follower): per copy, the outfit asset reference being streamed for it, since when, and its
+    /// state (0 streaming, 1 applied, 2 given up).
+    pub(super) amb_preset: BTreeMap<u16, ([u32; 3], Instant, u8)>,
     amb_outfits_dressed: u64,
     /// A80: ped copies sitting in a driven car copy right now.
     amb_drivers: u64,
@@ -2644,7 +2647,53 @@ impl World {
         // Outfits that arrive after the ped was made, and dressing in progress.
         let outfits = super::AMBIENT_OUTFITS_IN.lock().map(|m| m.clone()).unwrap_or_default();
         self.amb_outfit_worn.retain(|k, _| self.amb_peds.contains_key(k));
+        self.amb_preset.retain(|k, _| self.amb_peds.contains_key(k));
+        let preset_mode = outfit_preset_mode();
         for (k, (a, _, _, _)) in self.amb_peds.iter_mut() {
+            // A115: first the outfit asset the original was dressed from (its body and base clothes), the
+            // way the title dresses a ped it has just made: stream the 12-byte reference, wait until it is
+            // loaded, apply it. Then (mode 1, or odd keys in the A/B mode) the loose items on top.
+            let mut items_too = true;
+            if preset_mode != 0 {
+                if let Some(r) = outfits.get(k).and_then(|l| outfit_unpack(l).2.first().copied()) {
+                    let st = self.amb_preset.get(k).copied().filter(|(q, _, _)| *q == r);
+                    items_too = preset_mode == 1 || (preset_mode == 2 && k % 2 == 1);
+                    match st {
+                        None => {
+                            // SAFETY: the title's own call (as its script outfit request makes it).
+                            let ok = unsafe { preset_stream(r) };
+                            self.amb_preset.insert(*k, (r, Instant::now(), if ok { 0 } else { 2 }));
+                            PRESETS_STREAMED.fetch_add(ok as u64, Relaxed);
+                            continue;
+                        }
+                        Some((_, since, 0)) => {
+                            let (lo, hi) = (r[0] as u64 | (r[1] as u64) << 32, r[2] as u64);
+                            // SAFETY: a live ped of ours; both commands as `dress` uses them.
+                            unsafe {
+                                if cmd::call(&g::OUTFIT_REQUEST_IS_LOADED, Args::new().u64(lo).u64(hi), 1).bool() {
+                                    let ok = cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(a.ptr))).u64(lo).u64(hi).bool(false), 1).bool();
+                                    self.amb_preset.insert(*k, (r, since, if ok { 1 } else { 2 }));
+                                    PRESETS_APPLIED.fetch_add(ok as u64, Relaxed);
+                                    if ok && !items_too && !a.dressed {
+                                        a.dressed = true;
+                                        self.amb_outfits_dressed += 1;
+                                    }
+                                } else if since.elapsed() > Duration::from_secs(15) {
+                                    self.amb_preset.insert(*k, (r, since, 2));
+                                    PRESETS_GAVE_UP.fetch_add(1, Relaxed);
+                                }
+                            }
+                            continue;
+                        }
+                        // Applied: the items follow where the mode says so. Given up: the items alone.
+                        Some((_, _, 1)) => {}
+                        Some(_) => items_too = true,
+                    }
+                }
+            }
+            if !items_too {
+                continue;
+            }
             if a.outfit.is_none() {
                 if let Some(items) = outfits.get(k) {
                     // Not dressed yet (or the last try did not take), or the host sent a different list
@@ -4863,12 +4912,14 @@ pub(super) unsafe fn outfit_refs(h: u32) -> (f32, Vec<[u32; 3]>) {
 }
 /// A115: writes asset references and the float into outfit `h` the way the capture does (its code at
 /// 0x1AD90AB..0x1AD910D: array from the title's allocator, 12 bytes each; fn 0x2778A70 for the float), under
-/// the outfit lock, after checking the title's bytes at those places. `REVIVED_OUTFIT_REFS=0` turns it off.
+/// the outfit lock, after checking the title's bytes at those places. Only with `REVIVED_OUTFIT_REFS=1`.
 unsafe fn outfit_set_refs(h: u32, scale: f32, refs: &[[u32; 3]]) -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
     let ok = *OK.get_or_init(|| {
         let (mut a, mut b, mut c, mut d) = ([0u8; 17], [0u8; 8], [0u8; 3], [0u8; 5]);
-        std::env::var("REVIVED_OUTFIT_REFS").map_or(true, |v| v != "0")
+        // c93-56: game 2 went down in a title worker (image+0x50B42E7, read of 0) ten seconds after it
+        // began dressing copies this way, so it is off unless REVIVED_OUTFIT_REFS=1.
+        std::env::var("REVIVED_OUTFIT_REFS").is_ok_and(|v| v == "1")
             && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90AB), &mut a)
             && a == [0x4a, 0x8d, 0x04, 0xbd, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x14, 0x40, 0xe8, 0x84, 0x30, 0x2c, 0x03]
             && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90E9), &mut b)
@@ -4914,6 +4965,27 @@ unsafe fn outfit_set_refs(h: u32, scale: f32, refs: &[[u32; 3]]) -> bool {
     leave(lock);
     done
 }
+/// A115: how copies get the outfit asset of their original: `REVIVED_OUTFIT_PRESET` = 0 not at all (items
+/// only, as up to 0.0.63), 1 the asset and then the items, 3 the asset alone, 2 (the default while this is
+/// being measured) the asset alone for even keys and the asset then the items for odd ones.
+pub(super) fn outfit_preset_mode() -> u8 {
+    static M: OnceLock<u8> = OnceLock::new();
+    *M.get_or_init(|| std::env::var("REVIVED_OUTFIT_PRESET").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(2))
+}
+/// A115: starts streaming the outfit asset behind a 12-byte reference, the way the title's script outfit
+/// request does for its own reference (fn 0x27993D0 at 0x2799457: `OutfitRef_Stream(out, ref, owner, 16 zero
+/// bytes, two 32-byte completion functors)`, owner 6 = scripts). The request id it writes is the reference
+/// itself when the title took it.
+unsafe fn preset_stream(r: [u32; 3]) -> bool {
+    let f: extern "C" fn(*mut u32, *const u32, u8, *const u64, *const u64, *const u64) -> usize =
+        core::mem::transmute(viper_rt::link::game_addr(g::OUTFIT_REF_STREAM.rva));
+    let (mut out, z16, done, failed) = ([0u32; 3], [0u64; 2], [0u64; 4], [0u64; 4]);
+    f(out.as_mut_ptr(), r.as_ptr(), g::outfit::OWNER_SCRIPT as u8, z16.as_ptr(), done.as_ptr(), failed.as_ptr());
+    out == r
+}
+pub(super) static PRESETS_STREAMED: AtomicU64 = AtomicU64::new(0);
+pub(super) static PRESETS_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static PRESETS_GAVE_UP: AtomicU64 = AtomicU64::new(0);
 /// A115: outfits that got their asset references written.
 pub(super) static OUTFIT_REFS_SET: AtomicU64 = AtomicU64::new(0);
 /// A115 diagnostic: outfit `h` as the title holds it: item count, float, asset references and the two

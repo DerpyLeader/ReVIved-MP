@@ -421,6 +421,7 @@ impl World {
                     let mut undressed = 0u32;
                     let mut worst: Option<(usize, String)> = None;
                     let mut refs = (0usize, 0usize, 0usize, 0usize);
+                    let mut ab = [(0u32, 0u32, 0usize, 0usize, 0usize); 2];
                     for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(100) {
                         let Some(want) = sent.get(k) else { no_host += 1; continue };
                         let have = read_outfit(c.ptr).unwrap_or_default();
@@ -448,11 +449,18 @@ impl World {
                         if !c.dressed { undressed += 1; }
                         shared += same;
                         exact += (same == want.len() && have.len() == want.len()) as u32;
+                        // By key parity (A115 A/B: even = outfit asset alone, odd = asset then items).
+                        let g = &mut ab[(*k % 2) as usize];
+                        g.0 += 1;
+                        g.1 += (same == want.len() && have.len() == want.len()) as u32;
+                        g.2 += want.len();
+                        g.3 += have.len();
+                        g.4 += same;
                     }
                     let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
                     top.sort_by(|x, y| y.1.cmp(&x.1));
                     let hidden_now = self.amb_peds.values().filter(|(c, _, _, _)| c.live() && c.pinned).count();
-                    self.cmd.log.push(format!("outfit_state: label={} copies_hidden_now={hidden_now} bodies_allowed={} items_bound={} adds_refused={} host_resent={} redressed={} refs_set={} refs[host={} copy={} shared={} copies_with_same_refs={}]", a.unwrap_or("-"), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed), OUTFIT_REFS_SET.load(Relaxed), refs.0, refs.1, refs.2, refs.3));
+                    self.cmd.log.push(format!("outfit_state: label={} copies_hidden_now={hidden_now} bodies_allowed={} items_bound={} adds_refused={} host_resent={} redressed={} refs_set={} refs[host={} copy={} shared={} copies_with_same_refs={}] preset[mode={} streamed={} applied={} gave_up={}] even[compared={} exact={} host_items={} copy_items={} shared={}] odd[compared={} exact={} host_items={} copy_items={} shared={}]", a.unwrap_or("-"), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed), OUTFIT_REFS_SET.load(Relaxed), refs.0, refs.1, refs.2, refs.3, outfit_preset_mode(), PRESETS_STREAMED.load(Relaxed), PRESETS_APPLIED.load(Relaxed), PRESETS_GAVE_UP.load(Relaxed), ab[0].0, ab[0].1, ab[0].2, ab[0].3, ab[0].4, ab[1].0, ab[1].1, ab[1].2, ab[1].3, ab[1].4));
                     if let Some((_, w)) = worst {
                         self.cmd.log.push(format!("outfit_sample: label={} filled={} adds_refused={} bodies_allowed={} items_bound={} resent={} redressed={} {w}", a.unwrap_or("-"), OUTFITS_FILLED.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed)));
                     }
