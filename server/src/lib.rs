@@ -9,9 +9,10 @@ pub mod config;
 pub mod record;
 
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
-/// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117). Applies once the
+/// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117; 0.0.62: VehicleStatus health on the title's 0..1 scale, a 0.0.61
+/// client sets every car copy to health 0). Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 61;
+pub const MIN_PATCH_0_0: u16 = 62;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -68,6 +69,8 @@ pub enum LogLine {
     Left { id: u8, name: String, why: &'static str },
     Refused { addr: SocketAddr, reason: RefuseReason, text: String },
     Chat { id: u8, text: String },
+    /// A118: player `id` now gets the ambient world from `source` (its own id: it hosts its area; 0: nobody).
+    AmbientSource { id: u8, source: u8 },
 }
 
 pub struct Server {
@@ -195,14 +198,17 @@ impl Server {
                 Event::Hit { target, damage, .. } => self.hit(id, target, damage, now_us),
                 // B99: ignored (host stays 0) while ambient sync is off on this server.
                 Event::AmbientOffer { on } if self.cfg.ambient => {
-                    if let Some(host) = self.ambient.offer(id, on) {
-                        self.broadcast(Event::AmbientHost { id: host }, None);
-                    }
+                    let changed = self.ambient.offer(id, on);
+                    self.tell_sources(&changed);
                 }
                 // B111: the host's ped outfits, kept per key and relayed to everyone else.
                 Event::AmbientOutfit { key, items } if self.cfg.ambient => {
                     if self.ambient.outfit(id, key, &items) {
-                        self.broadcast(Event::AmbientOutfit { key, items }, Some(id));
+                        for to in self.ambient.dependents(id) {
+                            if let Some(p) = self.players.get_mut(&to) {
+                                p.conn.send_event(Event::AmbientOutfit { key, items: items.clone() });
+                            }
+                        }
                     }
                 }
                 // A114: a vehicle's parts. A player's own car (key 0) goes to everyone else under their id;
@@ -210,8 +216,13 @@ impl Server {
                 Event::VehicleStatus { key, doors_open, doors_broken, tyres, windows, body, engine, .. } => {
                     if key == 0 {
                         self.broadcast(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows, body, engine }, Some(id));
-                    } else if self.cfg.ambient && self.ambient.host() == id {
-                        self.broadcast(Event::VehicleStatus { id: 0, key, doors_open, doors_broken, tyres, windows, body, engine }, Some(id));
+                    } else if self.cfg.ambient && self.ambient.is_host(id) {
+                        // A118: an ambient vehicle's key means something only to the players following this host.
+                        for to in self.ambient.dependents(id) {
+                            if let Some(p) = self.players.get_mut(&to) {
+                                p.conn.send_event(Event::VehicleStatus { id: 0, key, doors_open, doors_broken, tyres, windows, body, engine });
+                            }
+                        }
                     }
                 }
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient
@@ -227,8 +238,8 @@ impl Server {
                 }
                 // A110: a player's copy of the host's ped died there: tell the host (only), who kills the ped.
                 Event::AmbientKill { key, how } if self.cfg.ambient => {
-                    let host = self.ambient.host();
-                    if host != 0 && host != id {
+                    // B119/B120: only for a ped the sender's host holds, rate-limited per player.
+                    if let Some(host) = self.ambient.kill(id, key, how, now_us) {
                         if let Some(h) = self.players.get_mut(&host) {
                             h.conn.send_event(Event::AmbientKill { key, how });
                         }
@@ -372,6 +383,13 @@ impl Server {
         if let Some((prev, next, blend)) = self.weather_now {
             conn.send_event(Event::WorldWeather { prev, next, blend });
         }
+        // A118: known to ambient sync from now on (it follows the first host until its first State says where
+        // it is); queue_outfits tells it.
+        if self.cfg.ambient {
+            for (p, source) in self.ambient.join(id) {
+                self.log.push(LogLine::AmbientSource { id: p, source });
+            }
+        }
         self.queue_outfits(&mut conn, id);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
@@ -390,14 +408,29 @@ impl Server {
                 conn.send_event(Event::Outfit { id: p.id, items: items.clone() });
             }
         }
-        let host = self.ambient.host();
+        let host = self.ambient.source_of(id);
         if host != 0 {
             conn.send_event(Event::AmbientHost { id: host });
             if host != id {
-                for (key, items) in self.ambient.outfits_for_joiner() {
+                for (key, items) in self.ambient.outfits_for_joiner(host) {
                     conn.send_event(Event::AmbientOutfit { key, items });
                 }
             }
+        }
+    }
+
+    /// A118: tell each player in `changed` (player, its new ambient source) who it gets the world from now
+    /// (its own id: it hosts its area), with that host's ped outfits when it starts following one.
+    fn tell_sources(&mut self, changed: &[(u8, u8)]) {
+        for (id, source) in changed {
+            let outfits = if *source != 0 && source != id { self.ambient.outfits_for_joiner(*source) } else { Vec::new() };
+            if let Some(p) = self.players.get_mut(id) {
+                p.conn.send_event(Event::AmbientHost { id: *source });
+                for (key, items) in outfits {
+                    p.conn.send_event(Event::AmbientOutfit { key, items });
+                }
+            }
+            self.log.push(LogLine::AmbientSource { id: *id, source: *source });
         }
     }
 
@@ -481,9 +514,8 @@ impl Server {
             self.by_addr.remove(&p.addr);
             self.log.push(LogLine::Left { id, name: p.name, why });
             self.broadcast(Event::Leave { id }, None);
-            if let Some(host) = self.ambient.remove(id) {
-                self.broadcast(Event::AmbientHost { id: host }, None);
-            }
+            let changed = self.ambient.remove(id);
+            self.tell_sources(&changed);
         }
     }
 
@@ -508,11 +540,16 @@ impl Server {
             self.players.values().filter_map(|p| p.state.map(|(t, s)| (p.id, t, s))).collect();
         let mut out = Vec::with_capacity(self.players.len());
         // B99: the host's ambient entities near each other player, at 5 Hz.
+        // A118: who hosts where follows the players' places.
+        if self.cfg.ambient {
+            let places: Vec<(u8, [f64; 3])> = states.iter().map(|(id, _, s)| (*id, s.pos)).collect();
+            let changed = self.ambient.place(&places, now_us);
+            self.tell_sources(&changed);
+        }
         if self.cfg.ambient && self.ambient.relay_due(now_us) {
-            let host = self.ambient.host();
-            for p in self.players.values_mut().filter(|p| p.id != host) {
+            for p in self.players.values_mut() {
                 let Some((_, s)) = p.state else { continue };
-                let near = self.ambient.near(s.pos);
+                let near = self.ambient.near(p.id, s.pos);
                 for chunk in near.chunks(MAX_AMBIENT_PER_MSG) {
                     out.push((p.conn.build(Message::Ambient { time_us: now_us, entities: chunk.to_vec() }), p.addr));
                 }

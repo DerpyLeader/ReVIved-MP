@@ -3,8 +3,12 @@
 //! [`RELAY_EVERY_US`], sends every other player the ones within [`AMBIENT_RADIUS_M`] of them, nearest
 //! first, at most [`MAX_PER_PLAYER`]. Off unless `ambient = true` in revived-server.toml.
 //!
-//! Host choice: players say they can host with `AmbientOffer { on }`. The host stays while it offers;
-//! when it stops or leaves, the lowest id still offering takes over, and everyone hears `AmbientHost`.
+//! Host choice: players say they can host with `AmbientOffer { on }`. A118 (area hosting): every player
+//! has a **source**: itself (it hosts the area around it) or a host within [`AREA_JOIN_M`]. A player
+//! that ends up more than [`AREA_LEAVE_M`] from its host hosts its own area from then on (its game keeps the
+//! host's NPCs it had as copies and runs them itself); two hosts that meet become one area again, under the
+//! one that was there. Each player hears its own source in `AmbientHost { id }` (its own id = "you host").
+//! Entities, outfits, kills and vehicle states stay inside one area: keys are a host's own.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -34,6 +38,15 @@ pub const REORDER_WINDOW_US: u64 = 250_000;
 /// B119: most AmbientKill events the server passes on from one player per second (a ped dies once; a burst
 /// from one grenade stays well under this, a looping client doesn't flood the host's reliable queue).
 pub const MAX_KILLS_PER_SEC: u32 = 16;
+/// A118 (area hosting): a player this near a host gets its world from it; two hosts this near become one.
+pub const AREA_JOIN_M: f64 = 100.0;
+/// A118: a player farther than this from its host hosts its own area (its copies of the host's NPCs stay
+/// with it as its own). Above [`AREA_JOIN_M`], so a player at the edge doesn't switch back and forth.
+pub const AREA_LEAVE_M: f64 = 160.0;
+/// A118: places are sampled this often for "who came here" when two hosts meet.
+pub const TRACK_EVERY_US: u64 = 5_000_000;
+/// A118: when two hosts meet, the one that moved this much more in the last 5-10 s follows the other.
+pub const AREA_MOVED_MARGIN_M: f64 = 15.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbientStats {
@@ -58,82 +71,245 @@ pub struct AmbientStats {
     pub kills_dropped: u64,
 }
 
+/// A118: one host's world: what it reported and its peds' outfits. Keys are that host's own.
 #[derive(Default)]
-pub struct Ambient {
-    host: u8,
-    offers: BTreeSet<u8>,
+struct Area {
     /// key -> (server time it arrived, entity, the host's `time_us` of its report).
     entities: HashMap<u16, (u64, AmbientEntity, u64)>,
-    last_relay_us: Option<u64>,
-    /// B111: key -> (order it arrived in, outfit items), for the current host.
+    /// B111: key -> (order it arrived in, outfit items).
     outfits: BTreeMap<u16, (u64, Vec<[u32; 2]>)>,
+}
+
+/// A118: where a player was, for "who moved here and who was here already" when two hosts meet.
+#[derive(Clone, Copy)]
+struct Track {
+    pos: [f64; 3],
+    /// The place [`TRACK_EVERY_US`]..2x that ago, and when the newer sample was taken.
+    older: [f64; 3],
+    newer: [f64; 3],
+    newer_us: u64,
+}
+
+#[derive(Default)]
+pub struct Ambient {
+    /// The first host (sticky): the weather authority, and where players without a known place get their world.
+    host: u8,
+    offers: BTreeSet<u8>,
+    /// A118: every known player -> who it gets the ambient world from: itself (it hosts its own area) or a
+    /// host near it. Not in the map: nobody (no host in reach and it can't host).
+    source: BTreeMap<u8, u8>,
+    /// A118: per host, its world.
+    areas: BTreeMap<u8, Area>,
+    /// A118: every known player's place (None until its first State).
+    track: BTreeMap<u8, Option<Track>>,
+    last_relay_us: Option<u64>,
     outfit_seq: u64,
     /// B119: per player, (start of the current 1 s window, kills passed on in it).
     kill_rate: HashMap<u8, (u64, u32)>,
     pub stats: AmbientStats,
 }
 
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
 impl Ambient {
-    /// The current host, 0 = nobody.
+    /// The first host (the weather authority), 0 = nobody.
     pub fn host(&self) -> u8 {
         self.host
     }
 
-    /// Player `id` offers (or stops offering) to host. Returns the new host if it changed.
-    pub fn offer(&mut self, id: u8, on: bool) -> Option<u8> {
+    /// A118: who player `id` gets the ambient world from: `id` itself when it hosts its area, 0 = nobody.
+    pub fn source_of(&self, id: u8) -> u8 {
+        self.source.get(&id).copied().unwrap_or(0)
+    }
+
+    /// A118: `id` hosts an area.
+    pub fn is_host(&self, id: u8) -> bool {
+        id != 0 && self.source_of(id) == id
+    }
+
+    /// A118: the players who get their world from host `id` (not `id` itself).
+    pub fn dependents(&self, id: u8) -> Vec<u8> {
+        self.source.iter().filter(|(p, s)| **s == id && **p != id).map(|(p, _)| *p).collect()
+    }
+
+    /// Player `id` offers (or stops offering) to host. Returns (player, its new source) for everyone whose
+    /// source changed.
+    pub fn offer(&mut self, id: u8, on: bool) -> Vec<(u8, u8)> {
         if on {
             self.offers.insert(id);
         } else {
             self.offers.remove(&id);
         }
-        self.elect()
+        self.track.entry(id).or_insert(None);
+        self.assign()
     }
 
-    /// Player `id` left. Returns the new host if it changed.
-    pub fn remove(&mut self, id: u8) -> Option<u8> {
+    /// A118: player `id` joined (no place known yet, no offer yet): it follows the first host until its first
+    /// State says where it is. Returns (player, its new source) for everyone whose source changed.
+    pub fn join(&mut self, id: u8) -> Vec<(u8, u8)> {
+        self.track.entry(id).or_insert(None);
+        self.assign()
+    }
+
+    /// Player `id` left. Returns (player, its new source) for everyone whose source changed.
+    pub fn remove(&mut self, id: u8) -> Vec<(u8, u8)> {
         self.offers.remove(&id);
         self.kill_rate.remove(&id);
-        self.elect()
+        self.track.remove(&id);
+        self.assign()
     }
 
-    fn elect(&mut self) -> Option<u8> {
-        if self.host != 0 && self.offers.contains(&self.host) {
-            return None;
+    /// A118: where the players are now (those with a State). Returns (player, its new source) for everyone
+    /// whose source changed: a player far from its host starts hosting its own area, hosts that meet become one.
+    pub fn place(&mut self, players: &[(u8, [f64; 3])], now_us: u64) -> Vec<(u8, u8)> {
+        for (id, pos) in players {
+            let t = self.track.entry(*id).or_insert(None);
+            match t {
+                Some(t) => {
+                    t.pos = *pos;
+                    if now_us.saturating_sub(t.newer_us) >= TRACK_EVERY_US {
+                        t.older = t.newer;
+                        t.newer = *pos;
+                        t.newer_us = now_us;
+                    }
+                }
+                None => *t = Some(Track { pos: *pos, older: *pos, newer: *pos, newer_us: now_us }),
+            }
         }
-        let next = self.offers.iter().next().copied().unwrap_or(0);
-        if next == self.host {
-            return None;
+        self.assign()
+    }
+
+    fn pos(&self, id: u8) -> Option<[f64; 3]> {
+        self.track.get(&id).copied().flatten().map(|t| t.pos)
+    }
+
+    /// How far `id` has come in the last [`TRACK_EVERY_US`]..2x that.
+    fn moved(&self, id: u8) -> f64 {
+        self.track.get(&id).copied().flatten().map_or(0.0, |t| dist(t.pos, t.older))
+    }
+
+    /// A118: who hosts where. Players without a known place behave as before areas: the first to offer hosts,
+    /// the rest follow it.
+    fn assign(&mut self) -> Vec<(u8, u8)> {
+        let before = self.source.clone();
+        self.source.retain(|id, _| self.track.contains_key(id));
+        // Hosts that stopped offering. Players who can't host (never offered: ambient sync is off there, or a
+        // bot) are placed anew every time: the nearest host, however far.
+        let offers = &self.offers;
+        self.source.retain(|id, _| offers.contains(id));
+        // Hosts that met: the one that came here follows the one that was here (the lower id when neither moved
+        // much), so the place keeps the NPCs it had.
+        loop {
+            let hosts: Vec<u8> = self.source.iter().filter(|(p, s)| p == s).map(|(p, _)| *p).collect();
+            let mut merged = None;
+            'pairs: for (i, a) in hosts.iter().enumerate() {
+                for b in &hosts[i + 1..] {
+                    let (Some(pa), Some(pb)) = (self.pos(*a), self.pos(*b)) else { continue };
+                    if dist(pa, pb) < AREA_JOIN_M {
+                        let loser = if self.moved(*a) > self.moved(*b) + AREA_MOVED_MARGIN_M { *a } else { *b };
+                        merged = Some((loser, if loser == *a { *b } else { *a }));
+                        break 'pairs;
+                    }
+                }
+            }
+            let Some((loser, winner)) = merged else { break };
+            self.source.insert(loser, winner);
         }
-        self.host = next;
-        // The old host's entities mean nothing to the new one (its keys are its own).
-        self.entities.clear();
-        self.outfits.clear();
-        self.stats.host_changes += 1;
-        Some(next)
+        // Followers: the host still hosts and is still in reach.
+        let keep: Vec<(u8, bool)> = self
+            .source
+            .iter()
+            .filter(|(p, s)| p != s)
+            .map(|(p, s)| {
+                let ok = self.source.get(s) == Some(s)
+                    && match (self.pos(*p), self.pos(*s)) {
+                        (Some(a), Some(b)) => dist(a, b) <= AREA_LEAVE_M,
+                        _ => true,
+                    };
+                (*p, ok)
+            })
+            .collect();
+        for (p, ok) in keep {
+            if !ok {
+                self.source.remove(&p);
+            }
+        }
+        // The rest: a host in reach, else host an area themselves (those who offered first, lowest id first).
+        let ids: Vec<u8> = self.track.keys().copied().collect();
+        for can_host in [true, false] {
+            for p in ids.iter().filter(|p| self.offers.contains(p) == can_host) {
+                if self.source.contains_key(p) {
+                    continue;
+                }
+                let hosts = self.source.iter().filter(|(q, s)| q == s).map(|(q, _)| *q);
+                let nearest = match self.pos(*p) {
+                    Some(at) => hosts
+                        .map(|h| (self.pos(h).map_or(0.0, |b| dist(at, b)), h))
+                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))),
+                    // No place yet: the first host, as before areas.
+                    None => hosts.map(|h| (0.0, h)).min_by_key(|(_, h)| (*h != self.host, *h)),
+                };
+                match nearest {
+                    Some((d, h)) if d < AREA_JOIN_M => {
+                        self.source.insert(*p, h);
+                    }
+                    _ if can_host => {
+                        self.source.insert(*p, *p);
+                    }
+                    Some((_, h)) => {
+                        self.source.insert(*p, h);
+                    }
+                    None => {}
+                }
+            }
+        }
+        // Each host has a store; a player that stopped hosting loses its (its keys were its own).
+        let source = &self.source;
+        self.areas.retain(|h, _| source.get(h) == Some(h));
+        for (p, s) in &self.source {
+            if p == s {
+                self.areas.entry(*p).or_default();
+            }
+        }
+        if !self.is_host(self.host) {
+            self.host = self.areas.keys().next().copied().unwrap_or(0);
+        }
+        let mut changed = Vec::new();
+        for id in before.keys().chain(self.source.keys()) {
+            let now = self.source_of(*id);
+            if before.get(id).copied().unwrap_or(0) != now && !changed.contains(&(*id, now)) && self.track.contains_key(id) {
+                changed.push((*id, now));
+            }
+        }
+        self.stats.host_changes += changed.len() as u64;
+        changed
     }
 
     /// An Ambient message from player `from` at server time `now_us`, stamped `host_time_us` by its sender.
-    /// Only the host's are kept. B118: per entity, a sample from a report older than the stored one (reports
-    /// cross on the way) is dropped, while the other entities in that report still count.
+    /// Only a host's are kept, in its own area. B118: per entity, a sample from a report older than the stored
+    /// one (reports cross on the way) is dropped, while the other entities in that report still count.
     pub fn report(&mut self, from: u8, entities: &[AmbientEntity], host_time_us: u64, now_us: u64) -> bool {
-        if from == 0 || from != self.host {
+        let Some(area) = self.areas.get_mut(&from).filter(|_| from != 0) else {
             self.stats.not_host += 1;
             return false;
-        }
+        };
         self.stats.reports += 1;
         for e in entities {
             self.stats.entities_in += 1;
-            if !e.is_finite() || (self.entities.len() >= MAX_STORED && !self.entities.contains_key(&e.key)) {
+            if !e.is_finite() || (area.entities.len() >= MAX_STORED && !area.entities.contains_key(&e.key)) {
                 self.stats.bad_entities += 1;
                 continue;
             }
-            if let Some((arrived, _, t)) = self.entities.get(&e.key) {
+            if let Some((arrived, _, t)) = area.entities.get(&e.key) {
                 if host_time_us < *t && now_us.saturating_sub(*arrived) <= REORDER_WINDOW_US {
                     self.stats.stale_entities += 1;
                     continue;
                 }
             }
-            self.entities.insert(e.key, (now_us, *e, host_time_us));
+            area.entities.insert(e.key, (now_us, *e, host_time_us));
         }
         true
     }
@@ -141,19 +317,24 @@ impl Ambient {
     /// True once per [`RELAY_EVERY_US`]; also drops entities older than [`ENTITY_TTL_US`] ([`PARKED_TTL_US`]
     /// for parked cars).
     pub fn relay_due(&mut self, now_us: u64) -> bool {
-        if self.host == 0 || self.last_relay_us.is_some_and(|t| now_us.saturating_sub(t) < RELAY_EVERY_US) {
+        if self.areas.is_empty() || self.last_relay_us.is_some_and(|t| now_us.saturating_sub(t) < RELAY_EVERY_US) {
             return false;
         }
         self.last_relay_us = Some(now_us);
-        self.entities.retain(|_, (t, e, _)| now_us.saturating_sub(*t) <= if is_parked(e) { PARKED_TTL_US } else { ENTITY_TTL_US });
+        for area in self.areas.values_mut() {
+            area.entities.retain(|_, (t, e, _)| now_us.saturating_sub(*t) <= if is_parked(e) { PARKED_TTL_US } else { ENTITY_TTL_US });
+        }
         true
     }
 
-    /// The entities a player at `pos` should get: within [`AMBIENT_RADIUS_M`], nearest first, at most
-    /// [`MAX_PER_PLAYER`] moving ones, then at most [`MAX_PARKED_PER_PLAYER`] parked cars.
-    pub fn near(&mut self, pos: [f64; 3]) -> Vec<AmbientEntity> {
+    /// The entities player `id` at `pos` should get from its host: within [`AMBIENT_RADIUS_M`], nearest first,
+    /// at most [`MAX_PER_PLAYER`] moving ones, then at most [`MAX_PARKED_PER_PLAYER`] parked cars. Nothing for
+    /// a host (it has its own world) or a player without one.
+    pub fn near(&mut self, id: u8, pos: [f64; 3]) -> Vec<AmbientEntity> {
+        let source = self.source_of(id);
+        let Some(area) = self.areas.get(&source).filter(|_| source != id) else { return Vec::new() };
         let r2 = AMBIENT_RADIUS_M * AMBIENT_RADIUS_M;
-        let mut v: Vec<(f64, AmbientEntity)> = self
+        let mut v: Vec<(f64, AmbientEntity)> = area
             .entities
             .values()
             .map(|(_, e, _)| {
@@ -170,48 +351,57 @@ impl Ambient {
         out
     }
 
+    /// Entities held, over all areas.
     pub fn stored(&self) -> usize {
-        self.entities.len()
+        self.areas.values().map(|a| a.entities.len()).sum()
     }
 
-    /// B111: the host's outfit for its ped `key`. Returns true if it's from the host (relay it to the others).
+    /// A118: how many players host an area.
+    pub fn hosts(&self) -> usize {
+        self.areas.len()
+    }
+
+    /// B111: a host's outfit for its ped `key`. Returns true if it's from a host (relay it to its followers).
     pub fn outfit(&mut self, from: u8, key: u16, items: &[[u32; 2]]) -> bool {
-        if from == 0 || from != self.host {
+        let Some(area) = self.areas.get_mut(&from).filter(|_| from != 0) else {
             self.stats.outfits_not_host += 1;
             return false;
-        }
+        };
         self.stats.outfits_in += 1;
         self.outfit_seq += 1;
-        self.outfits.insert(key, (self.outfit_seq, items.to_vec()));
-        if self.outfits.len() > MAX_OUTFITS_STORED {
-            if let Some(oldest) = self.outfits.iter().min_by_key(|(_, (n, _))| *n).map(|(k, _)| *k) {
-                self.outfits.remove(&oldest);
+        area.outfits.insert(key, (self.outfit_seq, items.to_vec()));
+        if area.outfits.len() > MAX_OUTFITS_STORED {
+            if let Some(oldest) = area.outfits.iter().min_by_key(|(_, (n, _))| *n).map(|(k, _)| *k) {
+                area.outfits.remove(&oldest);
             }
         }
         true
     }
 
-    /// B111: outfits for a joiner: only of entities still held, newest first, at most [`MAX_OUTFITS_ON_JOIN`].
-    pub fn outfits_for_joiner(&self) -> Vec<(u16, Vec<[u32; 2]>)> {
-        let mut v: Vec<_> = self.outfits.iter().filter(|(k, _)| self.entities.contains_key(k)).collect();
+    /// B111: host `host`'s outfits for a player who starts following it: only of entities still held, newest
+    /// first, at most [`MAX_OUTFITS_ON_JOIN`].
+    pub fn outfits_for_joiner(&self, host: u8) -> Vec<(u16, Vec<[u32; 2]>)> {
+        let Some(area) = self.areas.get(&host) else { return Vec::new() };
+        let mut v: Vec<_> = area.outfits.iter().filter(|(k, _)| area.entities.contains_key(k)).collect();
         v.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
         v.into_iter().take(MAX_OUTFITS_ON_JOIN).map(|(k, (_, items))| (*k, items.clone())).collect()
     }
 
     pub fn outfits_stored(&self) -> usize {
-        self.outfits.len()
+        self.areas.values().map(|a| a.outfits.len()).sum()
     }
 
-    /// B119/A110: an AmbientKill from player `from` about the host's ped `key`. Returns the host to pass it to,
-    /// or None to drop it: no host, sent by the host itself, `how` not 1 (died) or 2 (went down), a key the
-    /// server doesn't hold as a ped of the current host (a kill aimed at the previous host's keys after a
-    /// handover, or made up), or more than [`MAX_KILLS_PER_SEC`] from that player.
+    /// B119/A110: an AmbientKill from player `from` about its host's ped `key`. Returns the host to pass it to,
+    /// or None to drop it: `from` has no host or is one itself, `how` not 1 (died) or 2 (went down), a key the
+    /// server doesn't hold as a ped of that host (a kill aimed at the previous host's keys after a handover,
+    /// or made up), or more than [`MAX_KILLS_PER_SEC`] from that player.
     pub fn kill(&mut self, from: u8, key: u16, how: u8, now_us: u64) -> Option<u8> {
-        let ok = self.host != 0
+        let host = self.source_of(from);
+        let ok = host != 0
             && from != 0
-            && from != self.host
+            && from != host
             && matches!(how, 1 | 2)
-            && self.entities.get(&key).is_some_and(|(_, e, _)| e.kind == AmbientKind::Ped);
+            && self.areas.get(&host).and_then(|a| a.entities.get(&key)).is_some_and(|(_, e, _)| e.kind == AmbientKind::Ped);
         let rate = self.kill_rate.entry(from).or_insert((now_us, 0));
         if now_us.saturating_sub(rate.0) >= 1_000_000 {
             *rate = (now_us, 0);
@@ -222,7 +412,7 @@ impl Ambient {
         }
         rate.1 += 1;
         self.stats.kills_in += 1;
-        Some(self.host)
+        Some(host)
     }
 }
 
@@ -268,6 +458,8 @@ mod tests {
     fn kills_are_rate_limited_per_player() {
         let mut a = Ambient::default();
         a.offer(1, true);
+        a.offer(2, true);
+        a.offer(3, true);
         let peds: Vec<_> = (0..40).map(|k| ped(k, 0.0)).collect();
         a.report(1, &peds, 0, 0);
         let passed = (0..40).filter(|&k| a.kill(2, k, 1, 500_000).is_some()).count();
@@ -278,17 +470,75 @@ mod tests {
         assert_eq!(a.kill_rate.len(), 1, "a leaver's budget goes with it");
     }
 
+    const FAR: [f64; 3] = [2000.0, 0.0, 0.0];
+    const HOME: [f64; 3] = [0.0, 0.0, 0.0];
+
+    #[test]
+    fn a_player_left_behind_hosts_its_area_and_the_one_who_comes_back_follows() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        assert_eq!(a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0])], 0), vec![], "together: 2 follows 1");
+        a.report(1, &[ped(7, 5.0)], 0, 0);
+        assert_eq!(a.near(2, [10.0, 0.0, 0.0]).len(), 1);
+        // 1 walks off; inside AREA_LEAVE_M nothing changes.
+        assert_eq!(a.place(&[(1, [AREA_LEAVE_M + 9.0, 0.0, 0.0]), (2, [10.0, 0.0, 0.0])], 1_000_000), vec![]);
+        // Past it, 2 hosts the place it stands in; 1 goes on hosting where it is.
+        assert_eq!(a.place(&[(1, FAR), (2, [10.0, 0.0, 0.0])], 2_000_000), vec![(2, 2)]);
+        assert!(a.is_host(1) && a.is_host(2) && a.hosts() == 2);
+        assert!(a.near(2, [10.0, 0.0, 0.0]).is_empty(), "a host gets no relay");
+        assert!(a.report(2, &[ped(40, 12.0)], 0, 2_000_000), "2's reports count now");
+        assert_eq!(a.kill(1, 40, 1, 2_000_000), None, "1 doesn't follow 2: its kills don't reach 2's peds");
+        // 1 comes back much later (2 has stood still): 1 follows 2, the place keeps 2's NPCs.
+        a.place(&[(1, FAR), (2, [10.0, 0.0, 0.0])], 20_000_000);
+        a.place(&[(1, FAR), (2, [10.0, 0.0, 0.0])], 26_000_000);
+        assert_eq!(a.place(&[(1, [AREA_JOIN_M + 20.0, 0.0, 0.0]), (2, [10.0, 0.0, 0.0])], 27_000_000), vec![], "not near enough yet");
+        assert_eq!(a.place(&[(1, [50.0, 0.0, 0.0]), (2, [10.0, 0.0, 0.0])], 28_000_000), vec![(1, 2)]);
+        assert_eq!((a.hosts(), a.host()), (1, 2));
+        a.report(2, &[ped(40, 12.0)], 1, 28_000_000);
+        assert_eq!(a.near(1, [50.0, 0.0, 0.0]).len(), 1, "1 gets 2's world");
+        assert_eq!(a.kill(1, 40, 1, 28_000_000), Some(2));
+        assert_eq!(a.kill(1, 7, 1, 28_000_000), None, "1's own old key went with its area");
+    }
+
+    #[test]
+    fn players_who_start_far_apart_each_host_and_the_lower_id_wins_a_tie() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        assert_eq!(a.offer(2, true), vec![(2, 1)], "no place yet: follows the first host");
+        assert_eq!(a.place(&[(1, HOME), (2, FAR)], 0), vec![(2, 2)], "its first State says it is elsewhere");
+        // A third player who can't host (never offered): the nearest host, however far.
+        assert_eq!(a.join(3), vec![(3, 1)], "no place yet: the first host");
+        assert_eq!(a.place(&[(1, HOME), (2, FAR), (3, [1500.0, 0.0, 0.0])], 100_000), vec![(3, 2)]);
+        assert_eq!(a.dependents(2), vec![3]);
+        assert_eq!(a.place(&[(1, HOME), (2, FAR), (3, [900.0, 0.0, 0.0])], 200_000), vec![(3, 1)]);
+        // Both hosts placed next to each other without either having moved (a teleport): the lower id hosts.
+        let mut b = Ambient::default();
+        b.offer(1, true);
+        b.offer(2, true);
+        b.place(&[(1, HOME), (2, FAR)], 0);
+        assert!(b.is_host(2));
+        b.place(&[(1, HOME), (2, FAR)], 6_000_000);
+        b.place(&[(1, HOME), (2, FAR)], 12_000_000);
+        // 2 jumps to 1: it moved, 1 didn't.
+        assert_eq!(b.place(&[(1, HOME), (2, [5.0, 0.0, 0.0])], 12_100_000), vec![(2, 1)]);
+        // A host that leaves hands its followers on: the one left hosts.
+        assert_eq!(b.remove(1), vec![(2, 2)]);
+    }
+
     #[test]
     fn host_is_sticky_then_lowest_offer_takes_over() {
         let mut a = Ambient::default();
         assert_eq!(a.host(), 0);
-        assert_eq!(a.offer(3, true), Some(3));
-        assert_eq!(a.offer(2, true), None, "3 stays host although 2 is lower");
-        assert_eq!(a.offer(5, true), None);
-        assert_eq!(a.remove(3), Some(2), "host left: lowest offer");
-        assert_eq!(a.offer(2, false), Some(5), "host switched off");
-        assert_eq!(a.remove(5), Some(0), "nobody left");
-        assert_eq!(a.stats.host_changes, 4);
+        // No places known: the first to offer hosts, the rest follow it (as before areas).
+        assert_eq!(a.offer(3, true), vec![(3, 3)]);
+        assert_eq!(a.offer(2, true), vec![(2, 3)], "3 stays host although 2 is lower");
+        assert_eq!(a.offer(5, true), vec![(5, 3)]);
+        assert_eq!(a.remove(3), vec![(2, 2), (5, 2)], "host left: lowest offer");
+        assert_eq!(a.offer(2, false), vec![(2, 5), (5, 5)], "host switched off");
+        assert_eq!(a.host(), 5);
+        assert_eq!(a.remove(5), vec![(2, 0)], "nobody left");
+        assert_eq!((a.host(), a.stats.host_changes), (0, 8));
     }
 
     #[test]
@@ -310,15 +560,16 @@ mod tests {
     fn relays_at_10_hz_drops_stale_and_picks_the_nearest_in_range() {
         let mut a = Ambient::default();
         a.offer(1, true);
+        a.offer(2, true);
         // 50 cars 10 m apart along x, plus one far away.
         let cars: Vec<_> = (0..50).map(|i| car(i, i as f64 * 10.0)).chain([car(999, 5000.0)]).collect();
         a.report(1, &cars, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
         assert!(!a.relay_due(1_050_000), "50 ms later: not yet");
-        let near = a.near([0.0, 0.0, 0.0]);
+        let near = a.near(2, [0.0, 0.0, 0.0]);
         assert_eq!(near.len(), 16, "0..150 m: 16 cars, under the cap");
         assert_eq!(near[0].key, 0);
-        let mid = a.near([250.0, 0.0, 0.0]);
+        let mid = a.near(2, [250.0, 0.0, 0.0]);
         assert_eq!(mid.len(), 31, "100..400 m");
         assert_eq!(mid[0].key, 25, "nearest first");
         // The host keeps reporting only car 0; the rest go stale after 1 s.
@@ -328,20 +579,21 @@ mod tests {
         // The cap.
         let crowd: Vec<_> = (0..100).map(|i| car(1000 + i, 1.0)).collect();
         a.report(1, &crowd, 2_300_000, 2_300_000);
-        assert_eq!(a.near([0.0, 0.0, 0.0]).len(), MAX_PER_PLAYER);
+        assert_eq!(a.near(2, [0.0, 0.0, 0.0]).len(), MAX_PER_PLAYER);
     }
 
     #[test]
     fn parked_cars_have_their_own_cap_and_live_longer() {
         let mut a = Ambient::default();
         a.offer(1, true);
+        a.offer(2, true);
         let parked = |key: u16, x: f64| AmbientEntity { flags: ambient_flags::PARKED, ..car(key, x) };
         // 70 moving cars and 60 parked ones, the parked ones nearer.
         let mut all: Vec<_> = (0..70).map(|i| car(i, 50.0 + i as f64)).collect();
         all.extend((0..60).map(|i| parked(100 + i, i as f64 * 0.5)));
         a.report(1, &all, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
-        let near = a.near([0.0, 0.0, 0.0]);
+        let near = a.near(2, [0.0, 0.0, 0.0]);
         assert_eq!(near.len(), MAX_PER_PLAYER + MAX_PARKED_PER_PLAYER);
         assert_eq!(near.iter().filter(|e| is_parked(e)).count(), MAX_PARKED_PER_PLAYER);
         assert_eq!(near[0].key, 0, "moving traffic first, not pushed out by nearer parked cars");
@@ -357,10 +609,11 @@ mod tests {
     fn a_late_older_report_loses_per_entity_but_its_other_entities_count() {
         let mut a = Ambient::default();
         a.offer(1, true);
+        a.offer(2, true);
         // Report 2 (host time 2) arrives first, then report 1 (host time 1).
         a.report(1, &[car(1, 20.0)], 2, 1_000_000);
         a.report(1, &[car(1, 10.0), car(2, 50.0)], 1, 1_000_100);
-        let x = |a: &mut Ambient, k: u16| a.near([0.0, 0.0, 0.0]).iter().find(|e| e.key == k).map(|e| e.pos[0]);
+        let x = |a: &mut Ambient, k: u16| a.near(2, [0.0, 0.0, 0.0]).iter().find(|e| e.key == k).map(|e| e.pos[0]);
         assert_eq!(x(&mut a, 1), Some(20.0));
         assert_eq!(x(&mut a, 2), Some(50.0));
         assert_eq!(a.stats.stale_entities, 1);

@@ -638,6 +638,13 @@ struct World {
     jolt_at: Option<Instant>,
     /// A110 (host): kills and knock-outs waiting for the ped to have the component they need.
     amb_kill_wait: Vec<(u16, u8, Instant)>,
+    /// A118 (area hosting): the ambient host as of the last tick (`AMBIENT_HOST`'s value), and the copies of
+    /// another host's NPCs and cars this game took over as its own when it became the host of its area. They
+    /// are real entities to everything else from then on (reported, cleared when another player hosts again);
+    /// kept here only to free what was made for them and to remove them once the player is far away.
+    amb_host_prev: u32,
+    handed_peds: Vec<Actor>,
+    handed_cars: Vec<Car>,
     /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
     amb_ped_down_sent: BTreeSet<u16>,
     amb_ped_ko: BTreeMap<u16, Instant>,
@@ -1156,6 +1163,21 @@ impl World {
             // (the host's arrive through ambient_apply). Back to normal when hosting ends.
             let host = AMBIENT_HOST.load(Relaxed);
             let suppress = self.test_suppress || (host & 0xff != 0 && host & 0x100 == 0);
+            // A118: the host changed. We followed another player and now host our own area (that player went
+            // away, or left): the copies stay, as our own NPCs. We follow a different host than before: its keys
+            // are its own, so the old copies go and the new host's arrive.
+            if host != self.amb_host_prev {
+                let prev = std::mem::replace(&mut self.amb_host_prev, host);
+                let followed = prev & 0xff != 0 && prev & 0x100 == 0;
+                if followed && host & 0x100 != 0 && handover_on() {
+                    crumb("adopt-copies");
+                    self.adopt_copies();
+                } else if followed && host & 0xff != 0 {
+                    crumb("drop-copies");
+                    self.drop_copies();
+                }
+            }
+            self.handed_tick(local, suppress);
             let (n_veh_frame, n_ped_frame, n_ped, n_veh) = (
                 self.native(N_SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME),
                 self.native(N_SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME),
@@ -3108,6 +3130,144 @@ impl World {
         out
     }
 
+    /// A118 (area hosting): this game now hosts the area it is in, after following another player's world.
+    /// The copies it has of that player's NPCs, traffic and parked cars become its own: walkers get the title's
+    /// wander task, drivers its drive-wander task, peds in a scenario, down or dead stay as they are. From the
+    /// next scan they are reported to the players who follow us like any other NPC here.
+    fn adopt_copies(&mut self) {
+        let (n_wander, n_drive, n_visible) =
+            (self.native(N_TASK_WANDER_STANDARD), self.native(N_TASK_VEHICLE_DRIVE_WANDER), self.native(N_SET_ENTITY_VISIBLE));
+        let scn = std::mem::take(&mut self.amb_ped_scn);
+        let (mut walkers, mut drivers, mut in_scn, mut still, mut lost) = (0u32, 0u32, 0u32, 0u32, 0u32);
+        for (key, (mut a, e, _, _)) in std::mem::take(&mut self.amb_peds) {
+            if !a.live() {
+                a.release_outfit();
+                lost += 1;
+                continue;
+            }
+            // SAFETY: a live ped of ours; natives as the title declares them (ped and vehicle handles).
+            unsafe {
+                let h = Handle(engine::script_handle(a.ptr));
+                if a.pinned {
+                    // Hidden until dressed (A115): shown now, dressed or not.
+                    a.pinned = false;
+                    if let Some(n) = n_visible {
+                        cmd::invoke(n, Args::new().handle(h).bool(true), 0);
+                    }
+                }
+                if engine::death_state(a.ptr) != 0 || e.flags & revived_proto::ambient_flags::DEAD != 0 {
+                    still += 1;
+                } else if let Some(car) = engine::ped_vehicle(a.ptr) {
+                    if let Some(n) = n_drive {
+                        let speed = (e.vel[0] * e.vel[0] + e.vel[1] * e.vel[1]).sqrt().clamp(8.0, 20.0);
+                        cmd::invoke(n, Args::new().handle(h).handle(Handle(engine::script_handle(car))).f32(speed).u32(DRIVE_STYLE_NORMAL).bool(false), 0);
+                    }
+                    drivers += 1;
+                } else if scn.contains_key(&key) {
+                    in_scn += 1;
+                } else {
+                    if let Some(n) = n_wander {
+                        cmd::invoke(n, Args::new().handle(h).f32(10.0).i32(10), 0);
+                    }
+                    walkers += 1;
+                }
+            }
+            self.handed_peds.push(a);
+        }
+        let (mut cars, mut parked) = (0u32, 0u32);
+        for (_, (car, _, _)) in std::mem::take(&mut self.amb_cars) {
+            if car.live() {
+                cars += 1;
+                self.handed_cars.push(car);
+            } else {
+                car.remove();
+            }
+        }
+        for (_, (car, _, _)) in std::mem::take(&mut self.amb_parked) {
+            if car.live() && !car.adopted {
+                parked += 1;
+                self.handed_cars.push(car);
+            } else {
+                car.remove();
+            }
+        }
+        self.forget_host_keys();
+        HANDOVERS.fetch_add(1, Relaxed);
+        if let Ok(mut n) = HANDOVER_NOTE.lock() {
+            *n = format!("took_over walkers={walkers} drivers={drivers} in_scenario={in_scn} down_or_dead={still} gone={lost} cars={cars} parked={parked}");
+        }
+    }
+
+    /// A118: we follow a different host than before. Its keys are its own: every copy of the old host's goes.
+    fn drop_copies(&mut self) {
+        let mut n = 0u32;
+        for (_, (mut a, _, _, _)) in std::mem::take(&mut self.amb_peds) {
+            a.release_outfit();
+            if a.live() {
+                // SAFETY: a live ped we made.
+                unsafe { engine::delete_ped(a.ptr) };
+            }
+            n += 1;
+        }
+        for (_, (car, _, _)) in std::mem::take(&mut self.amb_cars).into_iter().chain(std::mem::take(&mut self.amb_parked)) {
+            car.remove();
+            n += 1;
+        }
+        self.forget_host_keys();
+        if let Ok(mut note) = HANDOVER_NOTE.lock() {
+            *note = format!("new_host dropped={n}");
+        }
+    }
+
+    /// A118: what we kept per key of the host we followed means nothing under another host.
+    fn forget_host_keys(&mut self) {
+        self.amb_ped_scn.clear();
+        self.amb_ped_kill_sent.clear();
+        self.amb_ped_down_sent.clear();
+        self.amb_ped_ko.clear();
+        self.amb_ped_in.clear();
+        self.veh_status_want.retain(|(id, key), _| *id != 0 || *key == 0);
+        if let Ok(mut q) = AMBIENT_IN.lock() {
+            q.clear();
+        }
+    }
+
+    /// A118: the copies we took over. Another player hosts here again: they go (that host's NPCs arrive as
+    /// copies). Otherwise they stay until the game removes them or the player is 250 m away.
+    fn handed_tick(&mut self, local: usize, suppress: bool) {
+        if self.handed_peds.is_empty() && self.handed_cars.is_empty() {
+            return;
+        }
+        // SAFETY: the local ped is live (checked by the caller); live entities below.
+        let me = unsafe { engine::position(local) };
+        let mut removed = 0u64;
+        let mut keep = Vec::with_capacity(self.handed_peds.len());
+        for mut a in std::mem::take(&mut self.handed_peds) {
+            if a.live() && !suppress && unsafe { engine::position(a.ptr) }.distance(me) <= 250.0 {
+                keep.push(a);
+                continue;
+            }
+            a.release_outfit();
+            if a.live() && unsafe { engine::ped_vehicle(a.ptr) }.is_none() {
+                unsafe { engine::delete_ped(a.ptr) };
+            }
+            removed += 1;
+        }
+        self.handed_peds = keep;
+        let mut keep = Vec::with_capacity(self.handed_cars.len());
+        for mut car in std::mem::take(&mut self.handed_cars) {
+            car.params_cleanup();
+            if car.live() && !suppress && unsafe { engine::position(car.ptr) }.distance(me) <= 250.0 {
+                keep.push(car);
+                continue;
+            }
+            car.remove();
+            removed += 1;
+        }
+        self.handed_cars = keep;
+        HANDED_REMOVED.fetch_add(removed, Relaxed);
+    }
+
     /// A80 (with REVIVED_AMBIENT_PEDS): delete up to `max` of our own on-foot ambient peds within 150 m, since
     /// the host's arrive as copies. Never the player, our bodies or copies.
     fn clear_local_walkers(&mut self, local: usize, max: usize) {
@@ -4356,6 +4516,21 @@ pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SCARED: AtomicU64 = AtomicU64::new(0);
 const N_TASK_FLEE_PED: u64 = 0x9202_8316_02BA_E8A5;
+/// A118 (NativeDB 1794606036): TASK_WANDER_STANDARD(ped, float heading, int flags), fn 0x44CA780;
+/// TASK_VEHICLE_DRIVE_WANDER(ped, vehicle, float speed, uint driving style, bool), fn 0x44C9430.
+const N_TASK_WANDER_STANDARD: u64 = 0xD8B0_95E4_4463_1F88;
+const N_TASK_VEHICLE_DRIVE_WANDER: u64 = 0x62CC_82FF_B7FE_BD6A;
+/// The driving style the series' ambient traffic has used for "normal" (stops for lights, cars and peds).
+const DRIVE_STYLE_NORMAL: u32 = 786_603;
+pub(super) static HANDOVERS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HANDED_REMOVED: AtomicU64 = AtomicU64::new(0);
+pub(super) static HANDOVER_NOTE: Mutex<String> = Mutex::new(String::new());
+/// A118: keep the copies when this game becomes the host of its area; `REVIVED_HANDOVER=0` turns it off (the
+/// copies are removed and the game fills the place with its own NPCs, as before 0.0.62).
+fn handover_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_HANDOVER").map_or(true, |v| v != "0"))
+}
 const N_SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
 pub(super) static HIDDEN_UNDRESSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NO_COLLIDE_NEAR: AtomicU64 = AtomicU64::new(0);
@@ -4437,14 +4612,18 @@ impl VehNatives {
             fixed: w.native(0x562E_51A9_867E_ED7D)?,
         })
     }
-    /// [doors fully open, doors broken off, tyres burst, windows gone, body health / 4, engine health / 4];
+    /// [doors fully open, doors broken off, tyres burst, windows gone, body health x 250, engine health x 250 (the title's are 0..1)];
     /// bit = door / wheel / window index.
     pub(super) unsafe fn read(&self, car: usize) -> [u8; 6] {
         let h = Handle(engine::script_handle(car));
         let mut b = [0u8; 6];
         let hp = |n: usize| {
             let v = cmd::invoke(n, Args::new().handle(h), 1).f32();
-            if v.is_finite() { (v.clamp(0.0, 1000.0) / 4.0).round() as u8 } else { 250 }
+            // 1.0.2.1: body and engine health run 0..1 (GET_VEHICLE_BODY_HEALTH fn 0x1A9C9C0 and
+            // GET_VEHICLE_ENGINE_HEALTH fn 0x1733D60 return 1.0 minus the damage attribute; the setters fn
+            // 0x4A9EE20 / 0x4A9D900 store 1.0 minus the value). 0.0.61 took them for 0..1000: every car read
+            // 0 and every copy was set to health 0 (the tester saw all cars smashed on the client).
+            if v.is_finite() { (v.clamp(0.0, 1.0) * 250.0).round() as u8 } else { 250 }
         };
         b[4] = hp(self.body);
         b[5] = hp(self.engine);
@@ -4473,10 +4652,10 @@ impl VehNatives {
             return;
         }
         if want[4].abs_diff(have[4]) >= 8 {
-            cmd::invoke(self.set_body, Args::new().handle(h).f32(want[4] as f32 * 4.0), 0);
+            cmd::invoke(self.set_body, Args::new().handle(h).f32(want[4] as f32 / 250.0), 0);
         }
         if want[5].abs_diff(have[5]) >= 8 {
-            cmd::invoke(self.set_engine, Args::new().handle(h).f32(want[5] as f32 * 4.0), 0);
+            cmd::invoke(self.set_engine, Args::new().handle(h).f32(want[5] as f32 / 250.0), 0);
         }
         for i in 0..6 {
             let bit = 1u8 << i;

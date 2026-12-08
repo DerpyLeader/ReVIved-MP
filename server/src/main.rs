@@ -155,6 +155,9 @@ fn main() -> ExitCode {
                 LogLine::Left { id, name, why } => format!("leave #{id} {name:?} ({why})"),
                 LogLine::Refused { addr, reason, text } => format!("refused {addr}: {reason:?}: {text}"),
                 LogLine::Chat { id, text } => format!("chat  #{id}: {text}"),
+                LogLine::AmbientSource { id, source } if id == source => format!("world #{id} hosts its own area"),
+                LogLine::AmbientSource { id, source: 0 } => format!("world #{id} has no host in reach"),
+                LogLine::AmbientSource { id, source } => format!("world #{id} follows #{source}"),
             });
         }
         if t >= next_status {

@@ -519,6 +519,24 @@ impl World {
                 "world" => {
                     let w = crate::game::LOCAL_WEATHER.lock().ok().and_then(|w| *w);
                     self.cmd.log.push(format!("world: label={} {} weather={} weather_sets={}", a.unwrap_or("-"), world_tables_line(), w.map_or("?".into(), |(p, n, b)| format!("{p:08x}>{n:08x}@{b:.2}")), WEATHER_SETS.load(Relaxed)));
+                    // A118: who hosts the world here, what we took over, and how many NPCs and cars are around.
+                    let host = AMBIENT_HOST.load(Relaxed);
+                    let me = engine::position(local);
+                    let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
+                    let (mut on_foot, mut in_cars) = (0u32, 0u32);
+                    for p in engine::Pool::Peds.live() {
+                        if p == local || bodies.contains(&p) || !crate::game::puppet::human_ped(p) || engine::position(p).distance(me) > 100.0 {
+                            continue;
+                        }
+                        if engine::ped_vehicle(p).is_some() { in_cars += 1 } else { on_foot += 1 }
+                    }
+                    let cars_100 = engine::Pool::Vehicles.live().into_iter().filter(|v| engine::position(*v).distance(me) <= 100.0).count();
+                    self.cmd.log.push(format!(
+                        "area: label={} host={} hosting={} handovers={} taken_peds={} taken_cars={} taken_removed={} copies_peds={} copies_cars={} copies_parked={} peds_on_foot_100m={on_foot} peds_in_cars_100m={in_cars} cars_100m={cars_100} at=({:.0},{:.0},{:.0}) note=[{}]",
+                        a.unwrap_or("-"), host & 0xff, host & 0x100 != 0, HANDOVERS.load(Relaxed), self.handed_peds.len(), self.handed_cars.len(), HANDED_REMOVED.load(Relaxed),
+                        self.amb_peds.len(), self.amb_cars.len(), self.amb_parked.len(), me.x, me.y, me.z,
+                        HANDOVER_NOTE.lock().map(|n| n.clone()).unwrap_or_default()
+                    ));
                     "logged".into()
                 }
                 "amb" if a == Some("cap") => {

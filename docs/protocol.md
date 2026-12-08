@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113), 0.0.61 (VehicleStatus, A114). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113), 0.0.61 (VehicleStatus, A114), 0.0.62 (VehicleStatus health scale fixed, area hosting, A118). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -66,7 +66,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 9 | Clock | minutes since midnight u16 |
 | 10 | Outfit | id u8, count u8 (≤ 64), then count × (item hash u32, variant u32) |
 | 11 | AmbientOffer | on u8 (0/1), c→s: this client can host ambient sync (B99) |
-| 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
+| 12 | AmbientHost | id u8, s→c: who the receiving player gets the ambient world from now: its own id = it hosts the area it is in, another id = it follows that host, 0 = nobody (B99; per player since 0.0.62, A118) |
 | 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
 <<<<<<< Updated upstream
 | 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54). The server's `Ambient::kill` (B119) passes it on only for a key it holds as a ped of the current host, `how` 1 or 2, at most 16 per player per second |
@@ -75,7 +75,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54) |
 | 15 | WorldWeather | prev u32, next u32, blend f32 (0..1): the two weather types the title blends and how far. c→s from every client every 5 s; the server relays the weather authority's (the ambient host, else the lowest player id) to the others and sends the last one to joiners (A113, 0.0.57+) |
 >>>>>>> Stashed changes
-| 16 | VehicleStatus | id u8, key u16, doors_open u8, doors_broken u8, tyres u8, windows u8 (bit = door, wheel or window index), body u8, engine u8 (health 0..250 = the title's 0..1000 / 4): a vehicle's parts and health, sent when they change and again every 15 s while not pristine. key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from the host only, relayed with id 0) (A114, 0.0.61+) |
+| 16 | VehicleStatus | id u8, key u16, doors_open u8, doors_broken u8, tyres u8, windows u8 (bit = door, wheel or window index), body u8, engine u8 (health 0..250 = the title's 0..1 x 250; 0.0.61 scaled it wrongly and set every copy to 0): a vehicle's parts and health, sent when they change and again every 15 s while not pristine. key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from the host only, relayed with id 0) (A114, 0.0.61+). A118 (0.0.62+): key != 0 goes only to the players following that host |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -128,8 +128,16 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
                  bit6 parked (B116/A101: no driver, standing; the receiver matches its own parked car)
 ```
 - **Host choice:** a client with `ambient = true` (revived.toml / `REVIVED_AMBIENT=1`) sends AmbientOffer{on}
-  once per join. The host keeps the role while it offers; when it stops or leaves, the lowest id still
-  offering takes over. The server sends AmbientHost to everyone on every change and to joiners.
+  once per join. **Area hosting (A118, 0.0.62):** every player has a *source*: itself (it hosts the area it is
+  in) or a host within 100 m (`AREA_JOIN_M`). A follower more than 160 m (`AREA_LEAVE_M`) from its host, or
+  whose host left or stopped offering, joins a host within 100 m or hosts its own area; its game keeps the
+  copies it had of the old host's NPCs and cars and runs them as its own from then on (walkers get the title's
+  wander task, drivers its drive-wander task). Two hosts that come within 100 m of each other become one area:
+  the one that travelled more in the last 5-10 s follows the other (the lower id hosts when neither moved 15 m
+  more), so a place keeps the NPCs it had. Players who can't host (no offer) follow the nearest host. The
+  server sends each player its own source in AmbientHost on every change and on join. Entities, outfits,
+  AmbientKill and ambient VehicleStatus stay inside one area (keys are a host's own). Before 0.0.62 there
+  was one host for the whole session.
 - **Host → server:** the host's client reports its entities near any player at 10 Hz (5 Hz before 0.0.52; at most 96 per report, 48 before,
   nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too. The server
   orders samples **per entity** by the report's `time` (B118): a report that arrives after a newer one doesn't

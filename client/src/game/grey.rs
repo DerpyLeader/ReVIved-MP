@@ -87,6 +87,14 @@ impl World {
     /// A93 viewer step (REVIVED_TEST_WATCH="name@from-to,..."): keeps the local player 4.5 m from the
     /// named player's body, facing it, so screenshots show what this client makes of that player.
     fn watch(&mut self, local: usize, t: f32, peers: &[(u8, String, Vec3)]) -> bool {
+        // A118 tests: REVIVED_TEST_WATCH_OFF=1 starts with the step off, so a script can turn it on later
+        // (`watch on`) to bring this player to the named one once.
+        static START_OFF: OnceLock<()> = OnceLock::new();
+        START_OFF.get_or_init(|| {
+            if std::env::var("REVIVED_TEST_WATCH_OFF").is_ok_and(|v| v == "1") {
+                crate::game::dedicated::TEST_WATCH_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
         if crate::game::dedicated::TEST_WATCH_OFF.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
