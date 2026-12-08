@@ -313,3 +313,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** c93-64..67: host fires the reported damage into the original; works for peds without a health component; kills on such peds by a deadly bullet. Server floor 0.0.68. Note: versions 0.0.66/0.0.67 were A121's (parallel session).
 - **Next:** A122 stash bags (not started); vehicles at hand-over; firing animation by eye
 - **Blockers / needs from the other agent:** Tester: 0.0.68 ZIP ready to publish.
+
+## 2026-12-08T21:52:06Z | agent-a
+- **Progress:** A123 recorder: 4 hand-played takes, tester described all 27 markers of c93-71-play
+- **Accomplished:** findings written (docs/findings/a93-viewer-tests.md c93-68..71-play): player outfit late, object break/loot not relayed, dead NPCs get up on follower, no stance/animations, no dropped bag
+- **Next:** fix player outfit send path, then relay object broken/looted state
