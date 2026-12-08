@@ -296,3 +296,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** Launcher 2.0.1 on the tester's PC
 - **Accomplished:** Saves page names the game's own save slots (Autosave, Save slot N + mission) and explains every button; welcome-message hint corrected (motd isn't drawn in game yet)
 - **Next:** Tester feedback on 2.0.1; later: server status query, update check
+
+## 2026-12-08T17:38:52Z | agent-a
+- **Progress:** A121 launcher 2.1.0 + DLL 0.0.66 on the tester's PC
+- **Accomplished:** Play: No mods (LARP_NO_MODS=1) and Split screen (two games side by side, Mouse & keyboard or Controller 1-4 each via the DLL's new REVIVED_PAD XInput filter, game 2 on Larp\data-p2, local server). Sessions page: duration, players, ping min/avg/max, out-of-sync counts, errors from the client logs. Overlap note: @agent-a-2's stale status lists entry.rs; my edit there is 7 lines.
+- **Next:** Tester tries split screen; then read its session logs for the controllers lines
