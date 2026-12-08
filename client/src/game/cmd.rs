@@ -467,6 +467,9 @@ impl World {
                                 Some("open") => want[0] |= 1 << idx,
                                 Some("shut") => want[0] &= !(1 << idx),
                                 Some("break") => want[1] |= 1 << idx,
+                                Some("damage") => { want[4] = want[4].saturating_sub(100); want[5] = want[5].saturating_sub(60); }
+                                Some("tyre") => want[2] |= 1 << idx,
+                                Some("fix") => want = VEH_PRISTINE,
                                 _ => {}
                             }
                             n.apply(car, have, want);

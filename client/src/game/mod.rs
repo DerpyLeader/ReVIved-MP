@@ -62,11 +62,11 @@ pub static REMOTE_HITS: std::sync::Mutex<Vec<(u8, u16)>> = std::sync::Mutex::new
 /// A80/B111: outfits of ambient peds the host reported (key, items), each sent once by the host's
 /// game; the session sends them as an ambient-outfit event (B111).
 pub static AMBIENT_OUTFITS_OUT: std::sync::Mutex<Vec<(u16, Vec<[u32; 2]>)>> = std::sync::Mutex::new(Vec::new());
-/// A114: vehicle part states to send: (key, [doors open, doors broken, tyres burst, windows gone]); key 0 is
+/// A114: vehicle part states to send: (key, [doors open, doors broken, tyres burst, windows gone, body health / 4, engine health / 4]); key 0 is
 /// the car the local player sits in, any other key one of our ambient vehicles (world host).
-pub static VEHICLE_STATUS_OUT: std::sync::Mutex<Vec<(u16, [u8; 4])>> = std::sync::Mutex::new(Vec::new());
+pub static VEHICLE_STATUS_OUT: std::sync::Mutex<Vec<(u16, [u8; 6])>> = std::sync::Mutex::new(Vec::new());
 /// A114: vehicle part states received: (player id or 0 for the host's ambient vehicle, key, bits).
-pub static VEHICLE_STATUS_IN: std::sync::Mutex<Vec<(u8, u16, [u8; 4])>> = std::sync::Mutex::new(Vec::new());
+pub static VEHICLE_STATUS_IN: std::sync::Mutex<Vec<(u8, u16, [u8; 6])>> = std::sync::Mutex::new(Vec::new());
 /// A113: the title's weather here (previous type, next type, blend 0..1), read by the game side every second.
 pub static LOCAL_WEATHER: std::sync::Mutex<Option<(u32, u32, f32)>> = std::sync::Mutex::new(None);
 /// A113: the weather authority's weather, waiting for the game side to set it.

@@ -18,7 +18,7 @@ pub const ENTITY_TTL_US: u64 = 1_000_000;
 pub const MAX_PER_PLAYER: usize = 60;
 /// B117: parked cars (`ambient_flags::PARKED`) a player gets per relay on top of [`MAX_PER_PLAYER`], so they
 /// never push moving traffic out (2 more messages, ~14 KB/s at 10 Hz).
-pub const MAX_PARKED_PER_PLAYER: usize = 24;
+pub const MAX_PARKED_PER_PLAYER: usize = 48;
 /// B117: a parked car lives this long without a report, so the host can send its parked list round-robin at
 /// a low rate instead of every scan.
 pub const PARKED_TTL_US: u64 = 5_000_000;
@@ -336,9 +336,9 @@ mod tests {
         let mut a = Ambient::default();
         a.offer(1, true);
         let parked = |key: u16, x: f64| AmbientEntity { flags: ambient_flags::PARKED, ..car(key, x) };
-        // 70 moving cars and 40 parked ones, the parked ones nearer.
+        // 70 moving cars and 60 parked ones, the parked ones nearer.
         let mut all: Vec<_> = (0..70).map(|i| car(i, 50.0 + i as f64)).collect();
-        all.extend((0..40).map(|i| parked(100 + i, i as f64)));
+        all.extend((0..60).map(|i| parked(100 + i, i as f64 * 0.5)));
         a.report(1, &all, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
         let near = a.near([0.0, 0.0, 0.0]);
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(near[MAX_PER_PLAYER].key, 100, "then the nearest parked car");
         // 3 s without a report: traffic is gone, parked cars stay; after 5 s they go too.
         assert!(a.relay_due(4_000_000));
-        assert_eq!(a.stored(), 40);
+        assert_eq!(a.stored(), 60);
         assert!(a.relay_due(6_100_000));
         assert_eq!(a.stored(), 0);
     }

@@ -55,7 +55,7 @@ pub enum ToNet {
     /// A110: our copy of the host's ambient ped `key` died here (from game::AMBIENT_KILLS_OUT).
     AmbientKill { key: u16, how: u8 },
     /// A114: a vehicle's parts changed: key 0 = the car we sit in, else our ambient vehicle `key` (host).
-    VehicleStatus { key: u16, bits: [u8; 4] },
+    VehicleStatus { key: u16, bits: [u8; 6] },
     /// A113: the title's weather here (every 5 s; the server uses the authority's).
     WorldWeather { prev: u32, next: u32, blend: f32 },
 }
@@ -343,11 +343,11 @@ impl Session {
                 }
                 None
             }
-            FromNet::Event(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows }) => {
+            FromNet::Event(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows, body, engine }) => {
                 // A114: for the game side to apply to that player's car or to the host's vehicle copy.
                 if let Ok(mut q) = crate::game::VEHICLE_STATUS_IN.lock() {
                     if q.len() < 256 {
-                        q.push((id, key, [doors_open, doors_broken, tyres, windows]));
+                        q.push((id, key, [doors_open, doors_broken, tyres, windows, body, engine]));
                     }
                 }
                 None

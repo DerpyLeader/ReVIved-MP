@@ -207,11 +207,11 @@ impl Server {
                 }
                 // A114: a vehicle's parts. A player's own car (key 0) goes to everyone else under their id;
                 // an ambient vehicle (key != 0) only from the ambient host, under id 0.
-                Event::VehicleStatus { key, doors_open, doors_broken, tyres, windows, .. } => {
+                Event::VehicleStatus { key, doors_open, doors_broken, tyres, windows, body, engine, .. } => {
                     if key == 0 {
-                        self.broadcast(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows }, Some(id));
+                        self.broadcast(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows, body, engine }, Some(id));
                     } else if self.cfg.ambient && self.ambient.host() == id {
-                        self.broadcast(Event::VehicleStatus { id: 0, key, doors_open, doors_broken, tyres, windows }, Some(id));
+                        self.broadcast(Event::VehicleStatus { id: 0, key, doors_open, doors_broken, tyres, windows, body, engine }, Some(id));
                     }
                 }
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient

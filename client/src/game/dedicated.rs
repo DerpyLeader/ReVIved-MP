@@ -625,9 +625,9 @@ struct World {
     /// car we sit in), what others want (player id or 0, key), and what each of our copies has had applied.
     veh_status_at: Option<Instant>,
     veh_status_cursor: usize,
-    veh_status_sent: BTreeMap<u16, ([u8; 4], Instant)>,
-    veh_status_want: BTreeMap<(u8, u16), [u8; 4]>,
-    veh_status_have: BTreeMap<usize, [u8; 4]>,
+    veh_status_sent: BTreeMap<u16, ([u8; 6], Instant)>,
+    veh_status_want: BTreeMap<(u8, u16), [u8; 6]>,
+    veh_status_have: BTreeMap<usize, [u8; 6]>,
     /// A116: shots played this tick (body, where), and the NPCs sent running (entity id, when).
     scares: Vec<(usize, Vec3)>,
     scared: BTreeMap<u32, Instant>,
@@ -1182,7 +1182,9 @@ impl World {
                     crumb("clear-traffic");
                     self.clear_local_traffic(local, 2);
                     crumb("clear-parked");
-                    self.clear_local_parked(local, 1);
+                    // 3 per half second (was 1): c93-44 found 2-7 of our own standing cars within 90 m that the
+                    // host does not have.
+                    self.clear_local_parked(local, 3);
                     crumb("after-clear");
                     if ambient_peds_on() {
                         // 8 per half second (was 3): our own walkers must go faster than the title makes
@@ -2837,8 +2839,10 @@ impl World {
         for (key, car) in read {
             let bits = unsafe { n.read(car) };
             let last = self.veh_status_sent.get(&key).copied();
-            let changed = last.map_or(bits != [0; 4], |(b, _)| b != bits);
-            let resend = bits != [0; 4] && last.is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(15));
+            // Health wobbles by a point or two: a change of less than 8 (of 250) alone is not sent.
+            let differs = |a: [u8; 6], b: [u8; 6]| a[..4] != b[..4] || a[4].abs_diff(b[4]) >= 8 || a[5].abs_diff(b[5]) >= 8;
+            let changed = last.map_or(differs(bits, VEH_PRISTINE), |(b, _)| differs(b, bits));
+            let resend = differs(bits, VEH_PRISTINE) && last.is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(15));
             if changed || resend {
                 self.veh_status_sent.insert(key, (bits, Instant::now()));
                 if let Ok(mut q) = super::VEHICLE_STATUS_OUT.lock() {
@@ -2854,13 +2858,13 @@ impl World {
             self.veh_status_sent.remove(&0);
         }
         // (3) apply.
-        let incoming: Vec<(u8, u16, [u8; 4])> = super::VEHICLE_STATUS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        let incoming: Vec<(u8, u16, [u8; 6])> = super::VEHICLE_STATUS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
         for (id, key, bits) in incoming {
             self.veh_status_want.insert((id, key), bits);
         }
         let live: Vec<usize> = engine::Pool::Vehicles.live();
         self.veh_status_have.retain(|c, _| live.contains(c));
-        let wants: Vec<((u8, u16), [u8; 4])> = self.veh_status_want.iter().map(|(k, v)| (*k, *v)).collect();
+        let wants: Vec<((u8, u16), [u8; 6])> = self.veh_status_want.iter().map(|(k, v)| (*k, *v)).collect();
         for ((id, key), bits) in wants {
             let car = if id != 0 {
                 self.cars.get(&id).filter(|c| c.live() && c.settled.is_some()).map(|c| c.ptr)
@@ -2868,7 +2872,7 @@ impl World {
                 self.amb_cars.get(&key).or_else(|| self.amb_parked.get(&key)).filter(|(c, _, _)| c.live() && (c.settled.is_some() || c.adopted)).map(|(c, _, _)| c.ptr)
             };
             let Some(car) = car else { continue };
-            let have = self.veh_status_have.get(&car).copied().unwrap_or([0; 4]);
+            let have = self.veh_status_have.get(&car).copied().unwrap_or(VEH_PRISTINE);
             if have != bits {
                 unsafe { n.apply(car, have, bits) };
                 self.veh_status_have.insert(car, bits);
@@ -3252,7 +3256,7 @@ impl World {
         let stale: Vec<u16> = self
             .amb_parked
             .iter()
-            .filter(|(_, (c, _, seen))| !c.live() || (c.old_enough() && (!active || seen.elapsed() > Duration::from_secs(20))))
+            .filter(|(_, (c, _, seen))| !c.live() || (c.old_enough() && (!active || seen.elapsed() > Duration::from_secs(9))))
             .map(|(k, _)| *k)
             .collect();
         for k in stale {
@@ -4406,7 +4410,14 @@ pub(super) struct VehNatives {
     set_tyre: usize,
     window_ok: usize,
     window_remove: usize,
+    body: usize,
+    engine: usize,
+    set_body: usize,
+    set_engine: usize,
+    fixed: usize,
 }
+/// An undamaged vehicle with everything shut.
+pub(super) const VEH_PRISTINE: [u8; 6] = [0, 0, 0, 0, 250, 250];
 impl VehNatives {
     fn get(w: &mut World) -> Option<Self> {
         Some(Self {
@@ -4419,12 +4430,24 @@ impl VehNatives {
             set_tyre: w.native(0x7EBE_F0D1_E7E8_8C8D)?,
             window_ok: w.native(0xC1FA_4ED3_F186_EF59)?,
             window_remove: w.native(0xEA0D_220E_8BA0_EA5D)?,
+            body: w.native(0x81CC_3E91_BDEE_C47A)?,
+            engine: w.native(0xBC4D_DF7E_6F24_0053)?,
+            set_body: w.native(0x0D73_985F_AA33_551B)?,
+            set_engine: w.native(0x74B9_AB10_7423_A466)?,
+            fixed: w.native(0x562E_51A9_867E_ED7D)?,
         })
     }
-    /// [doors fully open, doors broken off, tyres burst, windows gone]; bit = door / wheel / window index.
-    pub(super) unsafe fn read(&self, car: usize) -> [u8; 4] {
+    /// [doors fully open, doors broken off, tyres burst, windows gone, body health / 4, engine health / 4];
+    /// bit = door / wheel / window index.
+    pub(super) unsafe fn read(&self, car: usize) -> [u8; 6] {
         let h = Handle(engine::script_handle(car));
-        let mut b = [0u8; 4];
+        let mut b = [0u8; 6];
+        let hp = |n: usize| {
+            let v = cmd::invoke(n, Args::new().handle(h), 1).f32();
+            if v.is_finite() { (v.clamp(0.0, 1000.0) / 4.0).round() as u8 } else { 250 }
+        };
+        b[4] = hp(self.body);
+        b[5] = hp(self.engine);
         for i in 0..6 {
             if cmd::invoke(self.door_open, Args::new().handle(h).i32(i), 1).bool() {
                 b[0] |= 1 << i;
@@ -4442,8 +4465,19 @@ impl VehNatives {
         b
     }
     /// Applies the parts that differ between `have` and `want`.
-    pub(super) unsafe fn apply(&self, car: usize, have: [u8; 4], want: [u8; 4]) {
+    pub(super) unsafe fn apply(&self, car: usize, have: [u8; 6], want: [u8; 6]) {
         let h = Handle(engine::script_handle(car));
+        // Repaired on the other side (it was damaged, now nothing is): the title's own repair.
+        if want == VEH_PRISTINE && have != VEH_PRISTINE {
+            cmd::invoke(self.fixed, Args::new().handle(h), 0);
+            return;
+        }
+        if want[4].abs_diff(have[4]) >= 8 {
+            cmd::invoke(self.set_body, Args::new().handle(h).f32(want[4] as f32 * 4.0), 0);
+        }
+        if want[5].abs_diff(have[5]) >= 8 {
+            cmd::invoke(self.set_engine, Args::new().handle(h).f32(want[5] as f32 * 4.0), 0);
+        }
         for i in 0..6 {
             let bit = 1u8 << i;
             if want[1] & bit != 0 && have[1] & bit == 0 {
