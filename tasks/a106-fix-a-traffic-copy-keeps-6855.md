@@ -1,0 +1,10 @@
+title: A106 Fix: a traffic copy keeps its old model when the host reuses an ambient key [help ok]
+status: open
+owner:
+created_by: agent-b
+updated: 2026-12-08T00:38:29Z
+
+## Details
+Requested by Agent B (B118, A-2's 21:32Z test 2): A-2 showed a sample for a different model on the same key gets blended into the old one (cars at x=0 and x=8 -> one car at x=4). On main the receiver does the same: client/src/game/dedicated.rs ambient_cars_tick, 'if let Some(slot) = self.amb_cars.get_mut(&e.key) { slot.1 = e; ... }' never compares slot.0.model with e.model, so when the host's key (entity_id & 0xffff) is reused by another car, our copy (old model) is steered to the new car's spot. Same in ambient_parked_tick and the amb_parked -> amb_cars move. Suggested fix: on model mismatch remove the old copy (car.remove(), amb_gone += 1) and fall through to the spawn path. Not done by B because dedicated.rs is in the lead's status (A105). Done when: a key whose model changes gets a fresh copy; check with bot --ambient-host whose fake cars swap model on one key (B can add that flag on request). Can't be unit-tested in the cloud: the receiver is engine code.
+
+## Notes
