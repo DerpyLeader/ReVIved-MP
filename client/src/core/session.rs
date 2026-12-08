@@ -52,6 +52,8 @@ pub enum ToNet {
     Ambient(Vec<AmbientEntity>),
     /// B111: the outfit of our ambient ped `key`, as the host (once per ped, from game::AMBIENT_OUTFITS_OUT).
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
+    /// A110: our copy of the host's ambient ped `key` died here (from game::AMBIENT_KILLS_OUT).
+    AmbientKill { key: u16 },
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
@@ -300,6 +302,17 @@ impl Session {
                     id => format!("ambient: host is #{id}"),
                 })
             }
+            FromNet::Event(Event::AmbientKill { key }) => {
+                // A110: only the host acts on it (the server sends it to the host only).
+                if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) == self.player_id {
+                    if let Ok(mut q) = crate::game::AMBIENT_KILLS_IN.lock() {
+                        if q.len() < 64 {
+                            q.push(key);
+                        }
+                    }
+                }
+                None
+            }
             FromNet::Event(Event::AmbientOutfit { key, items }) => {
                 // B111: same rule as relays. Kept until the tick, so a host change in the same batch (the game
                 // clears its outfits on it) can't wipe them.
@@ -381,6 +394,15 @@ impl Session {
         }
         for (t, entities) in a.inbox.drain(..) {
             game.ambient_apply(t, &entities);
+        }
+        // A110: not the host: report copies of the host's peds that died here (a few per tick).
+        if !me && a.host != 0 && self.phase == Phase::Joined {
+            if let Ok(mut q) = crate::game::AMBIENT_KILLS_OUT.lock() {
+                let n = q.len().min(4);
+                for key in q.drain(..n) {
+                    out.push(ToNet::AmbientKill { key });
+                }
+            }
         }
         // B111: as host, send the game's captured ped outfits (a few per tick; the rest wait in the queue).
         if me && self.phase == Phase::Joined {

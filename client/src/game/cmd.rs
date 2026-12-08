@@ -316,8 +316,8 @@ impl World {
                     let max = errs.iter().map(|e| e.0).fold(0.0f32, f32::max);
                     let list: Vec<String> = errs.iter().map(|(e, v)| format!("{e:.1}m@{v:.0}mps")).collect();
                     self.cmd.log.push(format!(
-                        "traffic: label={} copies={} mean_err={mean:.2} max_err={max:.2} [{}] made={} gone={} warps={} parked_have={} spot_cleared={} late_deletes={} mission={} unsettled_ticks={} never_settled={} host_seen=[{}]",
-                        a.unwrap_or("-"), errs.len(), list.join(" "), self.amb_made, self.amb_gone, self.amb_warps, self.amb_parked.len(), self.spot_cleared, GRAVE_DELETED.load(Relaxed), MISSION_MARKED.load(Relaxed), UNSETTLED_TICKS.load(Relaxed), GRAVE_LEFT.load(Relaxed), self.ambient_seen
+                        "traffic: label={} copies={} mean_err={mean:.2} max_err={max:.2} [{}] made={} gone={} warps={} parked_have={} spot_cleared={} late_deletes={} mission={} unsettled_ticks={} never_settled={} {} host_seen=[{}]",
+                        a.unwrap_or("-"), errs.len(), list.join(" "), self.amb_made, self.amb_gone, self.amb_warps, self.amb_parked.len(), self.spot_cleared, GRAVE_DELETED.load(Relaxed), MISSION_MARKED.load(Relaxed), UNSETTLED_TICKS.load(Relaxed), GRAVE_LEFT.load(Relaxed), world_tables_line(), self.ambient_seen
                     ));
                     "logged".into()
                 }
@@ -335,6 +335,66 @@ impl World {
                     let n = b.and_then(|v| v.parse::<u32>().ok()).unwrap_or(150);
                     TEST_AMB_RADIUS.store(n, Relaxed);
                     format!("traffic copies only within {n} m")
+                }
+                "amb" if a == Some("finish") => {
+                    // amb finish off|drop|post: how a vehicle we made is finished (see `veh_finish`).
+                    let m = match b { Some("off") => 0, Some("post") => 2, _ => 1 };
+                    FINISH_MODE.store(m, Relaxed);
+                    format!("vehicle finish mode = {m}")
+                }
+                "pedscan" => {
+                    // pedscan LABEL [N]: what the N nearest NPCs on foot are doing (A109).
+                    let n = b.and_then(|v| v.parse::<usize>().ok()).unwrap_or(12);
+                    for l in self.ped_scan(local, n) {
+                        self.cmd.log.push(format!("pedscan: label={} {l}", a.unwrap_or("-")));
+                    }
+                    "logged".into()
+                }
+                "amb" if a == Some("act") => {
+                    // amb act on|off: ped copies take the host ped's scenario (A109).
+                    let on = b == Some("on");
+                    ACT_ON.store(on, Relaxed);
+                    format!("ped copies mimic scenarios = {on}")
+                }
+                "killcopy" => {
+                    // killcopy [N]: kill our N nearest copies of the host's peds (A110: the host's must die too).
+                    let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                    let me = engine::position(local);
+                    let mut near: Vec<(f32, u16, usize)> = self.amb_peds.iter().filter(|(_, (c, e, _, _))| c.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && engine::death_state(c.ptr) < g::death_state::DYING && engine::ped_vehicle(c.ptr).is_none()).map(|(k, (c, _, _, _))| (engine::position(c.ptr).distance(me), *k, c.ptr)).collect();
+                    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { set_health(*p, 0.0); format!("#{k:04x}@{d:.0}m") }).collect();
+                    format!("killed copies [{}]", done.join(" "))
+                }
+                "npcs" => {
+                    // npcs LABEL: NPC sync counters and, for our copies, how they compare to the host's report.
+                    let mut errs: Vec<f32> = Vec::new();
+                    let (mut dead_host, mut dead_here, mut in_scn, mut scn_here, mut phone, mut talking, mut dressed) = (0, 0, 0, 0, 0, 0, 0);
+                    for (c, e, _, _) in self.amb_peds.values() {
+                        if !c.live() { continue; }
+                        let act = ped_act(e);
+                        let d_here = engine::death_state(c.ptr) >= g::death_state::DYING;
+                        dead_host += (e.flags & revived_proto::ambient_flags::DEAD != 0) as u32;
+                        dead_here += d_here as u32;
+                        in_scn += (act.scenario != 0) as u32;
+                        phone += (act.flags & act::PHONE != 0) as u32;
+                        talking += (act.flags & act::TALKING != 0) as u32;
+                        dressed += c.dressed as u32;
+                        if engine::ped_vehicle(c.ptr).is_none() && !d_here {
+                            errs.push(engine::position(c.ptr).distance(Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32)));
+                        }
+                    }
+                    scn_here += self.amb_ped_scn.len();
+                    let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
+                    let over1 = errs.iter().filter(|e| **e > 1.0).count();
+                    self.cmd.log.push(format!(
+                        "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={}",
+                        a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
+                    ));
+                    "logged".into()
+                }
+                "world" => {
+                    self.cmd.log.push(format!("world: label={} {}", a.unwrap_or("-"), world_tables_line()));
+                    "logged".into()
                 }
                 "amb" if a == Some("cap") => {
                     let n = b.and_then(|v| v.parse::<u32>().ok()).unwrap_or(24);

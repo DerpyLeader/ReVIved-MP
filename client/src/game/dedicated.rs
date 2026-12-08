@@ -617,6 +617,10 @@ struct World {
     /// A80 receiver, peds (REVIVED_AMBIENT_PEDS=1, off by default: no outfit on the wire yet): by key
     /// (ped, pool generation, newest state, when last relayed, last nav order).
     amb_peds: BTreeMap<u16, (Actor, revived_proto::AmbientEntity, Instant, Option<Instant>)>,
+    /// A109: the scenario type each ped copy was last put in (by the host's key).
+    amb_ped_scn: BTreeMap<u16, u32>,
+    /// A110: copies whose death here was reported to the host.
+    amb_ped_kill_sent: BTreeSet<u16>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
     amb_outfits_dressed: u64,
@@ -848,7 +852,7 @@ impl World {
                     self.amb_parked.retain(|_, (c, _, _)| c.ptr != ptr);
                     // Parked cars' physics sleep: wake it like a spawned one (awake=false), so the
                     // velocity we set takes (a70-08: stop-start movement).
-                    self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
+                    self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: v.model, params: None, born: Instant::now(), awake: false, seated: false, adopted: true, started: false, last_heading: None });
                     self.entry_wait.remove(&id);
                     self.cars_adopted += 1;
                     return;
@@ -897,13 +901,13 @@ impl World {
                     self.spot_cleared += 1;
                 }
             }
-            let Some((ptr, params)) = engine::create_vehicle(model_id, at, heading) else {
+            let Some((ptr, params)) = veh_room().then(|| engine::create_vehicle(model_id, at, heading)).flatten() else {
                 self.detail = "game refused vehicle".into();
                 return;
             };
             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
             self.models.done(id);
-            self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+            self.cars.insert(id, Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: v.model, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
             self.entry_wait.remove(&id);
             self.cars_made += 1;
         }
@@ -1301,9 +1305,9 @@ impl World {
                     if let Some(model_id) = self.models.vehicle(low, 254, at) {
                         self.test_car = None;
                         self.models.done(254);
-                        if let Some((ptr, params)) = engine::create_vehicle(model_id, at, h) {
+                        if let Some((ptr, params)) = veh_room().then(|| engine::create_vehicle(model_id, at, h)).flatten() {
                             let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
-                            self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
+                            self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
                             self.detail = format!("test: spawned car {low:08x} at ({:.1},{:.1})", at.x, at.y);
                         }
                     }
@@ -2162,7 +2166,13 @@ impl World {
                     kind: AmbientKind::Ped,
                     model: unsafe { engine::model_of(ped) } as u32,
                     pos: [at.x as f64, at.y as f64, at.z as f64],
-                    rot: yaw_quat(unsafe { engine::heading(ped) }),
+                    rot: {
+                        // A109: what the ped is doing rides in the two quaternion slots a yaw never uses
+                        // (see `ped_act`), as whole numbers so the server's finite check passes.
+                        let q = yaw_quat(unsafe { engine::heading(ped) });
+                        let (a, b) = if in_car.is_some() || dead { (0.0, 0.0) } else { self.ped_act_of(ped) };
+                        [a, b, q[2], q[3]]
+                    },
                     vel: [vel.x, vel.y, vel.z],
                     flags: if dead { af::DEAD } else { 0 },
                 },
@@ -2238,6 +2248,19 @@ impl World {
             found = rest;
         }
         self.amb_last_keys = found.iter().take(max).map(|(_, e)| (e.kind as u8, e.key)).collect();
+        // A110: copies of our peds that died on another player's screen: the ped dies here too (and is then
+        // reported dead to everyone).
+        let kills: Vec<u16> = super::AMBIENT_KILLS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for key in kills {
+            if let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == key).map(|(_, p)| *p) {
+                unsafe {
+                    if engine::death_state(ptr) < g::death_state::DYING {
+                        set_health(ptr, 0.0);
+                        NPC_KILLS_APPLIED.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
         // A80/B111: the host sends each reported ped's outfit once (4 captures per scan at most).
         if send_outfits {
             let mut captured = 0;
@@ -2293,7 +2316,7 @@ impl World {
                 let Some(hash) = self.models.ready(full, req_id) else { continue };
                 let Some(model) = engine::lookup_model(hash) else { continue };
                 let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
-                let ptr = engine::create_ped(model.id, at, quat_heading(e.rot));
+                let ptr = engine::create_ped(model.id, at, ped_yaw(&e));
                 self.models.done(req_id);
                 if let Some(generation) = engine::Pool::Peds.slot_of(ptr).filter(|_| ptr != engine::local_ped()) {
                     let mut actor = Actor {
@@ -2303,7 +2326,7 @@ impl World {
                         origin: at,
                         last_goal: None,
                         off_since: None,
-                            high_since: None,
+                            high_since: Some(now), // A110: on a ped copy, when it was made
                             high_fixed: None,
                             pinned: false,
                             was_jump: false,
@@ -2390,9 +2413,27 @@ impl World {
             .map(|d| if d.is_finite() { format!("{d:.1}") } else { "-".into() })
             .collect::<Vec<_>>()
             .join(",");
+        let act_on = ACT_ON.load(Relaxed);
+        let n_scn = self.native(N_TASK_START_SCENARIO_IN_PLACE_HASH);
+        let n_clear = self.native(N_CLEAR_PED_TASKS);
+        let mut scn_started = std::mem::take(&mut self.amb_ped_scn);
+        scn_started.retain(|k, _| self.amb_peds.contains_key(k));
+        let mut kill_sent = std::mem::take(&mut self.amb_ped_kill_sent);
+        kill_sent.retain(|k| self.amb_peds.contains_key(k));
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let p = &a.ptr;
             let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+            // A110: our copy died here (shot, run over...) while the host's ped lives: tell the host once, so
+            // the ped dies there and, through the host's report, on every other screen. A dead copy is left be.
+            if unsafe { engine::death_state(*p) } >= g::death_state::DYING {
+                if e.flags & revived_proto::ambient_flags::DEAD == 0 && a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) && kill_sent.insert(e.key) {
+                    if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
+                        q.push(e.key);
+                    }
+                    NPC_KILLS_SENT.fetch_add(1, Relaxed);
+                }
+                continue;
+            }
             // A driver: the host reported it at its car's spot. Keep it in the driven copy there.
             if let Some((car, _)) = driven_cars.iter().filter(|(_, c)| c.distance(at) < 3.0).min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at))) {
                 candidates += 1;
@@ -2415,22 +2456,190 @@ impl World {
                     continue;
                 }
                 let cur = engine::position(*p);
-                if cur.distance(at) > 8.0 {
-                    engine::set_entity_position(*p, at, true);
-                    engine::set_entity_heading(*p, quat_heading(e.rot));
+                let err = cur.distance(at);
+                let speed = (e.vel[0] * e.vel[0] + e.vel[1] * e.vel[1]).sqrt();
+                let act = ped_act(e);
+                let key = e.key;
+                let hd = Handle(engine::script_handle(*p));
+                // A109: the host's ped uses a scenario (leaning, sitting, on the phone at a spot...): the copy
+                // is put on its spot and given the same scenario type, in place, once; the title plays it.
+                if act_on && act.scenario != 0 {
+                    if scn_started.get(&key) != Some(&act.scenario) {
+                        if let Some(n) = n_scn {
+                            engine::set_entity_position(*p, at, true);
+                            engine::set_entity_heading(*p, ped_yaw(e));
+                            cmd::invoke(n, Args::new().handle(hd).u32(act.scenario).i32(-1).bool(true).u32(0).f32(-1.0).bool(false), 0);
+                            scn_started.insert(key, act.scenario);
+                            ACT_SCENARIOS.fetch_add(1, Relaxed);
+                        }
+                    } else if err > 3.0 {
+                        engine::set_entity_position(*p, at, true);
+                    }
                     continue;
                 }
-                let speed = (e.vel[0] * e.vel[0] + e.vel[1] * e.vel[1]).sqrt();
-                let goal = Vec3::new(at.x + (e.vel[0] * 0.45).clamp(-2.0, 2.0), at.y + (e.vel[1] * 0.45).clamp(-2.0, 2.0), at.z);
-                if cur.distance(goal) > 0.45 && last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(450)) {
+                if scn_started.remove(&key).is_some() {
+                    if let Some(n) = n_clear {
+                        cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0);
+                    }
+                }
+                // Too far to walk it off without it showing: put on the spot (was 8 m: copies trailed for
+                // seconds behind a group that had turned a corner).
+                if err > 3.5 {
+                    engine::set_entity_position(*p, at, true);
+                    engine::set_entity_heading(*p, ped_yaw(e));
+                    PED_WARPS.fetch_add(1, Relaxed);
+                    continue;
+                }
+                if speed < 0.25 {
+                    // The host's ped stands: stand on its spot facing its way (people talking face each
+                    // other; a copy that only stopped walking faced wherever its path left it).
+                    if err > 0.6 && last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(300)) {
+                        *last_nav = Some(Instant::now());
+                        cmd::call(&g::TASK_NAV_TO_COORD, Args::new().handle(hd).vec3(at).f32(1.0), 0);
+                    } else if err <= 0.6 {
+                        let dh = (engine::heading(*p) - ped_yaw(e)).rem_euclid(std::f32::consts::TAU);
+                        if dh.min(std::f32::consts::TAU - dh) > 0.35 {
+                            engine::set_entity_heading(*p, ped_yaw(e));
+                        }
+                    }
+                    continue;
+                }
+                // Walking: head for where the host's ped will be in 0.6 s, at its gait, one notch faster
+                // when behind by more than 1.2 m (catch up instead of trailing), refreshed 4 times a second.
+                let lead = 0.6;
+                let goal = Vec3::new(at.x + (e.vel[0] * lead).clamp(-4.0, 4.0), at.y + (e.vel[1] * lead).clamp(-4.0, 4.0), at.z);
+                if last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
                     *last_nav = Some(Instant::now());
-                    let gait = if speed > 5.0 { 3.0 } else if speed > 2.2 { 2.0 } else { 1.0 };
-                    cmd::call(&g::TASK_NAV_TO_COORD, Args::new().handle(Handle(engine::script_handle(*p))).vec3(goal).f32(gait), 0);
+                    let base = if act.mbr > 0.0 { act.mbr } else if speed > 5.0 { 3.0 } else if speed > 2.2 { 2.0 } else { 1.0 };
+                    let gait = if err > 1.2 { (base + 0.5).min(3.0) } else { base };
+                    cmd::call(&g::TASK_NAV_TO_COORD, Args::new().handle(hd).vec3(goal).f32(gait), 0);
                 }
             }
         }
+        self.amb_ped_scn = scn_started;
+        self.amb_ped_kill_sent = kill_sent;
         self.amb_drivers = seated_now;
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
+    }
+
+    /// A109 (host): the activity word for one of our real peds (scenario type, gait, phone/item/talking).
+    fn ped_act_of(&mut self, ped: usize) -> (f32, f32) {
+        let hd = Handle(unsafe { engine::script_handle(ped) });
+        let q = |w: &mut World, hash: u64, extra: Option<bool>| -> Option<viper_rt::command::Results> {
+            let f = w.native(hash)?;
+            let mut a = Args::new();
+            a.handle(hd);
+            if let Some(b) = extra {
+                a.bool(b);
+            }
+            Some(unsafe { cmd::invoke(f, &a, 1) })
+        };
+        let yes = |w: &mut World, hash: u64, extra: Option<bool>| q(w, hash, extra).is_some_and(|r| r.bool());
+        let in_scn = yes(self, N_IS_PED_ACTIVE_IN_SCENARIO, Some(false));
+        let scenario = if in_scn { q(self, N_GET_SCENARIO_POINT_TYPE_PED_IS_USING, None).map_or(0, |r| r.u32()) } else { 0 };
+        let mut flags = 0;
+        if yes(self, N_IS_PED_RUNNING_MOBILE_PHONE_TASK, Some(false)) {
+            flags |= act::PHONE;
+        }
+        if yes(self, N_IS_PED_RUNNING_TASK_ITEM_INTERACTION, Some(false)) {
+            flags |= act::ITEM;
+        }
+        if yes(self, N_IS_PED_IN_ANY_CONVERSATION, Some(false)) {
+            flags |= act::TALKING;
+        }
+        if in_scn {
+            flags |= act::IN_SCENARIO;
+        }
+        let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(0.0, |r| r.f32());
+        ped_act_pack(PedAct { scenario, mbr: if mbr.is_finite() { mbr } else { 0.0 }, flags })
+    }
+
+    /// A109: what the NPCs around us are doing, read from the title: each ped's active task list (see
+    /// `ped_task_list`) and the answers of the title's own script queries (scenario in use and its type,
+    /// phone task, item interaction, group, conversation, carried entity, gait). One line per ped for the
+    /// `n` nearest on foot, then a count of every task type seen within 100 m (on foot and in cars).
+    pub(super) fn ped_scan(&mut self, local: usize, n: usize) -> Vec<String> {
+        let me = unsafe { engine::position(local) };
+        let ours: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
+        let mut peds: Vec<(f32, usize)> = engine::Pool::Peds
+            .live()
+            .into_iter()
+            .filter(|p| *p != local && !ours.contains(p) && super::puppet::human_ped(*p))
+            .map(|p| (unsafe { engine::position(p) }.distance(me), p))
+            .filter(|(d, _)| *d <= 100.0)
+            .collect();
+        peds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut hist_foot: BTreeMap<u16, u32> = BTreeMap::new();
+        let mut hist_car: BTreeMap<u16, u32> = BTreeMap::new();
+        let (mut foot, mut in_cars) = (0u32, 0u32);
+        let mut out = Vec::new();
+        let mut shown = 0;
+        for (d, ped) in &peds {
+            let in_car = unsafe { engine::ped_vehicle(*ped) }.is_some();
+            let tasks = unsafe { ped_task_list(*ped) };
+            let h = if in_car { &mut hist_car } else { &mut hist_foot };
+            for (t, _, _, on) in &tasks {
+                if *on {
+                    *h.entry(*t).or_default() += 1;
+                }
+            }
+            if in_car {
+                in_cars += 1;
+                continue;
+            }
+            foot += 1;
+            if shown >= n {
+                continue;
+            }
+            shown += 1;
+            let hd = Handle(unsafe { engine::script_handle(*ped) });
+            let q = |w: &mut World, hash: u64, extra: Option<bool>| -> Option<viper_rt::command::Results> {
+                let f = w.native(hash)?;
+                let mut a = Args::new();
+                a.handle(hd);
+                if let Some(b) = extra {
+                    a.bool(b);
+                }
+                Some(unsafe { cmd::invoke(f, &a, 1) })
+            };
+            let b = |w: &mut World, hash: u64, extra: Option<bool>| q(w, hash, extra).map_or('?', |r| if r.bool() { '1' } else { '0' });
+            let scn: String = [
+                b(self, N_IS_PED_USING_ANY_SCENARIO, Some(false)),
+                b(self, N_IS_PED_USING_ANY_SCENARIO, Some(true)),
+                b(self, N_IS_PED_ACTIVE_IN_SCENARIO, Some(false)),
+                b(self, N_IS_PED_ACTIVE_IN_SCENARIO, Some(true)),
+                b(self, N_PED_HAS_USE_SCENARIO_TASK, None),
+                b(self, N_PED_IS_IN_SCENARIO_BASE, None),
+            ]
+            .iter()
+            .collect();
+            let scn_type = q(self, N_GET_SCENARIO_POINT_TYPE_PED_IS_USING, None).map_or(0, |r| r.u32());
+            let phone: String = [b(self, N_IS_PED_RUNNING_MOBILE_PHONE_TASK, Some(false)), b(self, N_IS_PED_RUNNING_MOBILE_PHONE_TASK, Some(true))].iter().collect();
+            let item: String = [b(self, N_IS_PED_RUNNING_TASK_ITEM_INTERACTION, Some(false)), b(self, N_IS_PED_RUNNING_TASK_ITEM_INTERACTION, Some(true))].iter().collect();
+            let item_id = [q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(false)).map_or(0, |r| r.u32()), q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(true)).map_or(0, |r| r.u32())];
+            let item_state = q(self, N_GET_ITEM_INTERACTION_STATE, None).map_or(0, |r| r.u32());
+            let grp = q(self, N_GET_PED_GROUP_INDEX, None).map_or(0, |r| r.u64());
+            let in_grp: String = [b(self, N_IS_PED_IN_GROUP, Some(false)), b(self, N_IS_PED_IN_GROUP, Some(true))].iter().collect();
+            let conv: String = [b(self, N_IS_PED_IN_ANY_CONVERSATION, Some(false)), b(self, N_IS_PED_IN_ANY_CONVERSATION, Some(true))].iter().collect();
+            let carry = q(self, N_GET_FIRST_ENTITY_PED_IS_CARRYING, None).map_or(0, |r| r.u64());
+            let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(-1.0, |r| r.f32());
+            let gait: String = [b(self, N_IS_PED_STILL, None), b(self, N_IS_PED_WALKING, None), b(self, N_IS_PED_RUNNING, None)].iter().collect();
+            let v = unsafe { engine::velocity(*ped) }.map_or(0.0, |v| v.x.hypot(v.y));
+            let at = unsafe { engine::position(*ped) };
+            let list: Vec<String> = tasks.iter().map(|(t, tree, lvl, on)| format!("{t}.{tree}.{lvl}{}", if *on { "" } else { "-" })).collect();
+            out.push(format!(
+                "ped #{:04x} m={:08x} at=({:.1},{:.1},{:.1}) h={:.2} d={d:.0} v={v:.2} mbr={mbr:.2} still/walk/run={gait} scn={scn} scn_type={scn_type:08x} phone={phone} item={item} item_id=[{:08x},{:08x}] item_state={item_state:08x} grp={grp:x} in_grp={in_grp} conv={conv} carry={carry:x} tasks=[{}]",
+                unsafe { engine::entity_id(*ped) } & 0xffff,
+                unsafe { engine::model_of(*ped) } as u32,
+                at.x, at.y, at.z,
+                unsafe { engine::heading(*ped) },
+                item_id[0], item_id[1],
+                list.join(" ")
+            ));
+        }
+        let fmt = |h: &BTreeMap<u16, u32>| h.iter().map(|(t, c)| format!("{t}x{c}")).collect::<Vec<_>>().join(" ");
+        out.push(format!("task_types on_foot({foot})=[{}] in_car({in_cars})=[{}]", fmt(&hist_foot), fmt(&hist_car)));
+        out
     }
 
     /// A80 (with REVIVED_AMBIENT_PEDS): delete up to `max` of our own on-foot ambient peds within 150 m, since
@@ -2551,7 +2760,7 @@ impl World {
                     .filter(|(d, _)| *d < 2.5)
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, ptr)) = same {
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: e.model, params: None, born: now, awake: true, seated: false, adopted: true, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_adopted += 1;
                     continue;
@@ -2568,10 +2777,10 @@ impl World {
                 }
                 let req_id = 200 + (e.key % 50) as u8;
                 let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
-                if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
+                if let Some((ptr, params)) = veh_room().then(|| engine::create_vehicle(model_id, at, quat_heading(e.rot))).flatten() {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     self.amb_parked.insert(e.key, (car, e, now));
                     self.park_made += 1;
                     self.park_made_last = Some(now);
@@ -2711,10 +2920,10 @@ impl World {
                 }
                 let req_id = 200 + (e.key % 50) as u8;
                 let Some(model_id) = self.models.vehicle(e.model, req_id, at) else { continue };
-                if let Some((ptr, params)) = engine::create_vehicle(model_id, at, quat_heading(e.rot)) {
+                if let Some((ptr, params)) = veh_room().then(|| engine::create_vehicle(model_id, at, quat_heading(e.rot))).flatten() {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
-                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
                     if amb_mission() {
                         if let Some(n) = self.native(N_SET_ENTITY_AS_MISSION_ENTITY) {
                             unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).bool(true).bool(true), 0) };
@@ -2802,10 +3011,10 @@ pub fn report() -> String {
         let calls = CALLS.load(Relaxed) as u64;
         if LAST.swap(calls, Relaxed) == calls && calls > 0 {
             let q = QUIET.fetch_add(1, Relaxed) + 1;
-            if q == 2 || q == 4 { format!(" STALL[{q}] {}", stall::sample(HOME.load(Relaxed) as u32)) } else { format!(" STALL[{q}]") }
+            if q == 2 || q == 4 { format!(" STALL[{q}] {} {}", world_tables_line(), stall::sample(HOME.load(Relaxed) as u32)) } else { format!(" STALL[{q}] {}", world_tables_line()) }
         } else {
             QUIET.store(0, Relaxed);
-            String::new()
+            format!(" {}", world_tables_line())
         }
     };
     let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) else {
@@ -3090,6 +3299,8 @@ struct Car {
     slot: Option<u32>,
     /// When the world entity manager was first seen to be done registering it (see `Car::settle`).
     settled: Option<Instant>,
+    /// The title's finishing step for a new vehicle was done by us (see `veh_finish`).
+    finished: bool,
     ptr: usize,
     model: u32,
     params: Option<Box<engine::VehicleParams>>,
@@ -3129,7 +3340,15 @@ impl Car {
         }
         if self.settled.is_none() && self.live() {
             // SAFETY: a live vehicle; the check is the one the title's update scheduler uses.
-            let done = unsafe { !world_pending(self.ptr) && super::mem::read::<usize>(self.ptr + g::entity::PHYSICS_INST) != 0 };
+            let phys = unsafe { super::mem::read::<usize>(self.ptr + g::entity::PHYSICS_INST) != 0 };
+            if phys && !self.finished && self.born.elapsed() >= Duration::from_millis(150) {
+                // The world entity manager has processed the registration (physics attached): now the
+                // step the title's own spawner runs next, which takes the vehicle off the pending set.
+                let params = self.params.as_deref().map(|p| p as *const engine::VehicleParams as usize);
+                unsafe { veh_finish(self.ptr, params) };
+                self.finished = true;
+            }
+            let done = phys && unsafe { !world_pending(self.ptr) };
             if done {
                 self.settled = Some(Instant::now());
             } else {
@@ -3400,6 +3619,8 @@ pub(super) static MISSION_MARKED: AtomicU64 = AtomicU64::new(0);
 const N_SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
 static N_RELEASE: AtomicU64 = AtomicU64::new(0);
 unsafe fn release_and_delete(veh: usize) {
+    // A vehicle deleted while still on the pending set would leave its id there for good.
+    veh_pending_drop(veh);
     if engine::delete_vehicle(veh) {
         return;
     }
@@ -3441,6 +3662,187 @@ pub(super) unsafe fn world_pending(ent: usize) -> bool {
     core::mem::transmute::<usize, extern "C" fn(usize, usize) -> u8>(at)(mgr, ent) != 0
 }
 
+/// The world entity manager's three "pending creation" sets (read from the title, 1.0.2.1): fixed arrays
+/// `{u32 capacity (100), u32 count, u32 ids[100]}` at manager +0x2F60 (objects), +0x30F8 (peds) and
+/// +0x3290 (vehicles), each with a reader/writer lock word at +0x3428, +0x3440, +0x3458. The title's
+/// insert (fn 0x20A34A0) has no bounds check, and the vehicle set ends exactly where the object lock
+/// begins: the 101st pending vehicle's id is written onto the object lock word, after which every user
+/// of that lock waits for ever (the busy-road freeze, c93-19..34). Returns (count, capacity, lock word)
+/// for objects, peds, vehicles.
+pub(super) fn world_tables() -> Option<[(u32, u32, u32); 3]> {
+    // SAFETY: plain reads of a game global and of fields inside the manager it points at.
+    unsafe {
+        let mgr = super::mem::read::<usize>(viper_rt::link::game_addr(g::WORLD_ENTITY_MANAGER as _));
+        if !super::mem::ptr_ok(mgr) {
+            return None;
+        }
+        let t = |table: usize, lock: usize| {
+            (super::mem::read::<u32>(mgr + table + 4), super::mem::read::<u32>(mgr + table), super::mem::read::<u32>(mgr + lock))
+        };
+        Some([t(0x2F60, 0x3428), t(0x30F8, 0x3440), t(0x3290, 0x3458)])
+    }
+}
+pub(super) fn world_tables_line() -> String {
+    match world_tables() {
+        Some([o, p, v]) => format!(
+            "pending[obj {}/{} lock={:#x} ped {}/{} lock={:#x} veh {}/{} lock={:#x} max_veh={} finished={} dropped={} refused={}]",
+            o.0, o.1, o.2, p.0, p.1, p.2, v.0, v.1, v.2,
+            VEH_PENDING_MAX.load(Relaxed), VEH_FINISHED.load(Relaxed), VEH_DROPPED.load(Relaxed), VEH_REFUSED.load(Relaxed)
+        ),
+        None => "pending[?]".into(),
+    }
+}
+/// Room to create one more vehicle without running the title's pending set towards its end (see
+/// `world_tables`): never past 60 of 100, whatever else goes wrong.
+pub(super) fn veh_room() -> bool {
+    let Some([_, p, v]) = world_tables() else { return true };
+    VEH_PENDING_MAX.fetch_max(v.0 as u64, Relaxed);
+    let ok = v.0 < 60 && p.0 < 60 && v.1 == 100;
+    if !ok {
+        VEH_REFUSED.fetch_add(1, Relaxed);
+    }
+    ok
+}
+pub(super) static VEH_PENDING_MAX: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_FINISHED: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_DROPPED: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_REFUSED: AtomicU64 = AtomicU64::new(0);
+/// How a vehicle we created is finished: 0 not at all (as before c958: it stays pending for ever),
+/// 1 only taken off the pending set, 2 the title's whole post-create step.
+pub(super) static FINISH_MODE: AtomicU32 = AtomicU32::new(2);
+
+/// Takes a vehicle off the manager's pending set: the title's fn 0x3F30D40(manager, vehicle), which takes
+/// the vehicle set's lock for writing and removes the id if it is there (nothing otherwise). The only
+/// caller in the title is its post-create step for vehicles (fn 0xEE2BF0).
+pub(super) unsafe fn veh_pending_drop(veh: usize) -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x03F3_0D40);
+    let ok = *OK.get_or_init(|| {
+        // Prologue + `mov eax, [rcx+0x3458]`, and the tail `add rdi, 0x3290; mov rdx, rdi; call 0x300210`.
+        let (mut a, mut b) = ([0u8; 22], [0u8; 15]);
+        super::mem::read_into(at, &mut a)
+            && a == [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x81, 0x58, 0x34, 0x00, 0x00]
+            && super::mem::read_into(at + 0xEF, &mut b)
+            && b[..11] == [0x48, 0x81, 0xC7, 0x90, 0x32, 0x00, 0x00, 0x48, 0x89, 0xFA, 0xE8]
+            && (0x03F3_0D40i64 + 0xEF + 15 + i32::from_le_bytes([b[11], b[12], b[13], b[14]]) as i64) == 0x0030_0210
+    });
+    if !ok || FINISH_MODE.load(Relaxed) == 0 {
+        return false;
+    }
+    let mgr = super::mem::read::<usize>(viper_rt::link::game_addr(g::WORLD_ENTITY_MANAGER as _));
+    if !super::mem::ptr_ok(mgr) || !world_pending(veh) {
+        return false;
+    }
+    core::mem::transmute::<usize, extern "C" fn(usize, usize)>(at)(mgr, veh);
+    VEH_DROPPED.fetch_add(1, Relaxed);
+    true
+}
+
+/// What the title's vehicle spawner does once the world entity manager has processed a new vehicle
+/// (its fn 0xDCD860 calls fn 0xEE2BF0(vehicle, create params) for each request it created): the title's
+/// post-create step, whose last act is to take the vehicle off the pending set. viper's
+/// `create_vehicle` creates and registers but never runs this, so every vehicle we made stayed pending.
+pub(super) unsafe fn veh_finish(veh: usize, params: Option<usize>) {
+    if let (2, Some(p)) = (FINISH_MODE.load(Relaxed), params) {
+        let s: viper_rt::layout::Site = g::VEHICLE_POST_CREATE;
+        if s.is_known() && world_pending(veh) {
+            core::mem::transmute::<usize, extern "C" fn(usize, usize)>(viper_rt::link::game_addr(s.rva as _))(veh, p);
+            VEH_FINISHED.fetch_add(1, Relaxed);
+        }
+    }
+    veh_pending_drop(veh);
+}
+
+/// A109: what the host's ped is doing, as carried in an ambient ped's `rot[0]`/`rot[1]` (whole numbers
+/// below 2^24, so they are exact as `f32` and finite): `rot[0]` = scenario type hash, low 24 bits;
+/// `rot[1]` = move blend ratio * 50 (8 bits) | flags (8 bits) << 8 | scenario hash top 8 bits << 16.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) struct PedAct {
+    pub scenario: u32,
+    /// The title's desired move blend ratio (0 still, 1 walk, 2 run, 3 sprint); 0 when unknown.
+    pub mbr: f32,
+    pub flags: u8,
+}
+pub(super) mod act {
+    pub const PHONE: u8 = 1 << 0;
+    pub const ITEM: u8 = 1 << 1;
+    pub const TALKING: u8 = 1 << 2;
+    pub const IN_SCENARIO: u8 = 1 << 3;
+}
+pub(super) fn ped_act(e: &revived_proto::AmbientEntity) -> PedAct {
+    let ok = |v: f32| v.is_finite() && (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0;
+    if !ok(e.rot[0]) || !ok(e.rot[1]) {
+        return PedAct::default();
+    }
+    let (lo, w) = (e.rot[0] as u32, e.rot[1] as u32);
+    PedAct { scenario: lo | (w >> 16) << 24, mbr: (w & 0xff) as f32 / 50.0, flags: (w >> 8) as u8 }
+}
+pub(super) fn ped_act_pack(a: PedAct) -> (f32, f32) {
+    let m = (a.mbr.clamp(0.0, 5.0) * 50.0).round() as u32;
+    ((a.scenario & 0x00FF_FFFF) as f32, (m | (a.flags as u32) << 8 | (a.scenario >> 24) << 16) as f32)
+}
+/// A ped entity's heading: from the yaw half of its quaternion only (the other two slots carry `PedAct`).
+pub(super) fn ped_yaw(e: &revived_proto::AmbientEntity) -> f32 {
+    quat_heading([0.0, 0.0, e.rot[2], e.rot[3]])
+}
+pub(super) static ACT_ON: AtomicBool = AtomicBool::new(false);
+pub(super) static ACT_SCENARIOS: AtomicU64 = AtomicU64::new(0);
+pub(super) static PED_WARPS: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_KILLS_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_KILLS_APPLIED: AtomicU64 = AtomicU64::new(0);
+const N_TASK_START_SCENARIO_IN_PLACE_HASH: u64 = 0xEDD6_EAB0_ADB4_ABC9;
+const N_CLEAR_PED_TASKS: u64 = 0xE950_0D32_1E10_C3ED;
+
+/// A ped's task list, read from the title (1.0.2.1): the title's GET_IS_TASK_ACTIVE (fn 0x44BEC30) looks
+/// the ped's component 0x46 up by entity id (fn 0x4DA10F0) and searches the task summary at component
+/// +0x350 (fn 0x4E92640): up to 26 `u32` entries, count at +0x68; an entry is `type << 16 | tree << 12 |
+/// level << 8 | ..`, and it is the tree's running task when `level` equals the byte at +0x78 + tree.
+/// Returns (task type, tree, level, running).
+pub(super) unsafe fn ped_task_list(ped: usize) -> Vec<(u16, u8, u8, bool)> {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x04DA_10F0);
+    let ok = *OK.get_or_init(|| {
+        let (mut a, mut b) = ([0u8; 14], [0u8; 3]);
+        super::mem::read_into(at, &mut a)
+            && a == [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A]
+            && super::mem::read_into(at + 0x22, &mut b)
+            && b == [0x83, 0xC1, 0x46]
+    });
+    if !ok {
+        return Vec::new();
+    }
+    let comp = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped));
+    if !super::mem::ptr_ok(comp) {
+        return Vec::new();
+    }
+    let tm = comp + 0x350;
+    let n = super::mem::read::<i32>(tm + 0x68).clamp(0, 26) as usize;
+    (0..n)
+        .map(|i| {
+            let e = super::mem::read::<u32>(tm + 4 * i);
+            let (tree, lvl) = (((e >> 12) & 0xf) as u8, ((e >> 8) & 0xf) as u8);
+            ((e >> 16) as u16, tree, lvl, super::mem::read::<u8>(tm + 0x78 + tree as usize) == lvl)
+        })
+        .collect()
+}
+const N_IS_PED_USING_ANY_SCENARIO: u64 = 0x7F07_AEBC_A854_B5CF;
+const N_GET_SCENARIO_POINT_TYPE_PED_IS_USING: u64 = 0xAA78_625D_D2FA_8E44;
+const N_IS_PED_ACTIVE_IN_SCENARIO: u64 = 0x7D37_D33C_55EC_A06B;
+const N_PED_HAS_USE_SCENARIO_TASK: u64 = 0x3786_3328_D6A1_C331;
+const N_PED_IS_IN_SCENARIO_BASE: u64 = 0x7648_196A_FD14_44C6;
+const N_IS_PED_RUNNING_MOBILE_PHONE_TASK: u64 = 0x7D0D_A88A_D501_AD08;
+const N_IS_PED_RUNNING_TASK_ITEM_INTERACTION: u64 = 0x0742_F412_1381_B7F0;
+const N_GET_ITEM_INTERACTION_ITEM_ID: u64 = 0x442F_F77C_7FBB_DA3B;
+const N_GET_ITEM_INTERACTION_STATE: u64 = 0x390A_1492_955C_235D;
+const N_GET_PED_GROUP_INDEX: u64 = 0x4B18_598A_0E9D_1ECC;
+const N_IS_PED_IN_GROUP: u64 = 0x2B53_008B_A76E_353A;
+const N_IS_PED_IN_ANY_CONVERSATION: u64 = 0xEE26_3907_AB4E_780E;
+const N_GET_FIRST_ENTITY_PED_IS_CARRYING: u64 = 0xB0D3_D669_27F9_32D5;
+const N_GET_PED_DESIRED_MOVE_BLEND_RATIO: u64 = 0x357A_EC12_7AE8_2B59;
+const N_IS_PED_STILL: u64 = 0x1070_FE7F_53D6_DAC1;
+const N_IS_PED_WALKING: u64 = 0xD464_F8E5_21B3_E7B4;
+const N_IS_PED_RUNNING: u64 = 0xE890_D75D_3AD7_9003;
+
 /// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
 static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant, Option<Instant>)>> = Mutex::new(Vec::new());
 pub(super) static UNSETTLED_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -3454,7 +3856,11 @@ fn bury_cars() {
         }
         if settled.is_none() {
             // SAFETY: the slot still holds this very vehicle.
-            if unsafe { !world_pending(*ptr) && super::mem::read::<usize>(*ptr + g::entity::PHYSICS_INST) != 0 } {
+            let phys = unsafe { super::mem::read::<usize>(*ptr + g::entity::PHYSICS_INST) != 0 };
+            if phys && born.elapsed() >= Duration::from_millis(150) {
+                unsafe { veh_pending_drop(*ptr) }; // no-op when its record already finished it
+            }
+            if phys && unsafe { !world_pending(*ptr) } {
                 *settled = Some(Instant::now());
             } else if born.elapsed() > Duration::from_secs(180) {
                 GRAVE_LEFT.fetch_add(1, Relaxed);

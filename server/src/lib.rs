@@ -202,6 +202,15 @@ impl Server {
                         self.broadcast(Event::AmbientOutfit { key, items }, Some(id));
                     }
                 }
+                // A110: a player's copy of the host's ped died there: tell the host (only), who kills the ped.
+                Event::AmbientKill { key } if self.cfg.ambient => {
+                    let host = self.ambient.host();
+                    if host != 0 && host != id {
+                        if let Some(h) = self.players.get_mut(&host) {
+                            h.conn.send_event(Event::AmbientKill { key });
+                        }
+                    }
+                }
                 _ => self.dropped_events += 1,
             }
         }
