@@ -12,3 +12,5 @@ Requested by ChoccyMilk (chat, 2026-12-07): parked car/traffic sync. c93-12 (two
 - 2026-12-07 (chat session, c93-12..14): see docs/findings/a93-viewer-tests.md, section "gun type, clock, shots, parked cars". Builds c936-c938.
 
 - 2026-12-07 late (c93-15, c93-16, builds c939/c940): results in docs/findings/a93-viewer-tests.md, section "jump/climb/height, gun re-check, leave-car repeat, traffic".
+
+- 2026-12-07 night (c93-18..25): rotation covers 90 m (44/58 after 1 min); traffic copies stop the other game at a busy road after 10-30 s, cause narrowed but open. See docs/findings/a93-viewer-tests.md, "the busy-road stop, narrowed".

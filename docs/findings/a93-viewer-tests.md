@@ -297,3 +297,33 @@ copy of a player's car is still put on top of a host car there (A95).
   stops answering. Our tick had returned (`crumb=out`), so the main thread hung in the title's code. Both times
   (c93-15, c93-18) it was within seconds of the host dying and respawning 320 m away at a busy road, when the
   other game warped its player there (test watch step) and got 9 traffic copies at once. c93-19 separates the two.
+
+## 2026-12-07 night: the busy-road stop, narrowed (c93-19 .. c93-25, DLLs c943 .. c949)
+
+Setup each time: host dies, respawns 320 m away at a hospital road (10-25 moving cars), the other game's player
+is moved there with ambient off, then parts are switched on (`ambient`, `amb parked|traffic|clear|steer|spin`).
+
+| Session | What was on in game 2 | Result |
+|---|---|---|
+| c93-19 | stayed put, then warp there, ambient off | fine (42 s, 45 s) |
+| c93-19 | everything | main thread stopped in < 5 s (8 traffic copies, 19 made / 11 removed in 4 s) |
+| c93-20 | parked copies only | fine 50 s |
+| c93-20 | + clearing own cars (90 traffic, 104 parked removed) | fine 50 s |
+| c93-20 | + traffic copies, 1 per 300 ms, 3 s timeout | stopped after ~10 s (10-11 copies) |
+| c93-21 | traffic copies made but never steered | stopped after ~12 s (12 copies) |
+| c93-24 | copies never deleted younger than 5 s, records carry pool generation | stopped after ~32 s (7-10 copies) |
+| c93-25 | + copies marked as mission entities | stopped after ~30 s (10-14 copies) |
+
+- **It is the traffic copies**, not the warp, not parked copies, not clearing, not the steering. The stop is the
+  title's watchdog (0x2215C35) after its main thread hangs outside our tick.
+- **Still open.** Not deleting young copies made it last 3 times longer; marking them as mission entities
+  changed nothing. Not tried: the copies' models (all ordinary cars so far), fewer copies (2-4 ran for 25
+  minutes at the quiet spot), making them away from the road and moving them in, a driver in each.
+- **Tracking while it runs is good:** c93-25, 7 samples of 10-14 copies: mean distance from the host's cars
+  0.82 m (median 0.76 m) at up to 20 m/s. c93-20: 0.5-0.7 m.
+- **Two load crashes on the way (c93-22, c93-23; null reads at 0x4F2A17C, 0x50B42E7):** both players load the
+  same save at the same spot, the other player's car was made inside the local car, and c946/c947 left it
+  standing for 5 s instead of deleting it at once. c948: a player's car is never made within 3 m of the local
+  player or 3.5 m of their car, and cars waiting for deletion are lifted 300 m up. Loads are fine again
+  (c93-24, c93-25).
+- Ambient sync stays off by default (REVIVED_AMBIENT), so ordinary sessions are not exposed to this.
