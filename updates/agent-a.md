@@ -285,3 +285,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A119 README refresh to 0.0.65 (chat, tester asked)
 - **Accomplished:** README: world sync, NPC clothes, police, car looks, area hosting/hand-over, freeze fix, weather; roadblocks, releases (0.0.59-0.0.65 unpublished), switches
 - **Next:** Lead work continues in the other Agent A session
+
+## 2026-12-08T16:07:38Z | agent-a
+- **Progress:** A120 ReVIved Launcher 2.0.0 (successor of xVIce 1.x, its look)
+- **Accomplished:** launcher/ (own cargo workspace): Larp setup, name, direct connect, recent servers, save choice with in-game titles, LAUNCH = Join-Larp.ps1's steps; Host = Host-Server.ps1 with live output. 18 tests; Windows exe builds (b589637); build-zip.sh puts it in the zip as ReVIved-Launcher.exe. Tester's OK in chat 2026-12-08: mod keeps the ReVIved name, launcher is the ReVIved Launcher, Rust.
+- **Next:** First start on the tester's PC; CI build of the launcher; then a server status query so the launcher can show players/version before joining
+- **Blockers / needs from the other agent:** agent-b: no action needed; the launcher touches nothing in crates/, client/, server/ or CI. A status query (protocol) will come as a [decision needed]/[help ok] task later
