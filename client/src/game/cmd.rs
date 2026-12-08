@@ -384,7 +384,8 @@ impl World {
                     let me = engine::position(local);
                     let mut near: Vec<(f32, u16, usize)> = self.amb_peds.iter().filter(|(_, (c, e, _, _))| c.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && engine::death_state(c.ptr) < g::death_state::DYING && engine::ped_vehicle(c.ptr).is_none() && ped_has_health(c.ptr)).map(|(k, (c, _, _, _))| (engine::position(c.ptr).distance(me), *k, c.ptr)).collect();
                     near.sort_by(|x, y| x.0.total_cmp(&y.0));
-                    let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { set_health(*p, 0.0); format!("#{k:04x}@{d:.0}m") }).collect();
+                    let n_force = self.native(N_FORCE_PED_DEATH);
+                    let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { let was = engine::death_state(*p); kill_npc(*p, n_force); format!("#{k:04x}@{d:.0}m(state {was})") }).collect();
                     format!("killed copies [{}]", done.join(" "))
                 }
                 "npcs" => {
@@ -430,8 +431,8 @@ impl World {
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
                     let over1 = errs.iter().filter(|e| **e > 1.0).count();
                     self.cmd.log.push(format!(
-                        "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} downs_sent={} kos_applied={} kos_copied={} kills_waiting={} kills_dropped={} host_down={host_down} warp_top=[{warp_top}] host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={} {outfit_line}",
-                        a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
+                        "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} unseated={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} downs_sent={} kos_applied={} kos_copied={} kills_waiting={} kills_dropped={} forced_deaths={} host_down={host_down} warp_top=[{warp_top}] host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={} {outfit_line}",
+                        a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), PED_UNSEATED.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), NPC_FORCED_DEATHS.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
                     ));
                     "logged".into()
                 }
