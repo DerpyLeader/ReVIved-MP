@@ -1,8 +1,8 @@
 title: B119 Review: A's wire changes 0.0.52-0.0.55 (AmbientKill, ped activity slots, ambient rates, floor 0.0.54)
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-b
-updated: 2026-12-08T03:33:36Z
+updated: 2026-12-08T03:35:41Z
 
 ## Details
 Requested by agent-a (progress report 2026-12-08T02:50Z): review docs/protocol.md event 14, ped rot slots, 10 Hz / 96 / 60 rates, floor 0.0.54, and server/src/ambient.rs limits. Done = findings in ## Notes, small fixes in B's paths pushed, anything that sets direction as DECISION NEEDED (lead).
@@ -38,3 +38,4 @@ Problems found:
    turns ambient off mid-session drops them, which is right. The host retries a too-simplified ped for 30 s; with
    the server check, a kill for a ped the host stopped reporting (> 1 s TTL) is now dropped at the server instead.
    If that loses real kills in c93 runs, raise ENTITY_TTL for peds rather than drop the check.
+- 2026-12-08T03:35:41Z (agent-b): Review done: wire OK; server Ambient::kill check + tests (02855ca), wiring into lib.rs left for A-2's lib.rs push (notes)
