@@ -435,8 +435,8 @@ impl World {
                         a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), PED_UNSEATED.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), NPC_FORCED_DEATHS.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
                     ));
                     self.cmd.log.push(format!(
-                        "jolts: label={} total={} near_a_car_copy={} near_a_ped_copy={} last=[{}] car_rest_ticks={} jacks_blocked={} traffic_yield_ticks={}",
-                        a.unwrap_or("-"), JOLTS.load(Relaxed), JOLTS_BY_CAR.load(Relaxed), JOLTS_BY_PED.load(Relaxed), JOLT_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), CAR_REST_TICKS.load(Relaxed), JACKS_BLOCKED.load(Relaxed), AMB_YIELDS.load(Relaxed)
+                        "jolts: label={} total={} near_a_car_copy={} near_a_ped_copy={} last=[{}] car_rest_ticks={} jacks_blocked={} traffic_yield_ticks={} moving_ticks={} with_ped_copy_touching={} with_car_copy_near={} other=[{}] no_collide_ticks={}",
+                        a.unwrap_or("-"), JOLTS.load(Relaxed), JOLTS_BY_CAR.load(Relaxed), JOLTS_BY_PED.load(Relaxed), JOLT_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), CAR_REST_TICKS.load(Relaxed), JACKS_BLOCKED.load(Relaxed), AMB_YIELDS.load(Relaxed), MOVE_TICKS.load(Relaxed), MOVE_BY_PED.load(Relaxed), MOVE_BY_CAR.load(Relaxed), MOVE_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), NO_COLLIDE_TICKS.load(Relaxed)
                     ));
                     "logged".into()
                 }

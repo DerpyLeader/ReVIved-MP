@@ -1091,6 +1091,17 @@ impl World {
                     }
                     if car < 4.0 { JOLTS_BY_CAR.fetch_add(1, Relaxed); } else if ped < 1.5 { JOLTS_BY_PED.fetch_add(1, Relaxed); }
                 }
+                // Moved without being thrown: a standing player sliding along at walking pace (c93-42: 8-11 m in
+                // 10 s with no jolt counted). Counted per tick with what was nearest.
+                if v.x.hypot(v.y) > 0.4 {
+                    let near = |it: &mut dyn Iterator<Item = usize>| it.map(|p| unsafe { engine::position(p) }.distance(here)).fold(f32::INFINITY, f32::min);
+                    let car = near(&mut self.amb_cars.values().map(|(c, _, _)| c.ptr).chain(self.amb_parked.values().map(|(c, _, _)| c.ptr)).chain(self.cars.values().map(|c| c.ptr)));
+                    let ped = near(&mut self.amb_peds.values().map(|(a, _, _, _)| a.ptr).chain(self.actors.values().map(|a| a.ptr)));
+                    MOVE_TICKS.fetch_add(1, Relaxed);
+                    if ped < 1.3 { MOVE_BY_PED.fetch_add(1, Relaxed); } else if car < 3.5 { MOVE_BY_CAR.fetch_add(1, Relaxed); } else if let Ok(mut n) = MOVE_NOTE.lock() {
+                        *n = format!("speed={:.1} nearest_car_copy={car:.1}m nearest_ped_copy={ped:.1}m", v.x.hypot(v.y));
+                    }
+                }
                 self.jolt_last = Some((here, Instant::now()));
             } else {
                 self.jolt_last = None;
@@ -2497,6 +2508,9 @@ impl World {
         let act_on = ACT_ON.load(Relaxed) && *ACT_ENV.get_or_init(|| std::env::var("REVIVED_NPC_ACT").map_or(true, |v| v != "0"));
         let n_force_death = self.native(N_FORCE_PED_DEATH);
         let me_pos = unsafe { engine::position(engine::local_ped()) };
+        let me_handle = Handle(unsafe { engine::script_handle(engine::local_ped()) });
+        static NO_COLLIDE: OnceLock<bool> = OnceLock::new();
+        let n_no_collide = self.native(N_SET_ENTITY_NO_COLLISION_ENTITY).filter(|_| *NO_COLLIDE.get_or_init(|| std::env::var("REVIVED_NPC_NO_COLLIDE").map_or(true, |v| v != "0")));
         let n_scn = self.native(N_TASK_START_SCENARIO_IN_PLACE_HASH);
         let n_clear = self.native(N_CLEAR_PED_TASKS);
         let mut scn_started = std::mem::take(&mut self.amb_ped_scn);
@@ -2511,6 +2525,15 @@ impl World {
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let p = &a.ptr;
             let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
+            // A111: a copy follows the host's ped and does not walk around the local player the way the
+            // original walks around that player's body on the host; it shoved a standing player along
+            // (c93-42). Within 3 m of the local player a copy does not collide with him this frame.
+            if let Some(n) = n_no_collide {
+                if unsafe { engine::position(*p) }.distance(me_pos) < 3.0 {
+                    unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(*p))).handle(me_handle).bool(true), 0) };
+                    NO_COLLIDE_TICKS.fetch_add(1, Relaxed);
+                }
+            }
             // A110: our copy died here (shot, run over...) while the host's ped lives: tell the host once, so
             // the ped dies there and, through the host's report, on every other screen. A dead copy is left be.
             if unsafe { engine::death_state(*p) } >= g::death_state::DYING {
@@ -4152,6 +4175,12 @@ pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static MOVE_TICKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static MOVE_BY_PED: AtomicU64 = AtomicU64::new(0);
+pub(super) static MOVE_BY_CAR: AtomicU64 = AtomicU64::new(0);
+pub(super) static MOVE_NOTE: Mutex<String> = Mutex::new(String::new());
+pub(super) static NO_COLLIDE_TICKS: AtomicU64 = AtomicU64::new(0);
+const N_SET_ENTITY_NO_COLLISION_ENTITY: u64 = 0x7DDC_3C72_1FC8_40F9;
 pub(super) static WEATHER_SETS: AtomicU64 = AtomicU64::new(0);
 pub(super) const N_GET_CURR_WEATHER_STATE: u64 = 0xCBD0_EB0D_F539_864D;
 pub(super) const N_SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
