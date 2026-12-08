@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113), 0.0.61 (VehicleStatus, A114), 0.0.62 (VehicleStatus health scale fixed, area hosting, A118). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113), 0.0.61 (VehicleStatus, A114), 0.0.62 (VehicleStatus health scale fixed, area hosting, A118), 0.0.63 (vehicle presets, AmbientCombat, Wanted, A114/A116). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -76,6 +76,8 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 15 | WorldWeather | prev u32, next u32, blend f32 (0..1): the two weather types the title blends and how far. c→s from every client every 5 s; the server relays the weather authority's (the ambient host, else the lowest player id) to the others and sends the last one to joiners (A113, 0.0.57+) |
 >>>>>>> Stashed changes
 | 16 | VehicleStatus | id u8, key u16, doors_open u8, doors_broken u8, tyres u8, windows u8 (bit = door, wheel or window index), body u8, engine u8 (health 0..250 = the title's 0..1 x 250; 0.0.61 scaled it wrongly and set every copy to 0): a vehicle's parts and health, sent when they change and again every 15 s while not pristine. key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from the host only, relayed with id 0) (A114, 0.0.61+). A118 (0.0.62+): key != 0 goes only to the players following that host |
+| 17 | AmbientCombat | key u16, weapon u32, target u8, flags u8, shots u8: what an ambient host's ped does with a gun. weapon = the item hash in its hand (0 = none any more), target = the player id it has as its target (0 = not a player), flags bit0 in combat, bit1 gun on its target, bit2 in or going into cover, bit3 police; shots = a wrapping count of shots fired (the receiver plays the difference, at most 4 at once). c→s from a host when it changes (at most every 120 ms per ped) and every 3 s while armed; relayed to the players following that host (A116, 0.0.63+) |
+| 18 | Wanted | id u8, level u8 (0..6): a player's wanted level as their own game has it. c→s on change and every 10 s while above 0; the server fills id and relays to everyone else. The host of that player's area sends its police after the player's body (A116, 0.0.63+) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -138,6 +140,12 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
   server sends each player its own source in AmbientHost on every change and on join. Entities, outfits,
   AmbientKill and ambient VehicleStatus stay inside one area (keys are a host's own). Before 0.0.62 there
   was one host for the whole session.
+- **Vehicle look (A114, 0.0.63):** for a vehicle entity `rot` is a yaw quaternion, so `rot[0]` and `rot[1]` are
+  free: they carry the vehicle's **preset hash** (low and high 16 bits as whole numbers; 0, 0 = unknown). In
+  1.0.2.1 a vehicle's variant, paint and fitted parts are one preset, kept at appearance component +0x2E4; the
+  receiver applies it to its copy with the title's `_APPLY_VEHICLE_PRESET_BY_HASH` and reads the two slots as 0
+  afterwards. A player's own car carries the same hash in `VehicleState.colours` (4 bytes, little-endian; B102's
+  field, which had no source until now).
 - **Host → server:** the host's client reports its entities near any player at 10 Hz (5 Hz before 0.0.52; at most 96 per report, 48 before,
   nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too. The server
   orders samples **per entity** by the report's `time` (B118): a report that arrives after a newer one doesn't

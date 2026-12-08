@@ -638,6 +638,25 @@ struct World {
     jolt_at: Option<Instant>,
     /// A110 (host): kills and knock-outs waiting for the ped to have the component they need.
     amb_kill_wait: Vec<(u16, u8, Instant)>,
+    /// A116 host: our armed NPCs (by key) and the law peds near players, as of the last look; when we last
+    /// looked; other players' wanted levels (level, when heard); our own as last sent.
+    npc_combat: BTreeMap<u16, NpcCombat>,
+    law_peds: Vec<usize>,
+    npc_combat_at: Option<Instant>,
+    wanted: BTreeMap<u8, (u8, Instant)>,
+    wanted_sent: Option<(u8, Instant)>,
+    wanted_at: Option<Instant>,
+    law_sent_at: Option<Instant>,
+    /// A116 follower: what the host says its armed peds do (weapon, target player, flags, shots), by key, and
+    /// the shot count we have played for each.
+    amb_combat: BTreeMap<u16, (u32, u8, u8, u8)>,
+    amb_combat_shots: BTreeMap<u16, u8>,
+    /// A114: the look (preset hash) each of the host's vehicles has there, by key; each player's car's, by
+    /// player id; and what we tried on our copies (car, preset, when, tries).
+    veh_preset_want: BTreeMap<u16, u32>,
+    car_preset_want: BTreeMap<u8, u32>,
+    veh_preset_tried: BTreeMap<usize, (u32, Instant, u8)>,
+    veh_preset_at: Option<Instant>,
     /// A118 (area hosting): the ambient host as of the last tick (`AMBIENT_HOST`'s value), and the copies of
     /// another host's NPCs and cars this game took over as its own when it became the host of its area. They
     /// are real entities to everything else from then on (reported, cleared when another player hosts again);
@@ -843,6 +862,9 @@ impl World {
     fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize, vel_hint: [f32; 3]) {
         let at = Vec3::new(v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32);
         let heading = quat_heading(v.rot);
+        if let Some(c) = v.colours {
+            self.car_preset_want.insert(id, u32::from_le_bytes(c));
+        }
         let stale = self.cars.get(&id).is_some_and(|c| !c.live() || (v.model != 0 && c.model != v.model));
         if stale {
             if let Some(car) = self.cars.remove(&id) {
@@ -1091,7 +1113,12 @@ impl World {
             }
             self.weather_sync();
             self.scare_npcs(local);
+            crumb("npc-combat");
+            self.wanted_tick(local);
+            self.npc_combat_host(local);
+            self.npc_combat_apply(local);
             self.veh_status_tick(local);
+            self.veh_preset_tick();
             // A111: is the local player thrown about? On foot, a jump of more than 1.5 m between two ticks or
             // a speed no walker has (over 9 m/s flat, over 6 m/s up) counts as a jolt, with what was nearest.
             if !dead && unsafe { engine::ped_vehicle(local) }.is_none() {
@@ -2319,7 +2346,7 @@ impl World {
                             kind: AmbientKind::Vehicle,
                             model: unsafe { engine::model_of(car) } as u32,
                             pos: [at.x as f64, at.y as f64, at.z as f64],
-                            rot: yaw_quat(unsafe { engine::heading(car) }),
+                            rot: veh_preset_pack(yaw_quat(unsafe { engine::heading(car) }), veh_preset(car)),
                             vel: [0.0, 0.0, 0.0],
                             flags: AMB_PARKED,
                         },
@@ -2334,7 +2361,7 @@ impl World {
                     kind: AmbientKind::Vehicle,
                     model: unsafe { engine::model_of(car) } as u32,
                     pos: [at.x as f64, at.y as f64, at.z as f64],
-                    rot: yaw_quat(unsafe { engine::heading(car) }),
+                    rot: veh_preset_pack(yaw_quat(unsafe { engine::heading(car) }), veh_preset(car)),
                     vel: [vel.x, vel.y, vel.z],
                     flags: if is_driven { af::DRIVEN } else { 0 },
                 },
@@ -2589,8 +2616,18 @@ impl World {
         let mut ko_at = std::mem::take(&mut self.amb_ped_ko);
         ko_at.retain(|k, t| self.amb_peds.contains_key(k) && t.elapsed() < Duration::from_secs(60));
         let (n_writhe, n_ragdoll, n_ko, n_clear_now) = (self.native(N_IS_PED_IN_WRITHE), self.native(N_IS_PED_RAGDOLL), self.native(N_TASK_KNOCKED_OUT), self.native(N_CLEAR_PED_TASKS_IMMEDIATELY));
+        let combat = self.amb_combat.clone();
+        let aim_handler = grey::AIM_HANDLER.load(Relaxed);
+        // A116: where each player is on this screen (our own ped, the others' bodies), for copies to aim at.
+        let mut targets: BTreeMap<u8, Vec3> = self.actors.iter().filter(|(_, b)| b.live()).map(|(id, b)| (*id, unsafe { engine::position(b.ptr) })).collect();
+        targets.insert(LOCAL_ID.load(Relaxed) as u8, me_pos);
+        for t in targets.values_mut() {
+            t.z += 0.5;
+        }
+        targets.remove(&0);
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
-            let p = &a.ptr;
+            let ptr = a.ptr;
+            let p = &ptr;
             let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
             // A111: a copy follows the host's ped and does not walk around the local player the way the
             // original walks around that player's body on the host; it shoved a standing player along
@@ -2741,6 +2778,37 @@ impl World {
                         *r = (r.0 + 1, err, at.z - cur.z, speed);
                     }
                     continue;
+                }
+                // A116: the host's ped has a gun out. The copy holds the same one; while the original has a
+                // target the copy keeps its gun on that target (the player's own ped or body here) with the
+                // title's go-to-while-aiming task, standing or moving as the original does.
+                if let Some((weapon, target, cflags, _)) = combat.get(&key).copied() {
+                    arm(a, weapon);
+                    if cflags & revived_proto::combat_flags::AIMING != 0 && aim_handler != 0 && a.weapon_shown != 0 {
+                        let aim = targets.get(&target).copied().unwrap_or_else(|| {
+                            let h = ped_yaw(e);
+                            Vec3::new(at.x - h.sin() * 20.0, at.y + h.cos() * 20.0, at.z + 0.5)
+                        });
+                        let standing = speed < 0.3;
+                        let d = Vec3::new(aim.x - at.x, aim.y - at.y, 0.0);
+                        let len = (d.x * d.x + d.y * d.y).sqrt().max(0.1);
+                        // A standing copy gets a goal 4 m towards its target and a move ratio of 0: it never
+                        // arrives, so the gun stays up (c93-27, as for players' bodies).
+                        let goal = if standing { Vec3::new(cur.x + d.x / len * 4.0, cur.y + d.y / len * 4.0, cur.z) } else { at };
+                        let moved = a.aim_at.is_none_or(|(x, g)| x.distance(aim) > 1.5 || g.distance(goal) > 1.0);
+                        let due = last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(3000));
+                        let settle = last_nav.is_none_or(|t| t.elapsed() >= Duration::from_millis(400));
+                        if due || (moved && settle) {
+                            a.aim_at = Some((aim, goal));
+                            *last_nav = Some(Instant::now());
+                            Self::grey_aim_task(aim_handler, hd, goal, aim, if standing { 0.0 } else { mbr_for_speed(speed).max(1.0) });
+                            NPC_AIM_TASKS.fetch_add(1, Relaxed);
+                        }
+                        continue;
+                    }
+                } else if a.weapon_shown != 0 {
+                    arm(a, 0);
+                    a.aim_at = None;
                 }
                 if speed < 0.25 {
                     // The host's ped stands: stand on its spot facing its way (people talking face each
@@ -2906,6 +2974,231 @@ impl World {
             let (cars, amb, parked) = (&self.cars, &self.amb_cars, &self.amb_parked);
             self.veh_status_want.retain(|(id, key), _| if *id != 0 { cars.contains_key(id) } else { amb.contains_key(key) || parked.contains_key(key) });
         }
+    }
+
+    /// A116: our own wanted level goes to the others when it changes and every 10 s while above 0; theirs
+    /// are kept for 25 s after they were last heard.
+    fn wanted_tick(&mut self, local: usize) {
+        if let Ok(mut q) = super::WANTED_IN.lock() {
+            for (id, level) in q.drain(..) {
+                self.wanted.insert(id, (level, Instant::now()));
+            }
+        }
+        self.wanted.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(25));
+        if self.wanted_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.wanted_at = Some(Instant::now());
+        let Some(n) = self.native(N_GET_PLAYER_WANTED_LEVEL) else { return };
+        // SAFETY: the local player's ped; the native resolves the handle itself (fn 0x3E885A0).
+        let level = unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))), 1).i32() }.clamp(0, 6) as u8;
+        LOCAL_WANTED.store(level as u32, Relaxed);
+        let due = match self.wanted_sent {
+            Some((l, t)) => l != level || (level > 0 && t.elapsed() >= Duration::from_secs(10)),
+            None => level > 0,
+        };
+        if due {
+            self.wanted_sent = Some((level, Instant::now()));
+            if let Ok(mut w) = super::WANTED_OUT.lock() {
+                *w = Some(level);
+            }
+        }
+    }
+
+    /// A116 (a host of an area only): what our NPCs do with guns, for the players who follow us. Four times
+    /// a second every NPC on foot within 100 m of a player is looked at: the weapon in its hand, the player
+    /// it has as its target, whether it is in or going into cover, whether it is police. An armed one is
+    /// then watched every tick for shots. Changes go out at once, the rest every 3 s while it is armed.
+    /// Police near a wanted player who follows us are sent after that player's body (the title's combat
+    /// task), up to 4 every 2 s: on this game that player is a ped we made, the title's wanted system does
+    /// not know it. `REVIVED_NPC_COMBAT=0` turns all of it off.
+    fn npc_combat_host(&mut self, local: usize) {
+        static ON: OnceLock<bool> = OnceLock::new();
+        let hosting = AMBIENT_HOST.load(Relaxed) & 0x100 != 0;
+        if !hosting || !ambient_peds_on() || !*ON.get_or_init(|| std::env::var("REVIVED_NPC_COMBAT").map_or(true, |v| v != "0")) {
+            self.npc_combat.clear();
+            self.law_peds.clear();
+            return;
+        }
+        let (Some(n_target), Some(n_shooting)) = (self.native(N_GET_CURRENT_TARGET_FOR_PED), self.native(N_IS_PED_SHOOTING)) else { return };
+        let (n_cover_aim, n_cover_go, n_group) =
+            (self.native(N_IS_PED_AIMING_FROM_COVER), self.native(N_IS_PED_GOING_INTO_COVER), self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH));
+        let my_id = LOCAL_ID.load(Relaxed) as u8;
+        let bodies: Vec<(u8, usize)> = self.actors.iter().filter(|(_, a)| a.live()).map(|(id, a)| (*id, a.ptr)).collect();
+        if self.npc_combat_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+            self.npc_combat_at = Some(Instant::now());
+            // SAFETY: live pool peds with the components the natives read (checked per ped).
+            unsafe {
+                let me = engine::position(local);
+                let centres: Vec<Vec3> = std::iter::once(me).chain(bodies.iter().map(|(_, b)| engine::position(*b))).collect();
+                let ours: Vec<usize> = bodies.iter().map(|(_, b)| *b).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(std::iter::once(local)).collect();
+                let mut seen: BTreeSet<u16> = BTreeSet::new();
+                self.law_peds.clear();
+                for ped in engine::Pool::Peds.live() {
+                    if ours.contains(&ped) || !super::puppet::human_ped(ped) || engine::ped_vehicle(ped).is_some() {
+                        continue;
+                    }
+                    let at = engine::position(ped);
+                    if !centres.iter().any(|c| c.distance(at) <= 100.0) || engine::death_state(ped) != 0 || !ped_has_tasks(ped) || !ped_has_health(ped) {
+                        continue;
+                    }
+                    let hd = Handle(engine::script_handle(ped));
+                    let law = n_group.is_some_and(|n| cmd::invoke(n, Args::new().handle(hd), 1).u32() == REL_GROUP_COP);
+                    if law {
+                        self.law_peds.push(ped);
+                    }
+                    let weapon = held_item(ped);
+                    let armed = weapon != 0 && weapon != UNARMED && engine::weapon_exists(weapon);
+                    let key = (engine::entity_id(ped) & 0xffff) as u16;
+                    if !armed {
+                        continue;
+                    }
+                    seen.insert(key);
+                    let t = cmd::invoke(n_target, Args::new().handle(hd), 2).handle();
+                    let target_ptr = if t.is_none() { 0 } else { cmd::entity_from_handle(t) };
+                    let target = if target_ptr == 0 {
+                        0
+                    } else if target_ptr == local {
+                        my_id
+                    } else {
+                        bodies.iter().find(|(_, b)| *b == target_ptr).map_or(0, |(id, _)| *id)
+                    };
+                    let cover = [n_cover_aim, n_cover_go].into_iter().flatten().any(|n| cmd::invoke(n, Args::new().handle(hd), 1).i32() != 0);
+                    use revived_proto::combat_flags as cf;
+                    let flags = if target_ptr != 0 { cf::COMBAT | cf::AIMING } else { 0 } | if cover { cf::COVER } else { 0 } | if law { cf::LAW } else { 0 };
+                    let c = self.npc_combat.entry(key).or_insert(NpcCombat { ped, weapon, target, flags, shots: 0, shot_at: None, sent: None });
+                    (c.ped, c.weapon, c.target, c.flags) = (ped, weapon, target, flags);
+                }
+                // No longer armed, dead or gone: the followers hear "no weapon" once.
+                let gone: Vec<u16> = self.npc_combat.keys().filter(|k| !seen.contains(k)).copied().collect();
+                for key in gone {
+                    self.npc_combat.remove(&key);
+                    if let Ok(mut q) = super::AMBIENT_COMBAT_OUT.lock() {
+                        if q.len() < 64 {
+                            q.push((key, 0, 0, 0, 0));
+                        }
+                    }
+                }
+            }
+        }
+        // Every tick: shots of the armed ones, and what is due to go out.
+        for (key, c) in self.npc_combat.iter_mut() {
+            if engine::Pool::Peds.slot_of(c.ped).is_none() {
+                continue;
+            }
+            // SAFETY: a live ped that had its task component a moment ago.
+            let shooting = unsafe { cmd::invoke(n_shooting, Args::new().handle(Handle(engine::script_handle(c.ped))), 1).bool() };
+            if shooting && c.shot_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(90)) {
+                c.shot_at = Some(Instant::now());
+                c.shots = c.shots.wrapping_add(1);
+                NPC_SHOTS_SEEN.fetch_add(1, Relaxed);
+            }
+            let now = (c.weapon, c.target, c.flags, c.shots);
+            let due = match c.sent {
+                Some((s, t)) => (s != now && t.elapsed() >= Duration::from_millis(120)) || t.elapsed() >= Duration::from_secs(3),
+                None => true,
+            };
+            if due {
+                if let Ok(mut q) = super::AMBIENT_COMBAT_OUT.lock() {
+                    if q.len() < 64 {
+                        q.push((*key, c.weapon, c.target, c.flags, c.shots));
+                        c.sent = Some((now, Instant::now()));
+                        NPC_COMBAT_SENT.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
+        // Police and a wanted player who follows us.
+        if self.law_sent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) && !self.law_peds.is_empty() {
+            self.law_sent_at = Some(Instant::now());
+            let Some(n_combat) = self.native(N_TASK_COMBAT_PED) else { return };
+            for (id, body) in &bodies {
+                if self.wanted.get(id).is_none_or(|(l, _)| *l == 0) {
+                    continue;
+                }
+                // SAFETY: live peds; the natives as the title declares them.
+                unsafe {
+                    let at = engine::position(*body);
+                    let hb = Handle(engine::script_handle(*body));
+                    let mut sent = 0;
+                    for cop in self.law_peds.iter().copied().filter(|c| engine::Pool::Peds.slot_of(*c).is_some()) {
+                        if sent >= 4 {
+                            break;
+                        }
+                        if engine::position(cop).distance(at) > 80.0 {
+                            continue;
+                        }
+                        let hc = Handle(engine::script_handle(cop));
+                        let t = cmd::invoke(n_target, Args::new().handle(hc), 2).handle();
+                        if !t.is_none() && cmd::entity_from_handle(t) == *body {
+                            continue;
+                        }
+                        cmd::invoke(n_combat, Args::new().handle(hc).handle(hb).u32(0).i32(16).i32(0).i32(0), 0);
+                        LAW_SENT.fetch_add(1, Relaxed);
+                        sent += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A116 (a follower): what the host said about its armed peds is kept by key, and the shots it counted
+    /// are played here: a bullet from our copy towards the copy's target, with damage only when the target
+    /// is the local player (what an NPC's bullet does to a player is decided on that player's screen).
+    fn npc_combat_apply(&mut self, local: usize) {
+        let incoming: Vec<(u16, u32, u8, u8, u8)> = super::AMBIENT_COMBAT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        let following = { let h = AMBIENT_HOST.load(Relaxed); h & 0xff != 0 && h & 0x100 == 0 };
+        if !following {
+            self.amb_combat.clear();
+            self.amb_combat_shots.clear();
+            return;
+        }
+        let n_bullet = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY);
+        let my_id = LOCAL_ID.load(Relaxed) as u8;
+        for (key, weapon, target, flags, shots) in incoming {
+            if weapon == 0 {
+                self.amb_combat.remove(&key);
+                self.amb_combat_shots.remove(&key);
+                continue;
+            }
+            self.amb_combat.insert(key, (weapon, target, flags, shots));
+            NPC_COMBAT_HEARD.fetch_add(1, Relaxed);
+            let played = self.amb_combat_shots.insert(key, shots);
+            let fresh = played.map_or(0, |p| shots.wrapping_sub(p)).min(4);
+            let Some((copy, shown)) = self.amb_peds.get(&key).filter(|(a, _, _, _)| a.live()).map(|(a, _, _, _)| (a.ptr, a.weapon_shown)) else { continue };
+            let (Some(f), true) = (n_bullet, fresh > 0 && shown != 0) else { continue };
+            // SAFETY: live peds; the bullet native as for players' shots (A78).
+            unsafe {
+                let at = engine::position(copy);
+                let aim = if target == my_id {
+                    Some(engine::position(local))
+                } else {
+                    self.actors.get(&target).filter(|b| b.live()).map(|b| engine::position(b.ptr))
+                };
+                let aim = aim.unwrap_or_else(|| {
+                    let h = engine::heading(copy);
+                    Vec3::new(at.x - h.sin() * 30.0, at.y + h.cos() * 30.0, at.z)
+                });
+                let d = Vec3::new(aim.x - at.x, aim.y - at.y, 0.0);
+                let len = (d.x * d.x + d.y * d.y).sqrt().max(0.1);
+                let (fx, fy) = (d.x / len, d.y / len);
+                let from = Vec3::new(at.x + fx * 0.6 + fy * 0.2, at.y + fy * 0.6 - fx * 0.2, at.z + 0.45);
+                for i in 0..fresh {
+                    // Spread: up to 0.45 m off the chest, different for each bullet (no random source needed).
+                    let n = NPC_SHOTS_PLAYED.fetch_add(1, Relaxed) as f32 + i as f32;
+                    let (sx, sz) = ((n * 2.399).sin() * 0.45, (n * 1.618).cos() * 0.35);
+                    let to = Vec3::new(aim.x + fy * sx, aim.y - fx * sx, aim.z + 0.35 + sz);
+                    let damage = if target == my_id { npc_bullet_damage() } else { 0 };
+                    cmd::invoke(
+                        f,
+                        Args::new().vec3(from).vec3(to).i32(damage).bool(true).u32(shown).handle(Handle::NONE).bool(true).f32(-1.0).bool(false).handle(Handle::NONE).handle(Handle::NONE),
+                        0,
+                    );
+                }
+            }
+        }
+        self.amb_combat.retain(|k, _| self.amb_peds.contains_key(k));
+        self.amb_combat_shots.retain(|k, _| self.amb_combat.contains_key(k));
     }
 
     /// A116 (world host only): NPCs do not react to another player's gunfire, because on this game that
@@ -3496,7 +3789,15 @@ impl World {
     /// host stops sending it. Only while another player hosts (or the echo test runs).
     fn ambient_cars_tick(&mut self, suppress: bool) {
         use revived_proto::AmbientKind;
-        let incoming: Vec<revived_proto::AmbientEntity> = AMBIENT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        let mut incoming: Vec<revived_proto::AmbientEntity> = AMBIENT_IN.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+        // A114: a vehicle's preset rides in the two quaternion slots a yaw never uses; taken out here so the
+        // rest sees a plain yaw quaternion.
+        for e in incoming.iter_mut().filter(|e| e.kind == AmbientKind::Vehicle) {
+            let preset = veh_preset_unpack(e);
+            if preset != 0 {
+                self.veh_preset_want.insert(e.key, preset);
+            }
+        }
         let active = (suppress || self.test_ambient_echo) && !TEST_AMBIENT_OFF.load(Relaxed);
         if active && ambient_peds_on() {
             self.amb_ped_in.extend(incoming.iter().filter(|e| e.kind == AmbientKind::Ped).copied());
@@ -4516,6 +4817,44 @@ pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SCARED: AtomicU64 = AtomicU64::new(0);
 const N_TASK_FLEE_PED: u64 = 0x9202_8316_02BA_E8A5;
+/// A116 (NativeDB 1794606036): GET_CURRENT_TARGET_FOR_PED(ped) -> entity; GET_PED_RELATIONSHIP_GROUP_HASH(ped);
+/// IS_PED_AIMING_FROM_COVER(ped) / IS_PED_GOING_INTO_COVER(ped) -> int; TASK_COMBAT_PED(ped, target, uint, int,
+/// int, int); GET_PLAYER_WANTED_LEVEL(player ped) -> int; VI_RAISE_PLAYER_WANTED_LEVEL(player ped, int);
+/// CLEAR_PLAYER_WANTED_LEVEL(player ped).
+const N_GET_CURRENT_TARGET_FOR_PED: u64 = 0x6BFF_5F4A_3299_015D;
+const N_GET_PED_RELATIONSHIP_GROUP_HASH: u64 = 0x9D26_A0FB_8242_2FB7;
+const N_IS_PED_AIMING_FROM_COVER: u64 = 0x95CC_FF1A_C667_4ED8;
+const N_IS_PED_GOING_INTO_COVER: u64 = 0xC81A_652A_609A_243A;
+const N_TASK_COMBAT_PED: u64 = 0xF845_3B7B_0E99_1B7B;
+const N_GET_PLAYER_WANTED_LEVEL: u64 = 0xF674_0262_543A_CD06;
+pub(super) const N_VI_RAISE_PLAYER_WANTED_LEVEL: u64 = 0x88C9_7E5E_37D8_2C5F;
+pub(super) const N_CLEAR_PLAYER_WANTED_LEVEL: u64 = 0x6D73_8559_B1B4_6693;
+/// The "COP" relationship group (the series' name hash; the value occurs 4 times in this build's code). Whether
+/// this build's police peds carry it is checked by the `combat` test command (law=...), not assumed proven.
+pub(super) const REL_GROUP_COP: u32 = 0xA49E_591C;
+/// A116 host: one armed NPC of ours.
+pub(super) struct NpcCombat {
+    pub(super) ped: usize,
+    pub(super) weapon: u32,
+    pub(super) target: u8,
+    pub(super) flags: u8,
+    pub(super) shots: u8,
+    shot_at: Option<Instant>,
+    sent: Option<((u32, u8, u8, u8), Instant)>,
+}
+pub(super) static LOCAL_WANTED: AtomicU32 = AtomicU32::new(0);
+pub(super) static NPC_SHOTS_SEEN: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_SHOTS_PLAYED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_COMBAT_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_COMBAT_HEARD: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_AIM_TASKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static LAW_SENT: AtomicU64 = AtomicU64::new(0);
+/// A116: what one NPC bullet aimed at the local player does (the bullet native's damage argument);
+/// `REVIVED_NPC_BULLET_DAMAGE` (default 8, 0 = harmless).
+fn npc_bullet_damage() -> i32 {
+    static D: OnceLock<i32> = OnceLock::new();
+    *D.get_or_init(|| std::env::var("REVIVED_NPC_BULLET_DAMAGE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
+}
 /// A118 (NativeDB 1794606036): TASK_WANDER_STANDARD(ped, float heading, int flags), fn 0x44CA780;
 /// TASK_VEHICLE_DRIVE_WANDER(ped, vehicle, float speed, uint driving style, bool), fn 0x44C9430.
 const N_TASK_WANDER_STANDARD: u64 = 0xD8B0_95E4_4463_1F88;
@@ -4677,6 +5016,119 @@ impl VehNatives {
         }
     }
 }
+/// A114: the appearance component of a vehicle (1.0.2.1): the title's lookup by entity id (fn 0x4E68150,
+/// component 0x1E of vehicle entities), as _APPLY_VEHICLE_PRESET_BY_HASH's worker (fn 0x3815BE0) uses it.
+unsafe fn veh_look_comp(veh: usize) -> Option<usize> {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x04E6_8150);
+    let ok = *OK.get_or_init(|| {
+        let mut a = [0u8; 14];
+        super::mem::read_into(at, &mut a) && a == [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A]
+    });
+    if !ok || engine::Pool::Vehicles.slot_of(veh).is_none() {
+        return None;
+    }
+    let comp = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(veh));
+    super::mem::ptr_ok(comp).then_some(comp)
+}
+
+/// A114: a vehicle's preset hash: its variant, paint and fitted parts in one (the title keeps it at appearance
+/// component +0x2E4, written by fn 0x3D45450 when a preset is applied; every vehicle the title makes gets one
+/// from fn 0x3303F0). 0 = none or not readable.
+pub(crate) fn veh_preset(veh: usize) -> u32 {
+    // SAFETY: a live vehicle (checked), a component pointer the title's own lookup returned.
+    unsafe { veh_look_comp(veh).map_or(0, |c| super::mem::read::<u32>(c + 0x2E4)) }
+}
+
+/// A114: the hashes of the parts fitted to a vehicle (appearance component +0x304 count, +0x308 pointers to
+/// items with their hash at +0x20), for comparing a copy with its original.
+pub(super) fn veh_items(veh: usize) -> Vec<u32> {
+    // SAFETY: as `veh_preset`; every pointer is checked before it is read.
+    unsafe {
+        let Some(c) = veh_look_comp(veh) else { return Vec::new() };
+        let n = super::mem::read::<u32>(c + 0x304).min(64) as usize;
+        let list = super::mem::read::<usize>(c + 0x308);
+        if n == 0 || !super::mem::ptr_ok(list) {
+            return Vec::new();
+        }
+        let mut v: Vec<u32> = (0..n)
+            .filter_map(|i| Some(super::mem::read::<usize>(list + 8 * i)).filter(|p| super::mem::ptr_ok(*p)).map(|p| super::mem::read::<u32>(p + 0x20)))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+}
+
+/// A114: a preset hash in the two quaternion slots a yaw never uses (low and high 16 bits as whole numbers).
+fn veh_preset_pack(q: [f32; 4], preset: u32) -> [f32; 4] {
+    [(preset & 0xffff) as f32, (preset >> 16) as f32, q[2], q[3]]
+}
+
+/// A114: takes the preset out of a vehicle entity and leaves a plain yaw quaternion. 0 = none sent.
+fn veh_preset_unpack(e: &mut revived_proto::AmbientEntity) -> u32 {
+    let ok = |v: f32| v.is_finite() && (0.0..=65535.0).contains(&v) && v.fract() == 0.0;
+    let preset = if ok(e.rot[0]) && ok(e.rot[1]) { e.rot[0] as u32 | (e.rot[1] as u32) << 16 } else { 0 };
+    e.rot[0] = 0.0;
+    e.rot[1] = 0.0;
+    preset
+}
+const N_APPLY_VEHICLE_PRESET_BY_HASH: u64 = 0x6641_A3E9_5C5A_9BCF;
+pub(super) static VEH_PRESETS_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_PRESETS_REFUSED: AtomicU64 = AtomicU64::new(0);
+
+impl World {
+    /// A114: gives our copies of the host's vehicles and of the other players' cars the look they have
+    /// there: the title's own "apply preset" on a copy whose preset differs. Up to 3 copies per pass (twice a
+    /// second), each at most 3 times: a preset that is not for the copy's model (a stand-in model) is refused
+    /// by the title, which then uses the model's default. `REVIVED_VEH_PRESET=0` turns it off.
+    fn veh_preset_tick(&mut self) {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("REVIVED_VEH_PRESET").map_or(true, |v| v != "0")) {
+            return;
+        }
+        if self.veh_preset_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        self.veh_preset_at = Some(Instant::now());
+        let Some(n) = self.native(N_APPLY_VEHICLE_PRESET_BY_HASH) else { return };
+        self.veh_preset_want.retain(|k, _| self.amb_cars.contains_key(k) || self.amb_parked.contains_key(k));
+        self.car_preset_want.retain(|id, _| self.cars.contains_key(id));
+        self.veh_preset_tried.retain(|c, _| engine::Pool::Vehicles.slot_of(*c).is_some());
+        let todo: Vec<(usize, u32)> = self
+            .amb_cars
+            .iter()
+            .chain(self.amb_parked.iter())
+            .filter(|(_, (c, _, _))| c.live() && c.settled_for(1500))
+            .filter_map(|(k, (c, _, _))| self.veh_preset_want.get(k).map(|p| (c.ptr, *p)))
+            .chain(self.cars.iter().filter(|(_, c)| c.live() && c.settled_for(1500)).filter_map(|(id, c)| self.car_preset_want.get(id).map(|p| (c.ptr, *p))))
+            .collect();
+        let mut done = 0;
+        for (car, want) in todo {
+            if done >= 3 {
+                break;
+            }
+            if veh_preset(car) == want {
+                continue;
+            }
+            let tried = self.veh_preset_tried.entry(car).or_insert((want, Instant::now() - Duration::from_secs(10), 0));
+            if tried.0 != want {
+                *tried = (want, Instant::now() - Duration::from_secs(10), 0);
+            }
+            if tried.2 >= 3 || tried.1.elapsed() < Duration::from_secs(2) {
+                continue;
+            }
+            if tried.2 == 2 {
+                VEH_PRESETS_REFUSED.fetch_add(1, Relaxed);
+            }
+            *tried = (want, Instant::now(), tried.2 + 1);
+            // SAFETY: a live, settled vehicle; the native as the title declares it (vehicle, preset hash).
+            unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(car))).u32(want), 0) };
+            VEH_PRESETS_APPLIED.fetch_add(1, Relaxed);
+            done += 1;
+        }
+    }
+}
+
 pub(super) static VEH_STATUS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static VEH_STATUS_APPLIED: AtomicU64 = AtomicU64::new(0);
 

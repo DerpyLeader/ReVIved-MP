@@ -241,12 +241,19 @@ pub fn vehicle_state(base: usize, player: usize) -> Option<VehicleState> {
         let arch = mem::read::<usize>(veh + 0x20);
         if mem::ptr_ok(arch) { mem::read::<u64>(arch + 0x60) as u32 } else { 0 }
     };
+    // A114/A86: the car's look. In 1.0.2.1 a vehicle's variant, paint and fitted parts are one "preset" (a
+    // hash) kept on its appearance component; B102's 4 `colours` bytes carry that hash (little-endian).
+    #[cfg(windows)]
+    let colours = Some(super::dedicated::veh_preset(veh)).filter(|p| *p != 0).map(u32::to_le_bytes);
+    #[cfg(not(windows))]
+    let colours = None;
     Some(VehicleState {
         model,
         veh_type: veh_type(veh).unwrap_or(0),
         seat: seat_of(base, veh, player).unwrap_or(0xff),
         pos,
         rot: quat_from_rows(r, f, u),
+        colours,
         ..Default::default()
     })
 }

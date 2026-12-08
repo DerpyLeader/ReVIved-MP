@@ -194,6 +194,19 @@ impl Message {
 }
 
 /// Reliable events (kind 8 on the wire, or riding in any packet's reliable part).
+
+/// A116: bits of `Event::AmbientCombat::flags`.
+pub mod combat_flags {
+    /// In a fight (the title's combat task runs).
+    pub const COMBAT: u8 = 1;
+    /// The gun is up, pointed at its target.
+    pub const AIMING: u8 = 2;
+    /// In or going into cover.
+    pub const COVER: u8 = 4;
+    /// A police officer (the title's law relationship group).
+    pub const LAW: u8 = 8;
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Join { id: u8, name: String },
@@ -230,6 +243,15 @@ pub enum Event {
     /// burst, windows gone (door/wheel/window index = bit number).
     /// `body` and `engine`: health as 0..250 (the title's 0..1000 divided by 4); 250 = undamaged.
     VehicleStatus { id: u8, key: u16, doors_open: u8, doors_broken: u8, tyres: u8, windows: u8, body: u8, engine: u8 },
+    /// A116, c→s from an ambient host, relayed to the players who follow it: what its ped `key` does with a
+    /// gun. `weapon`: the weapon in its hand (0 = none); `target`: the player id it has as its target (0 = not
+    /// a player); `flags`: see [`combat_flags`]; `shots`: a counter of shots fired (wraps), the receiver plays
+    /// the difference. Sent when any of it changes and every few seconds while the ped is armed.
+    AmbientCombat { key: u16, weapon: u32, target: u8, flags: u8, shots: u8 },
+    /// A116, both ways: a player's wanted level (0..6) as their own game has it. c→s when it changes and every
+    /// 10 s while above 0 (`id` ignored); the server fills `id` and relays it to everyone else, so the host of
+    /// their area can turn its police on that player's body.
+    Wanted { id: u8, level: u8 },
     /// A113, both ways: the weather as the title holds it (the two weather types it blends and how far,
     /// 0..1). c→s from every client every few seconds; the server relays the weather authority's (the
     /// ambient host, else the lowest player id) to the others and gives the last one to joiners.
@@ -279,6 +301,8 @@ impl Event {
             Event::AmbientKill { .. } => 14,
             Event::WorldWeather { .. } => 15,
             Event::VehicleStatus { .. } => 16,
+            Event::AmbientCombat { .. } => 17,
+            Event::Wanted { .. } => 18,
         }
     }
 
@@ -339,6 +363,17 @@ impl Event {
                 w.u8(*body);
                 w.u8(*engine);
             }
+            Event::AmbientCombat { key, weapon, target, flags, shots } => {
+                w.u16(*key);
+                w.u32(*weapon);
+                w.u8(*target);
+                w.u8(*flags);
+                w.u8(*shots);
+            }
+            Event::Wanted { id, level } => {
+                w.u8(*id);
+                w.u8(*level);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -362,6 +397,8 @@ impl Event {
             14 => Event::AmbientKill { key: r.u16()?, how: r.u8()? },
             15 => Event::WorldWeather { prev: r.u32()?, next: r.u32()?, blend: r.f32()? },
             16 => Event::VehicleStatus { id: r.u8()?, key: r.u16()?, doors_open: r.u8()?, doors_broken: r.u8()?, tyres: r.u8()?, windows: r.u8()?, body: r.u8()?, engine: r.u8()? },
+            17 => Event::AmbientCombat { key: r.u16()?, weapon: r.u32()?, target: r.u8()?, flags: r.u8()?, shots: r.u8()? },
+            18 => Event::Wanted { id: r.u8()?, level: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -529,6 +566,8 @@ mod tests {
             Event::AmbientKill { key: 0xBEEF, how: 2 },
             Event::WorldWeather { prev: 0xAAAA_0001, next: 0xBBBB_0002, blend: 0.25 },
             Event::VehicleStatus { id: 3, key: 0x1234, doors_open: 0b101, doors_broken: 1, tyres: 2, windows: 0x80, body: 200, engine: 250 },
+            Event::AmbientCombat { key: 0x0102, weapon: 0x7F02_43FE, target: 3, flags: 0b101, shots: 250 },
+            Event::Wanted { id: 2, level: 3 },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },

@@ -67,6 +67,13 @@ pub static AMBIENT_OUTFITS_OUT: std::sync::Mutex<Vec<(u16, Vec<[u32; 2]>)>> = st
 pub static VEHICLE_STATUS_OUT: std::sync::Mutex<Vec<(u16, [u8; 6])>> = std::sync::Mutex::new(Vec::new());
 /// A114: vehicle part states received: (player id or 0 for the host's ambient vehicle, key, bits).
 pub static VEHICLE_STATUS_IN: std::sync::Mutex<Vec<(u8, u16, [u8; 6])>> = std::sync::Mutex::new(Vec::new());
+/// A116: what our ambient peds do with a gun, for the players who follow us (key, weapon, target player,
+/// flags, shot counter), and what the host we follow sent about its peds.
+pub static AMBIENT_COMBAT_OUT: std::sync::Mutex<Vec<(u16, u32, u8, u8, u8)>> = std::sync::Mutex::new(Vec::new());
+pub static AMBIENT_COMBAT_IN: std::sync::Mutex<Vec<(u16, u32, u8, u8, u8)>> = std::sync::Mutex::new(Vec::new());
+/// A116: our wanted level when it is due to be sent, and other players' (player id, level).
+pub static WANTED_OUT: std::sync::Mutex<Option<u8>> = std::sync::Mutex::new(None);
+pub static WANTED_IN: std::sync::Mutex<Vec<(u8, u8)>> = std::sync::Mutex::new(Vec::new());
 /// A113: the title's weather here (previous type, next type, blend 0..1), read by the game side every second.
 pub static LOCAL_WEATHER: std::sync::Mutex<Option<(u32, u32, f32)>> = std::sync::Mutex::new(None);
 /// A113: the weather authority's weather, waiting for the game side to set it.

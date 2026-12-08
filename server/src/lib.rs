@@ -10,9 +10,10 @@ pub mod record;
 
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117; 0.0.62: VehicleStatus health on the title's 0..1 scale, a 0.0.61
-/// client sets every car copy to health 0). Applies once the
+/// client sets every car copy to health 0; 0.0.63: vehicle presets in the ambient rot slots, AmbientCombat, Wanted).
+/// Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 62;
+pub const MIN_PATCH_0_0: u16 = 63;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -225,6 +226,18 @@ impl Server {
                         }
                     }
                 }
+                // A116: a host's armed ped, to the players following that host.
+                Event::AmbientCombat { key, weapon, target, flags, shots } if self.cfg.ambient => {
+                    if self.ambient.is_host(id) {
+                        for to in self.ambient.dependents(id) {
+                            if let Some(p) = self.players.get_mut(&to) {
+                                p.conn.send_event(Event::AmbientCombat { key, weapon, target, flags, shots });
+                            }
+                        }
+                    }
+                }
+                // A116: a player's wanted level, to everyone else under their id.
+                Event::Wanted { level, .. } => self.broadcast(Event::Wanted { id, level: level.min(6) }, Some(id)),
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient
                 // host, else the lowest player id) and goes to everyone else.
                 Event::WorldWeather { prev, next, blend } => {

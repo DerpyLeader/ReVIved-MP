@@ -498,6 +498,83 @@ impl World {
                     self.cmd.log.push(format!("vstat: label={} sent={} applied={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed)));
                     "logged".into()
                 }
+                "wanted" => {
+                    // wanted N: raise the local player's wanted level to N (0 clears it). A116 tests.
+                    let n: i32 = a.and_then(|v| v.parse().ok()).unwrap_or(1);
+                    let me = Handle(engine::script_handle(local));
+                    match (n, self.native(N_VI_RAISE_PLAYER_WANTED_LEVEL), self.native(N_CLEAR_PLAYER_WANTED_LEVEL)) {
+                        (0, _, Some(f)) => { cmd::invoke(f, Args::new().handle(me), 0); "cleared".into() }
+                        (n, Some(f), _) if n > 0 => { cmd::invoke(f, Args::new().handle(me).i32(n), 0); format!("raised to {n}") }
+                        _ => "native missing".into(),
+                    }
+                }
+                "combat" => {
+                    // combat LABEL: armed NPCs as this game has them. A host: its own armed peds (weapon,
+                    // target player, flags, shots seen), the police it knows and the relationship groups of
+                    // the peds on foot within 60 m. A follower: what the host sent and what its copies hold.
+                    let me = engine::position(local);
+                    let host: Vec<String> = self.npc_combat.iter().take(10).map(|(k, c)| {
+                        format!("#{k:04x}:w={:08x} target={} flags={:02x} shots={} d={:.0}", c.weapon, c.target, c.flags, c.shots, if engine::Pool::Peds.slot_of(c.ped).is_some() { engine::position(c.ped).distance(me) } else { -1.0 })
+                    }).collect();
+                    let copies: Vec<String> = self.amb_combat.iter().take(10).map(|(k, (w, t, f, n))| {
+                        let shown = self.amb_peds.get(k).map_or(0, |(a, _, _, _)| a.weapon_shown);
+                        format!("#{k:04x}:w={w:08x} target={t} flags={f:02x} shots={n} copy_holds={shown:08x}")
+                    }).collect();
+                    let mut groups: BTreeMap<u32, u32> = BTreeMap::new();
+                    if let Some(n) = self.native(0x9D26_A0FB_8242_2FB7) {
+                        let skip: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
+                        for p in engine::Pool::Peds.live() {
+                            if p == local || skip.contains(&p) || !crate::game::puppet::human_ped(p) || engine::position(p).distance(me) > 60.0 || !ped_has_tasks(p) {
+                                continue;
+                            }
+                            *groups.entry(cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(p))), 1).u32()).or_insert(0) += 1;
+                        }
+                    }
+                    self.cmd.log.push(format!(
+                        "combat: label={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} | groups_60m=[{}]",
+                        a.unwrap_or("-"), LOCAL_WANTED.load(Relaxed), self.wanted.iter().map(|(id, (l, _))| (*id, *l)).collect::<Vec<_>>(),
+                        self.npc_combat.len(), host.join(" "), self.law_peds.len(), LAW_SENT.load(Relaxed), NPC_SHOTS_SEEN.load(Relaxed), NPC_COMBAT_SENT.load(Relaxed),
+                        NPC_COMBAT_HEARD.load(Relaxed), self.amb_combat.len(), copies.join(" "), NPC_AIM_TASKS.load(Relaxed), NPC_SHOTS_PLAYED.load(Relaxed),
+                        groups.iter().map(|(g, c)| format!("{g:08x}x{c}")).collect::<Vec<_>>().join(" ")
+                    ));
+                    "logged".into()
+                }
+                "vlook" => {
+                    // vlook LABEL: the look (preset hash, fitted parts) of the 12 nearest vehicles as this game
+                    // has them, keyed like the host's report, and how many of our copies match what the host
+                    // sent (A114).
+                    let me = engine::position(local);
+                    let mine = engine::ped_vehicle(local);
+                    let fold = |v: &[u32]| v.iter().fold(0u32, |a, h| a.rotate_left(5) ^ h);
+                    let mut v: Vec<(f32, String)> = engine::Pool::Vehicles.live().into_iter().map(|car| {
+                        let d = engine::position(car).distance(me);
+                        let kind = if Some(car) == mine {
+                            "mine".to_string()
+                        } else if let Some((id, _)) = self.cars.iter().find(|(_, k)| k.ptr == car) {
+                            format!("player{id}")
+                        } else if let Some((k, _)) = self.amb_cars.iter().chain(self.amb_parked.iter()).find(|(_, c)| c.0.ptr == car) {
+                            format!("copy#{k:04x}")
+                        } else {
+                            format!("world#{:04x}", engine::entity_id(car) & 0xffff)
+                        };
+                        let items = veh_items(car);
+                        (d, format!("{kind}@{d:.0}m/{:08x}={:08x}/{}:{:08x}", engine::model_of(car) as u32, veh_preset(car), items.len(), fold(&items)))
+                    }).filter(|(d, _)| *d < 60.0).collect();
+                    v.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let (mut compared, mut same) = (0u32, 0u32);
+                    for (k, (c, _, _)) in self.amb_cars.iter().chain(self.amb_parked.iter()) {
+                        if let Some(want) = self.veh_preset_want.get(k).filter(|_| c.live()) {
+                            compared += 1;
+                            same += (veh_preset(c.ptr) == *want) as u32;
+                        }
+                    }
+                    self.cmd.log.push(format!(
+                        "vlook: label={} copies_compared={compared} same_preset={same} applied={} gave_up={} [{}]",
+                        a.unwrap_or("-"), VEH_PRESETS_APPLIED.load(Relaxed), VEH_PRESETS_REFUSED.load(Relaxed),
+                        v.into_iter().take(12).map(|x| x.1).collect::<Vec<_>>().join(" ")
+                    ));
+                    "logged".into()
+                }
                 "weather" => {
                     // weather blend X | weather next HEX: change the local weather state (A113 test: on the
                     // authority, the others must follow).

@@ -56,6 +56,10 @@ pub enum ToNet {
     AmbientKill { key: u16, how: u8 },
     /// A114: a vehicle's parts changed: key 0 = the car we sit in, else our ambient vehicle `key` (host).
     VehicleStatus { key: u16, bits: [u8; 6] },
+    /// A116: what our ambient ped `key` does with a gun (host; from game::AMBIENT_COMBAT_OUT).
+    AmbientCombat { key: u16, weapon: u32, target: u8, flags: u8, shots: u8 },
+    /// A116: our wanted level (from game::WANTED_OUT).
+    Wanted(u8),
     /// A113: the title's weather here (every 5 s; the server uses the authority's).
     WorldWeather { prev: u32, next: u32, blend: f32 },
 }
@@ -343,6 +347,25 @@ impl Session {
                 }
                 None
             }
+            FromNet::Event(Event::AmbientCombat { key, weapon, target, flags, shots }) => {
+                // A116: only while someone else hosts (keys are that host's).
+                if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) != self.player_id {
+                    if let Ok(mut q) = crate::game::AMBIENT_COMBAT_IN.lock() {
+                        if q.len() < 256 {
+                            q.push((key, weapon, target, flags, shots));
+                        }
+                    }
+                }
+                None
+            }
+            FromNet::Event(Event::Wanted { id, level }) => {
+                if let Ok(mut q) = crate::game::WANTED_IN.lock() {
+                    if q.len() < 64 {
+                        q.push((id, level));
+                    }
+                }
+                None
+            }
             FromNet::Event(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows, body, engine }) => {
                 // A114: for the game side to apply to that player's car or to the host's vehicle copy.
                 if let Ok(mut q) = crate::game::VEHICLE_STATUS_IN.lock() {
@@ -459,6 +482,18 @@ impl Session {
                 for (key, bits) in q.drain(..n) {
                     out.push(ToNet::VehicleStatus { key, bits });
                 }
+            }
+        }
+        // A116: our armed NPCs (as a host) and our own wanted level.
+        if self.phase == Phase::Joined {
+            if let Ok(mut q) = crate::game::AMBIENT_COMBAT_OUT.lock() {
+                let n = q.len().min(12);
+                for (key, weapon, target, flags, shots) in q.drain(..n) {
+                    out.push(ToNet::AmbientCombat { key, weapon, target, flags, shots });
+                }
+            }
+            if let Some(level) = crate::game::WANTED_OUT.lock().ok().and_then(|mut w| w.take()) {
+                out.push(ToNet::Wanted(level));
             }
         }
         // A113: our weather to the server every 5 s (it relays the authority's only).
