@@ -632,6 +632,8 @@ struct World {
     veh_status_have: BTreeMap<usize, [u8; 6]>,
     /// A116: shots played this tick (body, where), and the NPCs sent running (entity id, when).
     scares: Vec<(usize, Vec3)>,
+    /// A116: remote players' bodies that aim a gun right now (body, where, heading).
+    aim_scares: Vec<(usize, Vec3, f32)>,
     scared: BTreeMap<u32, Instant>,
     /// A113: when the title's weather was last read.
     weather_read: Option<Instant>,
@@ -1999,6 +2001,9 @@ impl World {
                 let aim_handler = grey::AIM_HANDLER.load(Relaxed);
                 let mut aim_mbr: Option<f32> = None;
                 let aiming_now = grey_aim.is_none() && aim_handler != 0 && p.aiming;
+                if p.aiming && actor.weapon_shown != 0 && self.aim_scares.len() < 16 {
+                    self.aim_scares.push((actor.ptr, pos, p.heading));
+                }
                 if aiming_now {
                     // A105: 20 m along the player's camera (yaw in the heading while aiming, pitch when sent).
                     let pitch = p.aim_pitch.unwrap_or(0.0);
@@ -3246,13 +3251,52 @@ impl World {
     /// players see it through the copies. `REVIVED_NPC_SCARE=0` turns it off.
     fn scare_npcs(&mut self, local: usize) {
         let scares = std::mem::take(&mut self.scares);
+        let aims = std::mem::take(&mut self.aim_scares);
         static ON: OnceLock<bool> = OnceLock::new();
-        if scares.is_empty() || AMBIENT_HOST.load(Relaxed) & 0x100 == 0 || !*ON.get_or_init(|| std::env::var("REVIVED_NPC_SCARE").map_or(true, |v| v != "0")) {
+        if (scares.is_empty() && aims.is_empty()) || AMBIENT_HOST.load(Relaxed) & 0x100 == 0 || !*ON.get_or_init(|| std::env::var("REVIVED_NPC_SCARE").map_or(true, |v| v != "0")) {
             return;
         }
         let Some(n_flee) = self.native(N_TASK_FLEE_PED) else { return };
         let bodies: Vec<usize> = self.actors.values().filter(|a| a.live()).map(|a| a.ptr).collect();
         self.scared.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+        // A gun pointed their way by another player: the NPCs on foot within 12 m in front of that player's
+        // body (inside about 35 degrees of where it faces) run, as they do from the local player's gun.
+        for (body, at, heading) in aims {
+            if !bodies.contains(&body) {
+                continue;
+            }
+            let from = Handle(unsafe { engine::script_handle(body) });
+            let (fx, fy) = (-heading.sin(), heading.cos());
+            let mut n = 0;
+            for ped in engine::Pool::Peds.live() {
+                if n >= 6 {
+                    break;
+                }
+                if ped == local || bodies.contains(&ped) || !super::puppet::human_ped(ped) {
+                    continue;
+                }
+                // SAFETY: live peds with the task component (checked); the flee native as below.
+                unsafe {
+                    let to = engine::position(ped);
+                    let (dx, dy) = (to.x - at.x, to.y - at.y);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if !(0.5..=12.0).contains(&d) || (dx * fx + dy * fy) / d < 0.82 || (to.z - at.z).abs() > 3.0 {
+                        continue;
+                    }
+                    if engine::ped_vehicle(ped).is_some() || engine::death_state(ped) != g::death_state::ALIVE || !ped_has_tasks(ped) {
+                        continue;
+                    }
+                    let id = engine::entity_id(ped);
+                    if self.scared.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+                        continue;
+                    }
+                    cmd::invoke(n_flee, Args::new().handle(Handle(engine::script_handle(ped))).handle(from).i32(0).i32(0), 0);
+                    self.scared.insert(id, Instant::now());
+                    NPC_SCARED_BY_AIM.fetch_add(1, Relaxed);
+                    n += 1;
+                }
+            }
+        }
         let mut seen: Vec<usize> = Vec::new();
         for (body, at) in scares {
             if seen.contains(&body) || !bodies.contains(&body) {
@@ -4930,6 +4974,7 @@ pub(super) struct NpcCombat {
 }
 /// A115: OUTFIT_ADD_ITEM calls that returned false while building a copy's outfit.
 pub(super) static OUTFIT_ADD_REFUSED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_SCARED_BY_AIM: AtomicU64 = AtomicU64::new(0);
 pub(super) static LOCAL_WANTED: AtomicU32 = AtomicU32::new(0);
 pub(super) static NPC_SHOTS_SEEN: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SHOTS_PLAYED: AtomicU64 = AtomicU64::new(0);

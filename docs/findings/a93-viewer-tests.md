@@ -437,3 +437,24 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
 - Both games ran to the end of the script; pending sets 0-2/100.
 - Not measured: a third player in the area while the host changes (its copies are dropped and remade under
   the new host's keys), and host returning to a place another player kept.
+
+## c93-47 (0.0.63 c970, 2026-12-07): vehicle presets, police, and a server bug found on the way
+
+- **Server bug (the cause of "host has NPCs the players lack" and of parked cars missing, at least in part).**
+  A host's keys are the low 16 bits of its entity ids. Peds and vehicles are numbered separately by the title
+  (the id's type bits differ: 0x60000 peds, 0x40000 vehicles; the index is the low 17 bits). In this run the
+  host had ped 0x0018 and vehicle 0x0018, ped 0x0019 and vehicle 0x0019 at the same time. The server kept
+  entities by key alone, so one of each pair overwrote the other on every report. Fixed in c971: the store is
+  keyed by (kind, key). Not yet measured how many pairs collide in a busy area.
+- **Vehicle look.** The title's own traffic and parked vehicles have preset 0 at appearance component +0x2E4;
+  only the save's own car has one (33a36a69). Our copies get the model's default preset from the post-create
+  step, which is why they look different. The look is the list of fitted items (component +0x304 count,
+  +0x308 pointers, hash at +0x20): two host cars of model c0867be1 had different lists. c971 sends the list
+  (Event 19) and applies the difference with the title's add/remove item natives (0xF8D9720AB9633C40 →
+  fn 0x3D1E490, 0xBAF45734DD937C4E → fn 0x3D1E200: the two calls its preset code makes per item).
+  `GET_VEHICLE_COLOURS` in the native DB is not about paint (it returns two vectors from the entity matrix).
+- **Police.** No ped near the host had relationship group 0xA49E591C ("COP") until 70 s after `wanted 2`;
+  then 4 did. They never had a weapon the readers could see (host_armed 0, 0 shots). The host heard game 2's
+  wanted level and sent the one police ped on foot after game 2's body 9 times; its target never became the
+  body. The host was moved 320 m during the run (wanted level gone afterwards): arrested, most likely.
+- `CLEAR_PLAYER_WANTED_LEVEL` with the player ped's handle did not clear the level.

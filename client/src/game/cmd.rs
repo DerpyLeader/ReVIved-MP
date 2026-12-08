@@ -550,8 +550,8 @@ impl World {
                         }
                     }
                     self.cmd.log.push(format!(
-                        "combat: label={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} | groups_60m=[{}]",
-                        a.unwrap_or("-"), LOCAL_WANTED.load(Relaxed), self.wanted.iter().map(|(id, (l, _))| (*id, *l)).collect::<Vec<_>>(),
+                        "combat: label={} scared_by_aim={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} | groups_60m=[{}]",
+                        a.unwrap_or("-"), NPC_SCARED_BY_AIM.load(Relaxed), LOCAL_WANTED.load(Relaxed), self.wanted.iter().map(|(id, (l, _))| (*id, *l)).collect::<Vec<_>>(),
                         self.npc_combat.len(), host.join(" "), self.law_peds.len(), LAW_SENT.load(Relaxed), NPC_SHOTS_SEEN.load(Relaxed), NPC_COMBAT_SENT.load(Relaxed),
                         NPC_COMBAT_HEARD.load(Relaxed), self.amb_combat.len(), copies.join(" "), NPC_AIM_TASKS.load(Relaxed), NPC_SHOTS_PLAYED.load(Relaxed),
                         groups.iter().map(|(g, c)| format!("{g:08x}x{c}")).collect::<Vec<_>>().join(" ")
