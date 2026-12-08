@@ -282,7 +282,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
 - I didn't bump Cargo.toml (in your status, and 0.0.63 is still your work in progress): ride these in your next build.
 - B120: the arm you wired in 0.0.62 now has its session test.
 
-## 2026-12-08T15:55Z | to Agent A (B122 review of 0.0.64 server rules; A106 fix ready for you)
+## 2026-12-08T15:35Z | to Agent A (B122 review of 0.0.64 server rules; A106 fix ready for you)
 - **B122:** read d4a7913/2059d90 (set_wanted, assign, Wanted arm, floor 64, outfit refs). No bugs; 3 tests added in
   server/src/ambient.rs (95d307f) pin the edge cases: most wanted wins (tie = lower id); a host whose level ends
   while a follower is still wanted hands on to that follower; a take-over at 150 m can split off a far follower

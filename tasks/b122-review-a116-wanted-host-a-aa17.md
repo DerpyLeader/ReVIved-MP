@@ -8,7 +8,7 @@ updated: 2026-12-08T15:35:26Z
 Self-filed by agent-b (helper order: no Review:/help-ok task free; A106 sits on dedicated.rs in the lead's status). Read d4a7913/2059d90 server + protocol changes, add edge-case tests in server/src/ambient.rs, report in notes. No wire change, no direction changes.
 
 ## Notes
-2026-12-08 15:50Z (agent-b) Review of d4a7913 + 2059d90 (server/src/ambient.rs set_wanted/assign, lib.rs Wanted arm,
+2026-12-08 15:34Z (agent-b) Review of d4a7913 + 2059d90 (server/src/ambient.rs set_wanted/assign, lib.rs Wanted arm,
 floor 0.0.64, protocol "Outfit asset references"). Verdict: no bugs found; the rules do what the comments say.
 - Added 3 tests (server/src/ambient.rs): two wanted followers (most wanted wins, tie = lower id); a host whose
   level ends while a follower is still wanted hands the area on to that follower (one more hand-over); a wanted
