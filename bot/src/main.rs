@@ -4,7 +4,7 @@
 //! revived-bot [--server 127.0.0.1:7777] [--name bot] [--password PW] [--path FILE]
 //!             [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT]
 //!             [--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N]
-//!             [--die-at S] [--respawn-after S] [--model HEX32]
+//!             [--die-at S] [--respawn-after S] [--vanish-at S [--return-after S]] [--model HEX32]
 //!             [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,H:V,...]
 //! `--outfit` (A77): sends that outfit (item hash hex : variant) on join and every 10 s.
 //! `--vehicle-colours P,S,PE,W` (B102): the car's paint indices (primary, secondary, pearlescent, wheel)
@@ -38,6 +38,8 @@
 //! `--latency-ms`/`--jitter-ms`/`--loss` simulate a bad link (A75 row 6): every packet in either
 //! direction is dropped with probability FRACTION (0..1), else held for MS +- jitter before it is
 //! sent or handed to the link. `--seed` makes the drops repeatable (default 1).
+//! `--vanish-at S` (B109): S s after joining, stops sending and reading anything, no Bye, like a crashed larp.
+//! `--return-after S`: S s later it comes back from a new port under the same name (B106's takeover).
 //! `--path` replays a path file (format in revived-net `path`: `t x y z heading move [veh…]`),
 //! looping. Without it the bot walks a 10 m circle round `--circle` (default 0,0,0).
 //! `--exe-sha256` is the larp.exe hash to present when the server has a build check.
@@ -67,6 +69,9 @@ struct Args {
     chat: Option<String>,
     bad: BadLink,
     die_at: Option<f64>,
+    /// B109: go silent this long after joining, and come back this long after that.
+    vanish_at: Option<f64>,
+    return_after: Option<f64>,
     respawn_after: Option<f64>,
     model: u32,
     vehicle: Option<(u32, f64, f64)>,
@@ -146,6 +151,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut path_file, mut circle, mut offset) = (None, [0.0; 3], [0.0; 3]);
     let (mut exe, mut seconds, mut chat) = ([0u8; 32], 0.0, None);
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
+    let (mut vanish_at, mut return_after) = (None, None);
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
     let (mut weapon, mut shoot_every, mut shoot_at) = (0u32, None, None);
@@ -222,6 +228,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--drive-from" => drive_from = v.parse().map_err(|_| format!("--drive-from: {v:?} is not a number"))?,
             "--drive-to" => drive_to = v.parse().map_err(|_| format!("--drive-to: {v:?} is not a number"))?,
             "--model" => model = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--model: {v:?} is not hex"))?,
+            "--vanish-at" => vanish_at = Some(v.parse::<f64>().map_err(|_| format!("--vanish-at: {v:?} is not a number"))?.max(0.0)),
+            "--return-after" => return_after = Some(v.parse::<f64>().map_err(|_| format!("--return-after: {v:?} is not a number"))?.max(0.0)),
             "--die-at" => die_at = Some(v.parse::<f64>().map_err(|_| format!("--die-at: {v:?} is not a number"))?),
             "--respawn-after" => {
                 respawn_after = Some(v.parse::<f64>().map_err(|_| format!("--respawn-after: {v:?} is not a number"))?)
@@ -240,7 +248,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, vanish_at, return_after, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
 }
 
 /// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s. B118: models
@@ -450,6 +458,8 @@ fn main() -> ExitCode {
     let mut life = Life::default();
     let mut vel_track = VelTrack::default();
     let mut joined_at: Option<u64> = None;
+    // B109: when we went silent (None = not now), and whether we already did.
+    let (mut vanished, mut vanish_done): (Option<u64>, bool) = (None, false);
     let mut next_send = 0u64;
     let mut next_status = 5_000_000u64;
     let mut next_outfit = 0u64;
@@ -477,6 +487,39 @@ fn main() -> ExitCode {
             send(&sock, &link.bye());
             log("done (--seconds reached)".into());
             break ExitCode::SUCCESS;
+        }
+        // B109: silent (crashed) from --vanish-at until --return-after, then a new client from a new port.
+        if let (Some(j), Some(v), None) = (joined_at, args.vanish_at, vanished) {
+            if !vanish_done && t >= j + (v * 1e6) as u64 {
+                vanished = Some(t);
+                vanish_done = true;
+                log("vanished (--vanish-at): sending nothing, no Bye".into());
+            }
+        }
+        if let Some(since) = vanished {
+            while let Ok(Some(_)) = sock.recv() {}
+            match args.return_after {
+                Some(r) if t >= since + (r * 1e6) as u64 => {
+                    match Socket::bind(bind) {
+                        Ok(s) => sock = s,
+                        Err(e) => log(format!("--return-after: can't open a new udp socket ({e}), reusing the old one")),
+                    }
+                    link = ClientLink::new(ClientConfig {
+                        name: args.name.clone(),
+                        password: args.password.clone(),
+                        version: version(),
+                        exe_sha256: args.exe,
+                    });
+                    (outq.0, inq.0) = (Vec::new(), Vec::new());
+                    joined_at = None;
+                    vanished = None;
+                    log("back (--return-after): joining again from a new port".into());
+                }
+                _ => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+            }
         }
         for p in outq.take_due(t) {
             send(&sock, &p);
