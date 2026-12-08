@@ -54,6 +54,8 @@ pub enum ToNet {
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110: our copy of the host's ambient ped `key` died here (from game::AMBIENT_KILLS_OUT).
     AmbientKill { key: u16, how: u8 },
+    /// A113: the title's weather here (every 5 s; the server uses the authority's).
+    WorldWeather { prev: u32, next: u32, blend: f32 },
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
@@ -149,6 +151,8 @@ pub struct Session {
     outfit_sent: Vec<[u32; 2]>,
     outfit_sent_us: Option<u64>,
     pub phase: Phase,
+    /// A113: when our weather was last sent.
+    weather_sent_us: Option<u64>,
     pub player_id: Option<u8>,
     pub refused: Option<String>,
     names: BTreeMap<u8, String>,
@@ -190,6 +194,7 @@ impl Session {
             damage_taken: 0,
             hits_dropped: 0,
             phase: Phase::Connecting,
+            weather_sent_us: None,
             player_id: None,
             refused: None,
             names: BTreeMap::new(),
@@ -336,6 +341,13 @@ impl Session {
                 }
                 None
             }
+            FromNet::Event(Event::WorldWeather { prev, next, blend }) => {
+                // A113: the authority's weather, for the game side to set.
+                if let Ok(mut w) = crate::game::WEATHER_IN.lock() {
+                    *w = Some((prev, next, blend));
+                }
+                None
+            }
             FromNet::Event(Event::Clock { minutes }) => {
                 // A100 (Agent A, see B115): hand the server's game clock to the game side, which sets the title's clock.
                 use std::sync::atomic::Ordering::Relaxed;
@@ -429,6 +441,13 @@ impl Session {
     pub fn tick<G: GameApi>(&mut self, game: &mut G, now_us: u64) -> Vec<ToNet> {
         let mut out = Vec::new();
         self.ambient_tick(game, now_us, &mut out);
+        // A113: our weather to the server every 5 s (it relays the authority's only).
+        if self.phase == Phase::Joined && self.weather_sent_us.is_none_or(|t| now_us.saturating_sub(t) >= 5_000_000) {
+            if let Some((prev, next, blend)) = crate::game::LOCAL_WEATHER.lock().ok().and_then(|w| *w) {
+                self.weather_sent_us = Some(now_us);
+                out.push(ToNet::WorldWeather { prev, next, blend });
+            }
+        }
         let dt = self.last_tick_us.map_or(0.0, |t| now_us.saturating_sub(t) as f32 / 1e6);
         self.last_tick_us = Some(now_us);
         // Players who left (or a closed session): hand their peds back.

@@ -1,4 +1,4 @@
-# ReVIved 0.0.56 multi-player tests
+# ReVIved 0.0.57 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -28,7 +28,8 @@ Everyone sees everyone else's own character and clothes, one body and one name t
 3. A **joiner** shoots a pedestrian. Does it die on the host's screen and on a third player's screen?
    Then the **host** shoots one. Does it die for the joiners?
 4. Everyone drives to a busy road and stays 5 minutes. Any freeze, any player's game closing?
-5. Time of day: compare the in-game clocks.
+5. Time of day and weather: compare the in-game clocks and the sky. When the weather changes for the host,
+   does it change for everyone within about 10 seconds?
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?

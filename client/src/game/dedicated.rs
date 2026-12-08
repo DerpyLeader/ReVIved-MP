@@ -621,6 +621,8 @@ struct World {
     amb_ped_scn: BTreeMap<u16, u32>,
     /// A110: copies whose death here was reported to the host.
     amb_ped_kill_sent: BTreeSet<u16>,
+    /// A113: when the title's weather was last read.
+    weather_read: Option<Instant>,
     /// A111: the local player's last position (jolt meter) and the last jolt counted.
     jolt_last: Option<(Vec3, Instant)>,
     jolt_at: Option<Instant>,
@@ -1070,6 +1072,7 @@ impl World {
             if !dead && car_guard_on() {
                 self.car_guard(local);
             }
+            self.weather_sync();
             // A111: is the local player thrown about? On foot, a jump of more than 1.5 m between two ticks or
             // a speed no walker has (over 9 m/s flat, over 6 m/s up) counts as a jolt, with what was nearest.
             if !dead && unsafe { engine::ped_vehicle(local) }.is_none() {
@@ -2486,7 +2489,8 @@ impl World {
             .map(|d| if d.is_finite() { format!("{d:.1}") } else { "-".into() })
             .collect::<Vec<_>>()
             .join(",");
-        let act_on = ACT_ON.load(Relaxed);
+        static ACT_ENV: OnceLock<bool> = OnceLock::new();
+        let act_on = ACT_ON.load(Relaxed) && *ACT_ENV.get_or_init(|| std::env::var("REVIVED_NPC_ACT").map_or(true, |v| v != "0"));
         let n_force_death = self.native(N_FORCE_PED_DEATH);
         let me_pos = unsafe { engine::position(engine::local_ped()) };
         let n_scn = self.native(N_TASK_START_SCENARIO_IN_PLACE_HASH);
@@ -2607,7 +2611,7 @@ impl World {
                 let hd = Handle(engine::script_handle(*p));
                 // A109: the host's ped uses a scenario (leaning, sitting, on the phone at a spot...): the copy
                 // is put on its spot and given the same scenario type, in place, once; the title plays it.
-                if act_on && act.scenario != 0 {
+                if act_on && act.scenario != 0 && at.distance(me_pos) >= 1.5 {
                     if scn_started.get(&key) != Some(&act.scenario) {
                         if let (Some(n), true) = (n_scn, ped_has_tasks(*p)) {
                             engine::set_entity_position(*p, at, true);
@@ -2721,6 +2725,42 @@ impl World {
                     cmd::invoke(n_enter, Args::new().handle(me).handle(h).i32(-1).i32(seat).f32(1.0).i32(1), 0);
                 }
             }
+        }
+    }
+
+    /// A113: weather. Once a second the title's weather state is read (GET_CURR_WEATHER_STATE: the two types
+    /// it blends and how far) for the session to report; the authority's state, when one has arrived, is
+    /// set with SET_CURR_WEATHER_STATE if ours differs (a type, or the blend by more than 0.03).
+    /// `REVIVED_WEATHER_SYNC=0` turns it off.
+    fn weather_sync(&mut self) {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("REVIVED_WEATHER_SYNC").map_or(true, |v| v != "0")) {
+            return;
+        }
+        if self.weather_read.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.weather_read = Some(Instant::now());
+        let (Some(get), Some(set)) = (self.native(N_GET_CURR_WEATHER_STATE), self.native(N_SET_CURR_WEATHER_STATE)) else { return };
+        let (mut prev, mut next, mut blend) = (0u32, 0u32, 0f32);
+        // SAFETY: the handler passes its three arguments on as pointers the title writes a u32, a u32 and an
+        // f32 through (handler 0x3E889D0 → fn 0x3EAF0F0); ours live across the call.
+        unsafe {
+            cmd::invoke(get, Args::new().u64(&mut prev as *mut u32 as u64).u64(&mut next as *mut u32 as u64).u64(&mut blend as *mut f32 as u64), 0);
+        }
+        if !blend.is_finite() {
+            return;
+        }
+        let want = super::WEATHER_IN.lock().ok().and_then(|mut w| w.take());
+        if let Some((p, n, b)) = want {
+            if p != prev || n != next || (b - blend).abs() > 0.03 {
+                unsafe { cmd::invoke(set, Args::new().u32(p).u32(n).f32(b).bool(true), 0) };
+                WEATHER_SETS.fetch_add(1, Relaxed);
+                (prev, next, blend) = (p, n, b);
+            }
+        }
+        if let Ok(mut w) = super::LOCAL_WEATHER.lock() {
+            *w = Some((prev, next, blend));
         }
     }
 
@@ -4098,7 +4138,9 @@ pub(super) unsafe fn ped_has_tasks(ped: usize) -> bool {
     ped_task_list(ped);
     PED_TASK_COMP.load(Relaxed) != 0
 }
-pub(super) static ACT_ON: AtomicBool = AtomicBool::new(false);
+/// A109: ped copies take the host ped's scenario. On by default from 0.0.57 (four two-game runs with it on);
+/// `REVIVED_NPC_ACT=0` turns it off, `amb act on|off` switches it in a test.
+pub(super) static ACT_ON: AtomicBool = AtomicBool::new(true);
 pub(super) static ACT_SCENARIOS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARPS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
@@ -4106,6 +4148,9 @@ pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static WEATHER_SETS: AtomicU64 = AtomicU64::new(0);
+pub(super) const N_GET_CURR_WEATHER_STATE: u64 = 0xCBD0_EB0D_F539_864D;
+pub(super) const N_SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
 pub(super) static AMB_YIELDS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS_BY_CAR: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS_BY_PED: AtomicU64 = AtomicU64::new(0);

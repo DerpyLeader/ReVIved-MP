@@ -144,6 +144,7 @@ pub fn run(
                 Ok(ToNet::AmbientOffer(on)) => link.send_event(Event::AmbientOffer { on }),
                 Ok(ToNet::AmbientOutfit { key, items }) => link.send_event(Event::AmbientOutfit { key, items }),
                 Ok(ToNet::AmbientKill { key, how }) => link.send_event(Event::AmbientKill { key, how }),
+                Ok(ToNet::WorldWeather { prev, next, blend }) => link.send_event(Event::WorldWeather { prev, next, blend }),
                 Ok(ToNet::Ambient(entities)) => {
                     for p in link.send_ambient(&entities, now()) {
                         send(&sock, &p);

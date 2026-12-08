@@ -1,4 +1,4 @@
-# ReVIved 0.0.56: multi-player test (2 to 16 players)
+# ReVIved 0.0.57: multi-player test (2 to 16 players)
 
 **Everyone needs this exact build**, client and server from this ZIP: the server refuses older clients with a
 "please update" message, and an older server can't read what this client sends.
@@ -6,7 +6,8 @@
 **New since 0.0.37:**
 - Guns: the gun the other player holds, their aim (direction and up/down), and their shots land where they aimed.
 - Jumping, climbing and standing on things (a car roof) show on the other screen.
-- Time of day is the same for everyone.
+- Time of day is the same for everyone, and so is the **weather** (it follows the world host, or the first
+  player when world sync is off).
 - Parked cars: the same cars stand in the same places for everyone.
 - **World sync (new, the host chooses it in Host-Server):** one player's game supplies the traffic and
   pedestrians for everybody, so you all see the same cars and people. That player is the **world host**: the
@@ -35,7 +36,7 @@ What's in the ZIP:
 
 | Path | What |
 |---|---|
-| `mods\revived-0.0.56-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `mods\revived-0.0.57-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
 | `server\revived-server.exe` | the session server (host only) |
 | `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab |
 | `Host-Server.cmd` | host: starts the server on your VPN address |
@@ -65,7 +66,7 @@ If the ping fails: on every PC, make sure Windows set the Radmin/Hamachi network
 
 ## 2. Unzip
 
-Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.56`. Don't run it from inside the ZIP.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.57`. Don't run it from inside the ZIP.
 
 ## 3. Host: start the server
 
@@ -118,7 +119,7 @@ Logs to send after a session (every player):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.56-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\mods\revived-0.0.57-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
 `Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting

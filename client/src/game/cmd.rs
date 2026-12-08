@@ -440,8 +440,27 @@ impl World {
                     ));
                     "logged".into()
                 }
+                "weather" => {
+                    // weather blend X | weather next HEX: change the local weather state (A113 test: on the
+                    // authority, the others must follow).
+                    let cur = crate::game::LOCAL_WEATHER.lock().ok().and_then(|w| *w);
+                    match (cur, self.native(N_SET_CURR_WEATHER_STATE), a, b) {
+                        (Some((p, n, _)), Some(f), Some("blend"), Some(x)) => {
+                            let x: f32 = x.parse().unwrap_or(0.5);
+                            cmd::invoke(f, Args::new().u32(p).u32(n).f32(x).bool(true), 0);
+                            format!("weather set to {p:08x}>{n:08x}@{x:.2}")
+                        }
+                        (Some((_, n, _)), Some(f), Some("next"), Some(h)) => {
+                            let h = u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or(n);
+                            cmd::invoke(f, Args::new().u32(n).u32(h).f32(0.5).bool(true), 0);
+                            format!("weather set to {n:08x}>{h:08x}@0.50")
+                        }
+                        _ => "no weather state read yet, or no native".into(),
+                    }
+                }
                 "world" => {
-                    self.cmd.log.push(format!("world: label={} {}", a.unwrap_or("-"), world_tables_line()));
+                    let w = crate::game::LOCAL_WEATHER.lock().ok().and_then(|w| *w);
+                    self.cmd.log.push(format!("world: label={} {} weather={} weather_sets={}", a.unwrap_or("-"), world_tables_line(), w.map_or("?".into(), |(p, n, b)| format!("{p:08x}>{n:08x}@{b:.2}")), WEATHER_SETS.load(Relaxed)));
                     "logged".into()
                 }
                 "amb" if a == Some("cap") => {

@@ -224,6 +224,10 @@ pub enum Event {
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110, both ways: a player's copy of the ambient host's ped `key` died on their screen. c→s from
     /// anyone but the host; s→c to the host only, whose game kills its ped (and then reports it dead to all).
+    /// A113, both ways: the weather as the title holds it (the two weather types it blends and how far,
+    /// 0..1). c→s from every client every few seconds; the server relays the weather authority's (the
+    /// ambient host, else the lowest player id) to the others and gives the last one to joiners.
+    WorldWeather { prev: u32, next: u32, blend: f32 },
     /// `how`: 1 = died, 2 = went down (knocked out / incapacitated), so the host knocks its ped out instead.
     AmbientKill { key: u16, how: u8 },
 }
@@ -267,6 +271,7 @@ impl Event {
             Event::AmbientHost { .. } => 12,
             Event::AmbientOutfit { .. } => 13,
             Event::AmbientKill { .. } => 14,
+            Event::WorldWeather { .. } => 15,
         }
     }
 
@@ -312,6 +317,11 @@ impl Event {
                 w.u16(*key);
                 w.u8(*how);
             }
+            Event::WorldWeather { prev, next, blend } => {
+                w.u32(*prev);
+                w.u32(*next);
+                w.f32(*blend);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -333,6 +343,7 @@ impl Event {
             12 => Event::AmbientHost { id: r.u8()? },
             13 => Event::AmbientOutfit { key: r.u16()?, items: decode_items(r)? },
             14 => Event::AmbientKill { key: r.u16()?, how: r.u8()? },
+            15 => Event::WorldWeather { prev: r.u32()?, next: r.u32()?, blend: r.f32()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -498,6 +509,7 @@ mod tests {
             Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
             Event::AmbientOutfit { key: 0xBEEF, items: vec![[1, 2], [3, 4], [5, 6]] },
             Event::AmbientKill { key: 0xBEEF, how: 2 },
+            Event::WorldWeather { prev: 0xAAAA_0001, next: 0xBBBB_0002, blend: 0.25 },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },

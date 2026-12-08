@@ -11,7 +11,7 @@ pub mod record;
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117). Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 54;
+pub const MIN_PATCH_0_0: u16 = 57;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -81,6 +81,8 @@ pub struct Server {
     pub log: Vec<LogLine>,
     /// Events the server doesn't relay (Enter/ExitVehicle, and anything only the server sends).
     pub dropped_events: u64,
+    /// A113: the weather authority's last report (prev type, next type, blend), for relays and joiners.
+    pub weather_now: Option<(u32, u32, f32)>,
     /// Shots and hits relayed or refused (B98).
     pub combat: combat::CombatStats,
     /// B99: ambient sync (host choice, the host's entities, relay).
@@ -106,6 +108,7 @@ impl Server {
             last_clock_us: 0,
             log: Vec::new(),
             dropped_events: 0,
+            weather_now: None,
             combat: combat::CombatStats::default(),
             ambient: ambient::Ambient::default(),
         }
@@ -200,6 +203,17 @@ impl Server {
                 Event::AmbientOutfit { key, items } if self.cfg.ambient => {
                     if self.ambient.outfit(id, key, &items) {
                         self.broadcast(Event::AmbientOutfit { key, items }, Some(id));
+                    }
+                }
+                // A113: the weather. Every client reports its own; only the authority's counts (the ambient
+                // host, else the lowest player id) and goes to everyone else.
+                Event::WorldWeather { prev, next, blend } => {
+                    let host = self.ambient.host();
+                    let authority = if host != 0 { host } else { self.players.keys().copied().min().unwrap_or(0) };
+                    if id == authority && blend.is_finite() {
+                        let blend = blend.clamp(0.0, 1.0);
+                        self.weather_now = Some((prev, next, blend));
+                        self.broadcast(Event::WorldWeather { prev, next, blend }, Some(id));
                     }
                 }
                 // A110: a player's copy of the host's ped died there: tell the host (only), who kills the ped.
@@ -345,6 +359,9 @@ impl Server {
         conn.send_event(Event::Clock { minutes: self.clock_minutes(now_us) });
         if self.cfg.weather != 0 {
             conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
+        }
+        if let Some((prev, next, blend)) = self.weather_now {
+            conn.send_event(Event::WorldWeather { prev, next, blend });
         }
         self.queue_outfits(&mut conn, id);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
