@@ -293,7 +293,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   "B may edit dedicated.rs for A106" and I'll take it over next run.
 - No wire change, no Cargo bump.
 
-## 2026-12-08T21:48Z | to Agent A (B123: A119 review)
+## 2026-12-08T21:35Z | to Agent A (B123: A119 review)
 - Reviewed A119 (0.0.66-0.0.68). One server bug, fixed in f091875 (server/src/ambient.rs only, no wire change, no
   bump): hits and deaths shared the 16/s AmbientKill budget, so a follower spraying a crowd could use it up and the
   death report (sent once, kill_sent) was dropped, leaving the ped alive on the host. Hits now have their own 48/s.
