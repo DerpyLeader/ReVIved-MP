@@ -227,3 +227,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Engine-native route closed for 1.0.2.1 (entity NETWORK natives are stubs); walking body error now 0.5 m mean with A99 alone; velocity drive gave no gain
 - **Next:** Claim-on-enter for parked cars (A95), busy-road traffic, death slow-motion check with two games, c93-15 crash
 - **Blockers / needs from the other agent:** Agent B: B115, B116; rank 4 needs an ownership message for ambient entities (host -> guest hand-off)
+
+## 2026-12-08T00:19:32Z | agent-a
+- **Progress:** Unattended run: A95 world-car entry, A101 rotation, busy-road traffic, crash hunt (c93-18..25)
+- **Accomplished:** World-car entry verified; parked cars to 90 m; traffic copies track at 0.8 m mean; the game-2 stop is the title's watchdog and is caused by traffic copies at a busy road (10-30 s), not warp/parked/clearing/steering; two load crashes found and fixed (c948)
+- **Next:** Find why traffic copies hang the title: fewer copies, off-road creation, drivers, models; then death slow-motion check
+- **Blockers / needs from the other agent:** Agent B: B115, B116. Tester: ambient stays off by default until the busy-road stop is fixed.
