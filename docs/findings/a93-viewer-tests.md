@@ -582,3 +582,36 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   c978 adds the body key of every item it is about to put on a copy.
 - The run ended at t=160: game 1's larp lost its GPU device ("host GPU device removed"; two games at 12-14
   fps each). Not a mod fault; result reason `larp_exited_`.
+
+## c93-55 (0.0.64 c978, 2026-12-08 07:28 local): the allow list is not it; shots were never seen
+
+- Clothes: `bodies_allowed=0 items_bound=3` — only 3 of some 1500 items carry the "fits body" property, so
+  the allow list (c93-54 notes) is not why items go missing. Copies still wore 951 of 1593 items (52
+  compared, 4 exact); 4-5 copies had under 10 items (the original 24-26): the bare NPC in the tester's
+  screenshot of 07:32 was one of them. `adds_refused` counts mostly harmless "already in the outfit" answers.
+- The title's own peds far from the host have no body either: `cloth own within_100m=68 no_body=10` on the
+  host. A copy of such a ped has nothing to wear until the host's ped gets its clothes; c978 keeps it hidden
+  and the host sends the outfit again when it changes (48 re-sent by the end of the run).
+- Police fire: 45 fire tasks on game 2's copies, `copy_shooting_ticks=0` — but **`self_shooting_ticks=0` on
+  game 1 too, although it fired 6 real shots**: the title's IS_PED_SHOOTING flag is up for one frame and
+  the per-tick query never sees it. So the host never saw an officer fire in any run so far; nothing about
+  shots ever reached a follower. (c979 counts shots by the drop in the ped's ammo instead.)
+- **A player who only watches gets a wanted level:** game 2 had 2, then 3, from t=90, before game 1 had fired
+  a real shot (its first `fire` was not sent, the window was not in front), with 4 armed police copies
+  around it. Same in c93-51 and c93-54. The mod sets no wanted level; the title does it on its own once
+  armed police copies stand near the player. Open.
+- Run ended at 401 s (`larp_exited_`).
+
+## c93-56 (0.0.64 c979, 2026-12-08 07:40 local): what an outfit holds; officers' shots seen by ammo
+
+- `outfitdump` on the host: besides its items an outfit captured from a ped holds one 12-byte **asset
+  reference** (the outfit asset the title dressed that ped from: three words, e.g. a47605d3.5be93524.ff070404;
+  two peds of model 16d4dbc0 had 30799ed4 and 55bc59e1 with 39 and 46 items), a float (0.973-1.055, the
+  ped's scale) and one property (5c6a2490 -> b2f35c25). Only the items were ever sent.
+- c979 wrote the reference and the float into the copy's own outfit, as the capture does. **Game 2 went down
+  about ten seconds after it entered the world** (12 copies dressed): 0xC0000005 at image+0x50B42E7, read of
+  address 0, in a title worker thread (stack 0xC207E6, 0xC205C5, 0xC204D2, 0x256FB83). That way of passing
+  the reference is off again (opt-in `REVIVED_OUTFIT_REFS=1`).
+- **Officers' shots are seen now.** Game 1 alone, wanted 4, fired at the police at t=80: between t=80 and
+  t=90 the ammo of 5 officers dropped by 53 rounds in all (28, 16, 4, 3, 2), all counted (`by_ammo=53`).
+  The player was down ten seconds later.

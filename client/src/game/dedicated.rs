@@ -679,6 +679,8 @@ struct World {
     combat_gone: Vec<(u16, Instant)>,
     wanted_zero_again: Option<Instant>,
     wanted_at: Option<Instant>,
+    /// A116: the title's maximum wanted level before we set it to 0 (while the host we follow is wanted).
+    wanted_capped: Option<i32>,
     law_sent_at: Option<Instant>,
     /// A116 host: police peds (entity id) we sent after a player's body, which player and when.
     law_tasked: BTreeMap<u32, (u8, Instant)>,
@@ -2526,7 +2528,10 @@ impl World {
                 let fold = outfit_fold(&items);
                 let since = state.map_or(now, |(_, _, since)| since);
                 self.amb_outfit_state.insert(e.key, (fold, now, since));
-                let thin = outfit_unpack(&items).0.len() < 10 && now.duration_since(since) < Duration::from_secs(12);
+                // With an asset reference the list is complete enough (the copy is dressed from the asset);
+                // without one, a list of under 10 items is a ped the title is still dressing.
+                let (its, _, refs) = outfit_unpack(&items);
+                let thin = refs.is_empty() && its.len() < 10 && now.duration_since(since) < Duration::from_secs(12);
                 if items.is_empty() || thin || (!first && state.is_some_and(|(f, _, _)| f == fold)) {
                     continue;
                 }
@@ -2649,13 +2654,28 @@ impl World {
         self.amb_outfit_worn.retain(|k, _| self.amb_peds.contains_key(k));
         self.amb_preset.retain(|k, _| self.amb_peds.contains_key(k));
         let preset_mode = outfit_preset_mode();
+        let me_at = unsafe { engine::position(engine::local_ped()) };
         for (k, (a, _, _, _)) in self.amb_peds.iter_mut() {
             // A115: first the outfit asset the original was dressed from (its body and base clothes), the
             // way the title dresses a ped it has just made: stream the 12-byte reference, wait until it is
             // loaded, apply it. Then (mode 1, or odd keys in the A/B mode) the loose items on top.
             let mut items_too = true;
             if preset_mode != 0 {
-                if let Some(r) = outfits.get(k).and_then(|l| outfit_unpack(l).2.first().copied()) {
+                let host_ref = outfits.get(k).and_then(|l| outfit_unpack(l).2.first().copied());
+                // No asset from the host (its ped is far from its player and has no body yet: c93-55, 10-23
+                // of its 60-68 peds within 100 m) but the copy is near us and has waited 2.5 s: an outfit of
+                // its model picked the way the title picks one for a new ped, until the host's arrives.
+                let provisional = host_ref.is_none()
+                    && !a.dressed
+                    && a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_millis(2500))
+                    && unsafe { engine::position(a.ptr) }.distance(me_at) < 75.0;
+                let r = host_ref.or_else(|| self.amb_preset.get(k).map(|s| s.0)).or_else(|| {
+                    // SAFETY: the title's own builder, with the ped's model hash.
+                    provisional.then(|| unsafe { preset_default(engine::model_of(a.ptr)) }).flatten().inspect(|_| {
+                        PRESETS_PROVISIONAL.fetch_add(1, Relaxed);
+                    })
+                });
+                if let Some(r) = r {
                     let st = self.amb_preset.get(k).copied().filter(|(q, _, _)| *q == r);
                     items_too = preset_mode == 1 || (preset_mode == 2 && k % 2 == 1);
                     match st {
@@ -2717,12 +2737,12 @@ impl World {
         }
         // A115: a created ped comes without clothes and its outfit takes a moment to stream. Until it is
         // dressed the copy is not drawn, so nobody sees an undressed NPC (the title draws such a ped as a
-        // bare low-detail model: the tester's "just loaded as a LOD model"). 4 s until 0.0.63; now 45 s,
-        // which covers the host holding a thin list back for 12 s and a few tries at 10 s each.
+        // bare low-detail model: the tester's "just loaded as a LOD model"). 4 s at most until 0.0.63.
         if let Some(n) = self.native(N_SET_ENTITY_VISIBLE) {
             for (a, _, _, _) in self.amb_peds.values_mut() {
-                let young = a.high_since.is_some_and(|t| t.elapsed() < Duration::from_secs(45));
-                let hide = !a.dressed && young;
+                // 0.0.64: for as long as it is undressed and within 75 m of us (further off the title draws
+                // its own peds without a body too); every copy that near gets an outfit within seconds.
+                let hide = !a.dressed && unsafe { engine::position(a.ptr) }.distance(me_at) < 75.0;
                 if hide != a.pinned {
                     // `pinned` is unused on ped copies: here it records "hidden".
                     a.pinned = hide;
@@ -3184,6 +3204,38 @@ impl World {
             return;
         }
         self.wanted_at = Some(Instant::now());
+        // A116: a player who only stands near a wanted host got a wanted level of its own from the title as
+        // soon as armed police copies were around it (c93-51, -54, -55: 2-3 stars before any shot; the server
+        // then made it the host and its officers arrested it). While the host we follow is wanted, the title's
+        // maximum wanted level is 0 here; it goes back to what it was when that ends.
+        // `REVIVED_WANTED_CAP=0` turns this off.
+        {
+            static ON: OnceLock<bool> = OnceLock::new();
+            let h = AMBIENT_HOST.load(Relaxed);
+            let host = (h & 0xff) as u8;
+            let cap = *ON.get_or_init(|| std::env::var("REVIVED_WANTED_CAP").map_or(true, |v| v != "0"))
+                && host != 0
+                && h & 0x100 == 0
+                && self.wanted.get(&host).is_some_and(|(l, _)| *l > 0);
+            if cap != self.wanted_capped.is_some() {
+                if let (Some(get), Some(set)) = (self.native(N_GET_MAX_WANTED_LEVEL), self.native(N_SET_MAX_WANTED_LEVEL)) {
+                    // SAFETY: two commands without entity arguments (fn 0x3E86760, fn 0x3E90B70).
+                    unsafe {
+                        match self.wanted_capped.take() {
+                            Some(before) => {
+                                cmd::invoke(set, Args::new().i32(before), 0);
+                            }
+                            None => {
+                                let before = cmd::invoke(get, &Args::new(), 1).i32().clamp(0, 6);
+                                cmd::invoke(set, Args::new().i32(0), 0);
+                                self.wanted_capped = Some(if before == 0 { 5 } else { before });
+                                WANTED_CAPS.fetch_add(1, Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let Some(n) = self.native(N_GET_PLAYER_WANTED_LEVEL) else { return };
         // SAFETY: the local player's ped; the native resolves the handle itself (fn 0x3E885A0).
         let level = unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))), 1).i32() }.clamp(0, 6) as u8;
@@ -4965,12 +5017,14 @@ unsafe fn outfit_set_refs(h: u32, scale: f32, refs: &[[u32; 3]]) -> bool {
     leave(lock);
     done
 }
-/// A115: how copies get the outfit asset of their original: `REVIVED_OUTFIT_PRESET` = 0 not at all (items
-/// only, as up to 0.0.63), 1 the asset and then the items, 3 the asset alone, 2 (the default while this is
-/// being measured) the asset alone for even keys and the asset then the items for odd ones.
+/// A115: how copies get the outfit asset of their original: `REVIVED_OUTFIT_PRESET` = 3 (the default) the
+/// asset alone, 0 not at all (items only, as up to 0.0.63), 1 the asset and then the items, 2 the asset alone
+/// for even keys and the asset then the items for odd ones. c93-57 measured mode 2: with the asset alone 22
+/// of 23 copies wore exactly their original's outfit (737 of 738 items); with the items applied after it 7
+/// of 18 (396 of 550 items) — the item outfit replaces what the asset put on.
 pub(super) fn outfit_preset_mode() -> u8 {
     static M: OnceLock<u8> = OnceLock::new();
-    *M.get_or_init(|| std::env::var("REVIVED_OUTFIT_PRESET").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(2))
+    *M.get_or_init(|| std::env::var("REVIVED_OUTFIT_PRESET").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(3))
 }
 /// A115: starts streaming the outfit asset behind a 12-byte reference, the way the title's script outfit
 /// request does for its own reference (fn 0x27993D0 at 0x2799457: `OutfitRef_Stream(out, ref, owner, 16 zero
@@ -4983,6 +5037,17 @@ unsafe fn preset_stream(r: [u32; 3]) -> bool {
     f(out.as_mut_ptr(), r.as_ptr(), g::outfit::OWNER_SCRIPT as u8, z16.as_ptr(), done.as_ptr(), failed.as_ptr());
     out == r
 }
+/// A115: an outfit asset reference for a ped model, picked by the title's own builder for a new ped
+/// (`Ped_BuildDefaultOutfitRef(out12, model hash, 0)` -> fn 0x75F310: one of the model's presets). None if
+/// the title gave its "no outfit" value (not a ped model, no presets).
+unsafe fn preset_default(model: u64) -> Option<[u32; 3]> {
+    let f: extern "C" fn(*mut u32, u64, usize) -> usize = core::mem::transmute(viper_rt::link::game_addr(g::PED_DEFAULT_OUTFIT_REF.rva));
+    let mut out = [0u32; 3];
+    f(out.as_mut_ptr(), model, 0);
+    // As every reference read from a ped so far: top byte ff, kind 4 in the low nibble (ff070404, ff030404).
+    (out[0] != 0 && out[2] >> 24 == 0xff && out[2] & 0xf == 4).then_some(out)
+}
+pub(super) static PRESETS_PROVISIONAL: AtomicU64 = AtomicU64::new(0);
 pub(super) static PRESETS_STREAMED: AtomicU64 = AtomicU64::new(0);
 pub(super) static PRESETS_APPLIED: AtomicU64 = AtomicU64::new(0);
 pub(super) static PRESETS_GAVE_UP: AtomicU64 = AtomicU64::new(0);
@@ -5525,6 +5590,10 @@ const N_IS_PED_GOING_INTO_COVER: u64 = 0xC81A_652A_609A_243A;
 const N_TASK_COMBAT_PED: u64 = 0xF845_3B7B_0E99_1B7B;
 const N_GET_PLAYER_WANTED_LEVEL: u64 = 0xF674_0262_543A_CD06;
 pub(super) const N_VI_RAISE_PLAYER_WANTED_LEVEL: u64 = 0x88C9_7E5E_37D8_2C5F;
+/// SET_MAX_WANTED_LEVEL(int) / GET_MAX_WANTED_LEVEL() -> int (NativeDB 1794606036; fn 0x3E90B70, fn 0x3E86760).
+const N_SET_MAX_WANTED_LEVEL: u64 = 0x11DC_91E6_D75B_42D3;
+const N_GET_MAX_WANTED_LEVEL: u64 = 0x1D48_67B5_2FB3_052E;
+pub(super) static WANTED_CAPS: AtomicU64 = AtomicU64::new(0);
 pub(super) const N_CLEAR_PLAYER_WANTED_LEVEL: u64 = 0x6D73_8559_B1B4_6693;
 /// The "COP" relationship group (the series' name hash; the value occurs 4 times in this build's code). c93-47:
 /// no ped near the host had it until 70 s after the host got a wanted level, then 4 did.
