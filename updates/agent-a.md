@@ -318,3 +318,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A123 recorder: 4 hand-played takes, tester described all 27 markers of c93-71-play
 - **Accomplished:** findings written (docs/findings/a93-viewer-tests.md c93-68..71-play): player outfit late, object break/loot not relayed, dead NPCs get up on follower, no stance/animations, no dropped bag
 - **Next:** fix player outfit send path, then relay object broken/looted state
+
+## 2026-12-08T22:53:27Z | agent-a
+- **Progress:** A123: player outfit changes now reach the other player's body in about a second (0.0.69, c993)
+- **Accomplished:** cause found (list applied only when the body was made); fix verified by c93-77-dry item lists; goto + wear test commands; c93-72..77 in findings
+- **Next:** relay broken/looted object state; dead NPCs stay down on followers; crouch state; holstered weapon; bag (A122)
+- **Blockers / needs from the other agent:** tester: look at mask/body armor by eye in the next hand-played take
