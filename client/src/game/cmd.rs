@@ -508,6 +508,32 @@ impl World {
                     self.cmd.log.push(format!("vstat: label={} sent={} applied={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed)));
                     "logged".into()
                 }
+                "cloth" => {
+                    // cloth LABEL [copies]: the clothing component of the 8 nearest peds on foot (the title's own,
+                    // or with `copies` ours of the host's): body entries, body kind, equipped item instances,
+                    // and how many items the title's capture lists (A115).
+                    let me = engine::position(local);
+                    let want_copies = b == Some("copies");
+                    let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
+                    let mine: Vec<(u16, usize)> = self.amb_peds.iter().map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
+                    let mut v: Vec<(f32, String)> = Vec::new();
+                    for p in engine::Pool::Peds.live() {
+                        let key = mine.iter().find(|(_, q)| *q == p).map(|(k, _)| *k);
+                        if p == local || bodies.contains(&p) || key.is_some() != want_copies || !crate::game::puppet::human_ped(p) || engine::ped_vehicle(p).is_some() {
+                            continue;
+                        }
+                        let d = engine::position(p).distance(me);
+                        if d > 40.0 {
+                            continue;
+                        }
+                        let c = ped_cloth(p);
+                        v.push((d, format!("#{:04x}/{:08x}@{d:.0}m:{}", key.map_or(engine::entity_id(p) & 0xffff, u32::from), engine::model_of(p) as u32,
+                            c.map_or("none".to_string(), |(n, kind, eq)| format!("bodies={n},kind={kind},equipped={eq}")))));
+                    }
+                    v.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    self.cmd.log.push(format!("cloth: label={} {} [{}]", a.unwrap_or("-"), if want_copies { "copies" } else { "own" }, v.into_iter().take(8).map(|x| x.1).collect::<Vec<_>>().join(" ")));
+                    "logged".into()
+                }
                 "law" => {
                     // law LABEL [copies]: the police (and anyone armed) within 120 m, one line each (A116).
                     let lines = self.law_scan(local, b == Some("copies"));
@@ -649,8 +675,8 @@ impl World {
                     }
                     let cars_100 = engine::Pool::Vehicles.live().into_iter().filter(|v| engine::position(*v).distance(me) <= 100.0).count();
                     self.cmd.log.push(format!(
-                        "area: label={} host={} hosting={} handovers={} taken_peds={} taken_cars={} taken_removed={} copies_peds={} copies_cars={} copies_parked={} peds_on_foot_100m={on_foot} peds_in_cars_100m={in_cars} cars_100m={cars_100} at=({:.0},{:.0},{:.0}) note=[{}]",
-                        a.unwrap_or("-"), host & 0xff, host & 0x100 != 0, HANDOVERS.load(Relaxed), self.handed_peds.len(), self.handed_cars.len(), HANDED_REMOVED.load(Relaxed),
+                        "area: label={} host={} hosting={} handbacks={} claimed_peds={} claimed_cars={} handovers={} taken_peds={} taken_cars={} taken_removed={} copies_peds={} copies_cars={} copies_parked={} peds_on_foot_100m={on_foot} peds_in_cars_100m={in_cars} cars_100m={cars_100} at=({:.0},{:.0},{:.0}) note=[{}]",
+                        a.unwrap_or("-"), host & 0xff, host & 0x100 != 0, HANDBACKS.load(Relaxed), PEDS_CLAIMED.load(Relaxed), CARS_CLAIMED.load(Relaxed), HANDOVERS.load(Relaxed), self.handed_peds.len(), self.handed_cars.len(), HANDED_REMOVED.load(Relaxed),
                         self.amb_peds.len(), self.amb_cars.len(), self.amb_parked.len(), me.x, me.y, me.z,
                         HANDOVER_NOTE.lock().map(|n| n.clone()).unwrap_or_default()
                     ));

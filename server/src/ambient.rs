@@ -110,6 +110,8 @@ pub struct Ambient {
     areas: BTreeMap<u8, Area>,
     /// A118: every known player's place (None until its first State).
     track: BTreeMap<u8, Option<Track>>,
+    /// A116: players with a wanted level above 0, and the level (from their Wanted events).
+    wanted: BTreeMap<u8, u8>,
     last_relay_us: Option<u64>,
     outfit_seq: u64,
     /// B119: per player, (start of the current 1 s window, kills passed on in it).
@@ -162,9 +164,28 @@ impl Ambient {
         self.assign()
     }
 
+    /// A116: player `id`'s wanted level. A wanted player hosts the area it is in: the police that come for it
+    /// exist in its own game, where its player is a real player to them; on any other host that player is a
+    /// body the title's wanted system knows nothing about. So a follower that becomes wanted while its host is
+    /// not takes the area over (the old host and its other followers follow it), and when two hosts meet the
+    /// wanted one stays. Returns (player, its new source) for everyone whose source changed.
+    pub fn set_wanted(&mut self, id: u8, level: u8) -> Vec<(u8, u8)> {
+        if level == 0 {
+            self.wanted.remove(&id);
+        } else {
+            self.wanted.insert(id, level);
+        }
+        self.assign()
+    }
+
+    fn wanted_level(&self, id: u8) -> u8 {
+        self.wanted.get(&id).copied().unwrap_or(0)
+    }
+
     /// Player `id` left. Returns (player, its new source) for everyone whose source changed.
     pub fn remove(&mut self, id: u8) -> Vec<(u8, u8)> {
         self.offers.remove(&id);
+        self.wanted.remove(&id);
         self.kill_rate.remove(&id);
         self.track.remove(&id);
         self.assign()
@@ -208,8 +229,27 @@ impl Ambient {
         // bot) are placed anew every time: the nearest host, however far.
         let offers = &self.offers;
         self.source.retain(|id, _| offers.contains(id));
-        // Hosts that met: the one that came here follows the one that was here (the lower id when neither moved
-        // much), so the place keeps the NPCs it had.
+        // A116: a wanted follower of a host that is not wanted takes the area over (the most wanted, then the
+        // lowest id); everyone who followed that host follows it, if in reach (checked below).
+        let hosts: Vec<u8> = self.source.iter().filter(|(p, s)| p == s).map(|(p, _)| *p).collect();
+        for h in hosts {
+            if self.wanted_level(h) != 0 {
+                continue;
+            }
+            let next = self
+                .source
+                .iter()
+                .filter(|(p, s)| **s == h && **p != h && self.offers.contains(p) && self.wanted_level(**p) != 0)
+                .map(|(p, _)| *p)
+                .max_by_key(|p| (self.wanted_level(*p), std::cmp::Reverse(*p)));
+            if let Some(next) = next {
+                for s in self.source.values_mut().filter(|s| **s == h) {
+                    *s = next;
+                }
+            }
+        }
+        // Hosts that met: a wanted one stays; otherwise the one that came here follows the one that was here
+        // (the lower id when neither moved much), so the place keeps the NPCs it had.
         loop {
             let hosts: Vec<u8> = self.source.iter().filter(|(p, s)| p == s).map(|(p, _)| *p).collect();
             let mut merged = None;
@@ -217,7 +257,14 @@ impl Ambient {
                 for b in &hosts[i + 1..] {
                     let (Some(pa), Some(pb)) = (self.pos(*a), self.pos(*b)) else { continue };
                     if dist(pa, pb) < AREA_JOIN_M {
-                        let loser = if self.moved(*a) > self.moved(*b) + AREA_MOVED_MARGIN_M { *a } else { *b };
+                        let (wa, wb) = (self.wanted_level(*a) != 0, self.wanted_level(*b) != 0);
+                        let loser = if wa != wb {
+                            if wa { *b } else { *a }
+                        } else if self.moved(*a) > self.moved(*b) + AREA_MOVED_MARGIN_M {
+                            *a
+                        } else {
+                            *b
+                        };
                         merged = Some((loser, if loser == *a { *b } else { *a }));
                         break 'pairs;
                     }
@@ -501,6 +548,36 @@ mod tests {
         let near = a.near(2, [0.0, 0.0, 0.0]);
         assert_eq!(near.iter().map(|e| (e.kind, e.pos[0])).collect::<Vec<_>>(), vec![(AmbientKind::Ped, 1.0), (AmbientKind::Vehicle, 3.0)]);
         assert_eq!(a.kill(2, 0x18, 1, 0), Some(1), "the ped with that key, not the car");
+    }
+
+    #[test]
+    fn a_wanted_follower_takes_the_area_over_and_keeps_it() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        a.join(3);
+        a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0]), (3, [20.0, 0.0, 0.0])], 0);
+        assert_eq!((a.source_of(1), a.source_of(2), a.source_of(3)), (1, 1, 1));
+        // 3 can't host: its wanted level changes nothing.
+        assert_eq!(a.set_wanted(3, 2), vec![]);
+        // 2 becomes wanted: it hosts, 1 and 3 follow it.
+        assert_eq!(a.set_wanted(2, 1), vec![(1, 2), (2, 2), (3, 2)]);
+        assert_eq!((a.hosts(), a.host()), (1, 2));
+        // No longer wanted: it stays the host (no second swap).
+        assert_eq!(a.set_wanted(2, 0), vec![]);
+        // Now 1 is wanted and 2 is not: back to 1.
+        assert_eq!(a.set_wanted(1, 3), vec![(1, 1), (2, 1), (3, 1)]);
+        // Both wanted: no swap.
+        assert_eq!(a.set_wanted(2, 5), vec![]);
+        // Two hosts meet, one wanted: the wanted one stays although it is the one that moved.
+        let mut b = Ambient::default();
+        b.offer(1, true);
+        b.offer(2, true);
+        b.place(&[(1, HOME), (2, FAR)], 0);
+        b.set_wanted(2, 2);
+        b.place(&[(1, HOME), (2, FAR)], 6_000_000);
+        b.place(&[(1, HOME), (2, FAR)], 12_000_000);
+        assert_eq!(b.place(&[(1, HOME), (2, [5.0, 0.0, 0.0])], 12_100_000), vec![(1, 2)]);
     }
 
     #[test]

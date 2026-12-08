@@ -684,6 +684,10 @@ struct World {
     /// are real entities to everything else from then on (reported, cleared when another player hosts again);
     /// kept here only to free what was made for them and to remove them once the player is far away.
     amb_host_prev: u32,
+    /// A118: we hosted and now follow another player here (it took the area over, e.g. because it is wanted):
+    /// until this time our own NPCs and cars stay, and each one that matches an entity the new host reports
+    /// (same model, within 3 m / 4 m) becomes our copy of it instead of being removed and made again.
+    claim_until: Option<Instant>,
     handed_peds: Vec<Actor>,
     handed_cars: Vec<Car>,
     /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
@@ -1219,6 +1223,10 @@ impl World {
                 let prev = std::mem::replace(&mut self.amb_host_prev, host);
                 self.veh_look_sent.clear();
                 let followed = prev & 0xff != 0 && prev & 0x100 == 0;
+                if prev & 0x100 != 0 && host & 0xff != 0 && host & 0x100 == 0 && handover_on() {
+                    self.claim_until = Some(Instant::now() + Duration::from_millis(CLAIM_MS));
+                    HANDBACKS.fetch_add(1, Relaxed);
+                }
                 if followed && host & 0x100 != 0 && handover_on() {
                     crumb("adopt-copies");
                     self.adopt_copies();
@@ -1227,7 +1235,8 @@ impl World {
                     self.drop_copies();
                 }
             }
-            self.handed_tick(local, suppress);
+            let claiming = self.claim_until.is_some_and(|t| Instant::now() < t);
+            self.handed_tick(local, suppress && !claiming);
             let (n_veh_frame, n_ped_frame, n_ped, n_veh) = (
                 self.native(N_SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME),
                 self.native(N_SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME),
@@ -1249,7 +1258,7 @@ impl World {
                 self.suppress_ticks += 1;
                 // Density multipliers only stop new spawns: clear our own traffic already near us (up to 2
                 // cars, with their occupants, every 0.5 s) so the host's cars aren't doubled by ours.
-                if clear_local_traffic() && TEST_AMB_PARTS_OFF.load(Relaxed) & 4 == 0 && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                if !claiming && clear_local_traffic() && TEST_AMB_PARTS_OFF.load(Relaxed) & 4 == 0 && self.clear_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                     self.clear_last = Some(Instant::now());
                     crumb("clear-traffic");
                     self.clear_local_traffic(local, 2);
@@ -2509,6 +2518,15 @@ impl World {
                 if self.amb_peds.len() >= if is_driver { 88 } else { 60 } {
                     continue;
                 }
+                // A118: just after we stopped hosting, our own ped that this one is (same model, within 3 m,
+                // in a car or not as the host's is) becomes the copy: nothing disappears and comes back.
+                if self.claim_until.is_some_and(|t| now < t) {
+                    if let Some(actor) = self.claim_ped(e.model, at0, is_driver, now) {
+                        self.amb_peds.insert(e.key, (actor, e, now, None));
+                        PEDS_CLAIMED.fetch_add(1, Relaxed);
+                        continue;
+                    }
+                }
                 let req_id = 150 + (e.key % 40) as u8;
                 let Some(full) = self.models.resolve(e.model) else { continue };
                 let Some(hash) = self.models.ready(full, req_id) else { continue };
@@ -3660,6 +3678,84 @@ let full = ped_has_health(ped);
         }
     }
 
+    /// A118: our own live ped of `model` nearest to `at` within 3 m (seated in a vehicle or not, as asked) that
+    /// is nobody's yet, as an `Actor`: one we took over earlier keeps its record, any other gets a new one
+    /// marked dressed (the title dressed it).
+    fn claim_ped(&mut self, model: u32, at: Vec3, in_car: bool, now: Instant) -> Option<Actor> {
+        let local = engine::local_ped();
+        let taken: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(std::iter::once(local)).collect();
+        // SAFETY: live pool peds; positions and models are plain reads.
+        let ptr = unsafe {
+            engine::Pool::Peds
+                .live()
+                .into_iter()
+                .filter(|p| !taken.contains(p) && super::puppet::human_ped(*p) && engine::model_of(*p) as u32 == model && engine::ped_vehicle(*p).is_some() == in_car)
+                .map(|p| (engine::position(p).distance(at), p))
+                .filter(|(d, _)| *d <= 3.0)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, p)| p)
+        }?;
+        if let Some(i) = self.handed_peds.iter().position(|a| a.ptr == ptr) {
+            return Some(self.handed_peds.swap_remove(i));
+        }
+        let generation = engine::Pool::Peds.slot_of(ptr)?;
+        Some(Actor {
+            ptr,
+            generation,
+            outfit: None,
+            origin: at,
+            last_goal: None,
+            off_since: None,
+            high_since: Some(now - Duration::from_secs(30)),
+            high_fixed: None,
+            pinned: false,
+            was_jump: false,
+            was_climb: false,
+            arm_check: None,
+            arm_retries: 0,
+            aim_at: None,
+            held: None,
+            dressed: true,
+            killed: None,
+            own_outfit: false,
+            weapon_shown: 0,
+            arming: None,
+            ammo_seen: None,
+            health_seen: None,
+            aim: None,
+        })
+    }
+
+    /// A118: as `claim_ped`, for a vehicle (within 4 m).
+    fn claim_car(&mut self, model: u32, at: Vec3, now: Instant) -> Option<Car> {
+        let taken: Vec<usize> = self
+            .cars
+            .values()
+            .map(|c| c.ptr)
+            .chain(self.parked.iter().map(|c| c.ptr))
+            .chain(self.local_cars.iter().copied())
+            .chain(self.amb_cars.values().map(|(c, _, _)| c.ptr))
+            .chain(self.amb_parked.values().map(|(c, _, _)| c.ptr))
+            .collect();
+        // SAFETY: live pool vehicles; positions and models are plain reads.
+        let ptr = unsafe {
+            let mine = engine::ped_vehicle(engine::local_ped());
+            engine::Pool::Vehicles
+                .live()
+                .into_iter()
+                .filter(|v| !taken.contains(v) && Some(*v) != mine && engine::model_of(*v) as u32 == model)
+                .map(|v| (engine::position(v).distance(at), v))
+                .filter(|(d, _)| *d <= 4.0)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, v)| v)
+        }?;
+        if let Some(i) = self.handed_cars.iter().position(|c| c.ptr == ptr) {
+            return Some(self.handed_cars.swap_remove(i));
+        }
+        let old = now - Duration::from_secs(60);
+        Some(Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: Some(old), finished: true, ptr, model, params: None, born: old, awake: true, seated: false, adopted: false, started: true, last_heading: None })
+    }
+
     /// A118: we follow a different host than before. Its keys are its own: every copy of the old host's goes.
     fn drop_copies(&mut self) {
         let mut n = 0u32;
@@ -3706,7 +3802,11 @@ let full = ped_has_health(ped);
         let me = unsafe { engine::position(local) };
         let mut removed = 0u64;
         let mut keep = Vec::with_capacity(self.handed_peds.len());
+        let ped_copies: Vec<usize> = self.amb_peds.values().map(|(a, _, _, _)| a.ptr).collect();
         for mut a in std::mem::take(&mut self.handed_peds) {
+            if ped_copies.contains(&a.ptr) {
+                continue;
+            }
             if a.live() && !suppress && unsafe { engine::position(a.ptr) }.distance(me) <= 250.0 {
                 keep.push(a);
                 continue;
@@ -3719,8 +3819,13 @@ let full = ped_has_health(ped);
         }
         self.handed_peds = keep;
         let mut keep = Vec::with_capacity(self.handed_cars.len());
+        let copies: Vec<usize> = self.amb_cars.values().chain(self.amb_parked.values()).map(|(c, _, _)| c.ptr).collect();
         for mut car in std::mem::take(&mut self.handed_cars) {
             car.params_cleanup();
+            if copies.contains(&car.ptr) {
+                // Matched to a parked car the new host reports: it is that copy now, not ours to remove.
+                continue;
+            }
             if car.live() && !suppress && unsafe { engine::position(car.ptr) }.distance(me) <= 250.0 {
                 keep.push(car);
                 continue;
@@ -4007,6 +4112,14 @@ let full = ped_has_health(ped);
                     .any(|c| unsafe { engine::position(c) }.distance(at) < 5.0);
                 if players_car {
                     continue;
+                }
+                // A118: just after we stopped hosting, our own vehicle that this one is becomes the copy.
+                if self.claim_until.is_some_and(|t| now < t) {
+                    if let Some(car) = self.claim_car(e.model, at, now) {
+                        self.amb_cars.insert(e.key, (car, e, now));
+                        CARS_CLAIMED.fetch_add(1, Relaxed);
+                        continue;
+                    }
                 }
                 let from_me = at.distance(unsafe { engine::position(engine::local_ped()) });
                 if from_me > TEST_AMB_RADIUS.load(Relaxed) as f32 || from_me < 4.0 {
@@ -4967,6 +5080,33 @@ pub(super) unsafe fn ped_has_health(ped: usize) -> bool {
     });
     ok && core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped)) != 0
 }
+/// A115: a ped's clothing component (component 7 of ped entities, the title's lookup fn 0x50A16E0) as the
+/// title's outfit capture (fn 0x1AD8E10) reads it: the number of body entries at +0x154, the body kind the
+/// items are resolved under (fn 0x537E320: byte +0x184 of the first body entry, or 2 when there is none) and
+/// the number of equipped item instances at +0x160. None: no such component.
+pub(super) unsafe fn ped_cloth(ped: usize) -> Option<(u32, u8, u32)> {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x050A_16E0);
+    let ok = *OK.get_or_init(|| {
+        let mut a = [0u8; 14];
+        super::mem::read_into(at, &mut a) && a == [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x34]
+    });
+    if !ok {
+        return None;
+    }
+    let comp = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped));
+    if !super::mem::ptr_ok(comp) {
+        return None;
+    }
+    let bodies = super::mem::read::<u32>(comp + 0x154);
+    let list = super::mem::read::<usize>(comp + 0x158);
+    let kind = if bodies != 0 && super::mem::ptr_ok(list) {
+        Some(super::mem::read::<usize>(list)).filter(|p| super::mem::ptr_ok(*p)).map_or(0xff, |p| super::mem::read::<u8>(p + 0x184))
+    } else {
+        2
+    };
+    Some((bodies, kind, super::mem::read::<u32>(comp + 0x160)))
+}
 /// The component of the ped `ped_task_list` was last asked about (0: it has none).
 static PED_TASK_COMP: AtomicU64 = AtomicU64::new(0);
 /// Whether a ped has the component the title's task queries read (its component 0x46). c93-36: the title's
@@ -5097,6 +5237,11 @@ const N_TASK_VEHICLE_DRIVE_WANDER: u64 = 0x62CC_82FF_B7FE_BD6A;
 /// The driving style the series' ambient traffic has used for "normal" (stops for lights, cars and peds).
 const DRIVE_STYLE_NORMAL: u32 = 786_603;
 pub(super) static HANDOVERS: AtomicU64 = AtomicU64::new(0);
+/// A118: how long after we stop hosting our own NPCs and cars are kept for matching against the new host's.
+const CLAIM_MS: u64 = 4000;
+pub(super) static HANDBACKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static PEDS_CLAIMED: AtomicU64 = AtomicU64::new(0);
+pub(super) static CARS_CLAIMED: AtomicU64 = AtomicU64::new(0);
 pub(super) static HANDED_REMOVED: AtomicU64 = AtomicU64::new(0);
 pub(super) static HANDOVER_NOTE: Mutex<String> = Mutex::new(String::new());
 /// A118: keep the copies when this game becomes the host of its area; `REVIVED_HANDOVER=0` turns it off (the

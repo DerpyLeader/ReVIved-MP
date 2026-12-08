@@ -289,6 +289,11 @@ impl Server {
                     // B121: a player's wanted level changes a few times a minute; WANTED_RATE caps a looping client.
                     if self.players.get_mut(&id).is_some_and(|p| p.wanted.take(now_us, WANTED_RATE, WANTED_BURST)) {
                         self.broadcast(Event::Wanted { id, level: level.min(6) }, Some(id));
+                        // A116: a wanted player hosts its area (see Ambient::set_wanted).
+                        if self.cfg.ambient {
+                            let changed = self.ambient.set_wanted(id, level.min(6));
+                            self.tell_sources(&changed);
+                        }
                     } else {
                         self.combat.wanted_dropped += 1;
                     }
