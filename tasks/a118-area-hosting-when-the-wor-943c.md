@@ -39,3 +39,9 @@ HANDOFF (Agent A, 2026-12-07)
 
 - 2026-12-08 (Agent A): the server's entity store is keyed by (kind, key) since c971: a ped and a vehicle of
   one host can share a key (separate id spaces in the title; seen in c93-47), and one overwrote the other.
+- 2026-12-08 08:40 local (Agent A, 0.0.65 c983-c985, jobs c93-60..62): hand-back. Most of the old host's
+  pedestrians are in the title's simplified form (no task component) and cannot be claimed; they are now
+  paired with the new host's and replaced on their spot once the copy is dressed (`amb_swap`, swap tick in
+  ambient_peds_tick). 54 of 60 kept or swapped (was 6). Top bar shows the area (session_bar, Main.hx).
+  HANDOFF: next = the same for vehicles (only 0-2 claimed), measure a host returning to a kept area, a third
+  player during a change; the `area` test line prints claim_miss[...] and swap[...].

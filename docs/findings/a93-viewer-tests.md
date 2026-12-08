@@ -668,3 +668,27 @@ Release check, same script as c93-58; ran to the end (`live_end`).
 - Release ZIP: `Downloads\revived\release-0.0.64\ReVIved-0.0.64-Multiplayer-Windows.zip`, sha256
   `62dd4f729141e37321af1df08c84691f6a415dc0b6fd13cd65a75700f5075f48` (verified on the PC); client DLL
   `5dd44a31…e39d`, server `6bd50f59…69f3`.
+
+## c93-60 / c93-61 / c93-62 (0.0.65 c983-c985, 2026-12-08 08:20-08:40 local): the area changes hands; top bar
+
+Game 2 (follower) gets wanted level 3 and becomes the host; game 1 stops hosting with about 60 pedestrians.
+- **Why only 6 of 60 were kept (c93-54):** not distance. c93-60: 46 of 63 tries failed on the component
+  check; c93-61: 47 of about 60 of game 1's pedestrians lack the task component (fn 0x4DA10F0) and the
+  components of fn 0x4FA1860 and fn 0x4EF6280 — the title keeps pedestrians away from the camera in a
+  simplified form. They cannot be driven as copies, and SET_ENTITY_AS_MISSION_ENTITY does not change that
+  (`made_fit=0`). 5-9 were full peds and were kept.
+- **c985 pairs each simplified ped with the new host's ped** (same model, within 8 m), keeps it standing in
+  until the copy made for it is dressed (hidden meanwhile), then puts the copy on its spot and heading and
+  removes the ped in the same tick. c93-62: **7 kept, 47 swapped on the spot, 5 pairs ended otherwise, 1-3
+  without a match** — 54 of 60. Pairs open: 38 one second after the swap, 6 after three seconds.
+  Pedestrians on foot within 100 m: 64 before, 64 three seconds after (c93-54: 62 -> 99 -> 60 over 20 s; the
+  94 counted at one second here includes the hidden copies). The copies wore their originals' outfits (57
+  of 58 exact), so a swapped pedestrian looks the same.
+- **Top bar:** a fourth part shows the area: green disc and "Your area" on the player who hosts, blue ring
+  and "<name>'s area" on a follower (screenshots of both games after the swap: game 2 "Your area", game 1
+  "viewer's area"). The movie (tags.gfx) was rebuilt from Main.hx.
+- c93-62 ran to the end (`live_end`). Release ZIP `Downloads\revived\release-0.0.65\`, sha256
+  `4f754aa351a5181c3b4472f896ed1eb61b9860aace25930f4ab3346506d7390a`; client DLL `c70c16bb…968d`, server
+  `86bba648…edde`.
+- Not covered: cars in the same situation (2 claimed), the other direction measured separately (a host
+  returning to an area another player kept), three players.

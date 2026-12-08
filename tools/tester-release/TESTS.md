@@ -1,4 +1,4 @@
-# ReVIved 0.0.64 multi-player tests
+# ReVIved 0.0.65 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -72,6 +72,14 @@ player keeps the pedestrians and cars around him and runs them on his own PC fro
    you got 2-3 stars and were arrested). Known limit: while the player you follow is wanted you cannot
    become wanted yourself.
 5. The joiner gets the wanted level instead: do the police come for the joiner now?
+
+## T4e. Area hand-over and the top bar (new in 0.0.65)
+1. Look at the top bar: the last part says "Your area" (green disc) or "<name>'s area" (blue ring). Does it
+   match on every PC (exactly one player per area has "Your area")?
+2. Stand together. A **joiner** gets a wanted level: the joiner's bar must switch to "Your area" and the
+   others' to "<joiner>'s area". Watch the pedestrians around you at that moment: do any vanish, pop, jump
+   or change clothes? Machine result: 54 of 60 stayed or were replaced on their spot by an identical copy.
+3. The wanted level ends, or that player drives away: the same again in the other direction.
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?
