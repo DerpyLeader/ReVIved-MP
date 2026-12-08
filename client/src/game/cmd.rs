@@ -443,7 +443,7 @@ impl World {
                     let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
                     top.sort_by(|x, y| y.1.cmp(&x.1));
                     if let Some((_, w)) = worst {
-                        self.cmd.log.push(format!("outfit_sample: label={} adds_refused={} {w}", a.unwrap_or("-"), OUTFIT_ADD_REFUSED.load(Relaxed)));
+                        self.cmd.log.push(format!("outfit_sample: label={} filled={} adds_refused={} {w}", a.unwrap_or("-"), OUTFITS_FILLED.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed)));
                     }
                     let outfit_line = format!("outfits[compared={cmp} exact={exact} not_yet_dressed={undressed} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host} missing_top=[{}]]", top.iter().take(6).map(|(h, n)| format!("{h:08x}x{n}")).collect::<Vec<_>>().join(" "));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };

@@ -420,9 +420,15 @@ impl Actor {
                 return;
             }
             self.outfit = Some((h, Instant::now()));
-            for [hash, variant] in items {
-                if !cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1).bool() {
-                    OUTFIT_ADD_REFUSED.fetch_add(1, Relaxed);
+            // A115: the list goes into the outfit as it is, the way the title's capture of a ped fills one.
+            // The script command OUTFIT_ADD_ITEM refuses every item that has an owner-specific variant entry
+            // unless that owner is on a short list the title keeps for its two lead characters (fn 0x1D8E120:
+            // c93-48 counted 324 refusals; a copy got 13 of its original's 33 items).
+            if !outfit_fill(h, items) {
+                for [hash, variant] in items {
+                    if !cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1).bool() {
+                        OUTFIT_ADD_REFUSED.fetch_add(1, Relaxed);
+                    }
                 }
             }
             if !engine::outfit_request(h) {
@@ -2672,6 +2678,10 @@ impl World {
                 let hd = Handle(unsafe { engine::script_handle(*p) });
                 let ask = |n: Option<usize>| n.is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(hd), 1).bool() });
                 let down_here = unsafe { engine::death_state(*p) } == g::death_state::DOWNED || ask(n_writhe) || ask(n_ragdoll);
+                // What the host is told: the title's own "downed" state or writhing. A copy that only went
+                // limp for a moment (bumped by a car copy, put on a spot) is not a reason to knock the
+                // original out for 20 s: in c93-48 that happened to a police officer walking up to the host.
+                let down_to_report = unsafe { engine::death_state(*p) } == g::death_state::DOWNED || ask(n_writhe);
                 let host_down = ped_act(e).flags & act::DOWN != 0;
                 let ours = ko_at.get(&e.key).copied();
                 if host_down {
@@ -2706,7 +2716,7 @@ impl World {
                         Some(_) => {}
                         // It went down here: tell the host (once per copy).
                         None => {
-                            if a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) && down_sent.insert(e.key) {
+                            if down_to_report && a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) && down_sent.insert(e.key) {
                                 if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
                                     q.push((e.key, 2));
                                 }
@@ -4972,6 +4982,64 @@ pub(super) struct NpcCombat {
     shot_at: Option<Instant>,
     sent: Option<((u32, u8, u8, u8), Instant)>,
 }
+/// A115: writes `items` into outfit `h` directly: the pool entry keeps `u32 capacity` at +0x48, `u32 count`
+/// at +0x4C and a pointer to `[hash, variant]` pairs at +0x50; the title's own append (fn 0x1D8E120 from
+/// 0x1D8E276) grows the array with its allocator (fn 0x4D9C140(4, bytes)), copies, frees the old one (fn
+/// 0x4D9C130) and writes the pair. Done here under the outfit pool's lock, with those two functions, after
+/// checking the title's bytes at both call sites. False (nothing written) if anything doesn't match.
+unsafe fn outfit_fill(h: u32, items: &[[u32; 2]]) -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    static ON: OnceLock<bool> = OnceLock::new();
+    let (grow_at, free_at) = (viper_rt::link::game_addr(0x01D8_E276), viper_rt::link::game_addr(0x01D8_E2B6));
+    let ok = *OK.get_or_init(|| {
+        let (mut a, mut b) = ([0u8; 27], [0u8; 5]);
+        super::mem::read_into(grow_at, &mut a)
+            && a == [0x8b, 0x47, 0x4c, 0x8d, 0x68, 0x01, 0x39, 0x6f, 0x48, 0x73, 0x49, 0x89, 0xea, 0xb9, 0x04, 0x00, 0x00, 0x00, 0x48, 0xc1, 0xe2, 0x03, 0xe8, 0xaf, 0xde, 0x00, 0x03]
+            && super::mem::read_into(free_at, &mut b)
+            && b == [0xe8, 0x75, 0xde, 0x00, 0x03]
+    });
+    if !ok || items.is_empty() || items.len() > 255 || !*ON.get_or_init(|| std::env::var("REVIVED_OUTFIT_FILL").map_or(true, |v| v != "0")) {
+        return false;
+    }
+    let alloc: extern "C" fn(u32, usize) -> usize = core::mem::transmute(viper_rt::link::game_addr(0x04D9_C140));
+    let free: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(0x04D9_C130));
+    let lock = viper_rt::link::game_addr(g::OUTFIT_LOCK);
+    let enter: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_ENTER.rva));
+    let leave: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_LEAVE.rva));
+    let lookup: extern "C" fn(u32) -> usize = core::mem::transmute(viper_rt::link::game_addr(g::OUTFIT_LOOKUP.rva));
+    enter(lock);
+    let e = lookup(h);
+    let mut done = false;
+    if super::mem::ptr_ok(e) {
+        let n = items.len() as u32;
+        let mut buf = super::mem::read::<usize>(e + 0x50);
+        if super::mem::read::<u32>(e + 0x48) < n || !super::mem::ptr_ok(buf) {
+            let new = alloc(4, items.len() * 8);
+            if super::mem::ptr_ok(new) {
+                core::ptr::write_unaligned((e + 0x50) as *mut usize, new);
+                core::ptr::write_unaligned((e + 0x48) as *mut u32, n);
+                if super::mem::ptr_ok(buf) {
+                    free(buf);
+                }
+                buf = new;
+            } else {
+                buf = 0;
+            }
+        }
+        if buf != 0 {
+            for (i, [hash, variant]) in items.iter().enumerate() {
+                core::ptr::write_unaligned((buf + 8 * i) as *mut u32, *hash);
+                core::ptr::write_unaligned((buf + 8 * i + 4) as *mut u32, *variant);
+            }
+            core::ptr::write_unaligned((e + 0x4C) as *mut u32, n);
+            OUTFITS_FILLED.fetch_add(1, Relaxed);
+            done = true;
+        }
+    }
+    leave(lock);
+    done
+}
+pub(super) static OUTFITS_FILLED: AtomicU64 = AtomicU64::new(0);
 /// A115: OUTFIT_ADD_ITEM calls that returned false while building a copy's outfit.
 pub(super) static OUTFIT_ADD_REFUSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SCARED_BY_AIM: AtomicU64 = AtomicU64::new(0);
