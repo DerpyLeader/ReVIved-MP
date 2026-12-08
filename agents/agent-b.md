@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (finished b112-bot-aiming-flag-while-sho-ffaf)
-touching:
-updated: 2026-12-08T00:43:18Z
+task: b109-bot-vanish-at-s-stop-send-4bf0
+doing: B109 bot --vanish-at / --return-after
+touching: bot/src/main.rs tasks/b109-bot-vanish-at-s-stop-send-4bf0.md
+updated: 2026-12-08T00:43:34Z
