@@ -692,3 +692,26 @@ Game 2 (follower) gets wanted level 3 and becomes the host; game 1 stops hosting
   `86bba648…edde`.
 - Not covered: cars in the same situation (2 claimed), the other direction measured separately (a host
   returning to an area another player kept), three players.
+
+## c93-64 .. c93-67 (0.0.68, c986-c989, 2026-12-08 13:55-14:25 local): a follower's hits on NPC copies (A119)
+
+The tester: a client shoots an NPC it sees; on the host that NPC stands a little to the side and is never hit.
+- c93-64 (health set directly on the host): the host applied 2 of 17 reported hits. **Most of the host's
+  pedestrians have no health component** (it is made when the ped is first damaged: ped #00a9 read "no
+  health" on its first hit and 120 on the next). The same gap stopped kills on such peds.
+- From c987 the host always fires a bullet with the reported damage into the original, from 1 m on the
+  shooter's side, owned by the nearest armed remote body; a kill on a ped without health is a deadly bullet,
+  once a second until it is dying.
+- c93-65 (simulated damage 20/30/40/250): 4 sent, 4 received, 4 bullets; both hits whose health could be
+  read landed by the bullet (none had to be set).
+- c93-66 (game 2 fires a real bullet of its own into its nearest copy, 6 times): found by the copy's health
+  drop (6 reports); host by t+4 s: 4 received, 4 bullets, 3 landed (health dropped or the ped died), 1 on a
+  ped without health (not checkable).
+- c93-67 (release build c989, floor 0.0.68): 4 received, 4 bullets, 2 landed, 2 without health; ran to the end.
+- The title's damage record (HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY) never said yes (`by_damage_record=0`), on
+  either side: unused in practice.
+- Not shown by these runs: a hit that does not change the copy's health (a copy without a health component
+  that the title does not give one on that hit); which player the ped turns on with two shooters.
+- Versions: 0.0.66 and 0.0.67 were used by A121 (split screen) in a parallel session; this is 0.0.68.
+  ZIP `Downloads\revived\release-0.0.68\`, sha256 `da76d3ad564c7986eab80b88a53b321dc09a9804cfcbedaf14f7a020d4fe7a8b`
+  (with the launcher).
