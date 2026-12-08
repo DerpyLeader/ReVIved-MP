@@ -24,3 +24,5 @@ Requested by ChoccyMilk (2026-12-08, in chat): Play gets 'Launch with no mods' (
     server, presets), every file SHA-256 checked against SHA256SUMS.txt.
   - Not yet run on the PC: split screen and the pad filter (the tester is at the PC trying the launcher).
     Look for "controllers: only Controller N ..." / "controllers: none ..." in the session's client logs.
+
+- 2026-12-08 (Agent A): first split-screen tries on the PC (sessions 20261208-121838 and -122214): pad filter worked (none / Controller 1 logged). Try 1 joined 127.0.0.1 as #1 and #2, but game 2 sat at its title screen (frontend 1) until closed. Try 2 went to Host bind 25.1.2.3 (stale server from try 1 on 127.0.0.1): no reply. Fixed in 0cb24f5 (0.0.67 auto-continue A on a controller game until in the world; launcher 2.1.1 uses the running server's real address, stops split's own server after). Both games ran ~10-18 fps together. On the PC: release-0.0.67, SHA-256 checked.
