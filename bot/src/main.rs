@@ -12,6 +12,9 @@
 //! `--ambient-host N` (B99): offers to host ambient sync and, once the server picks it, reports N fake
 //! cars circling 20-140 m around it at 5 Hz. Every bot logs the ambient host and how many ambient
 //! entities it received (needs a server with `ambient = true` / `--ambient`).
+//! `--ambient-models HEX,HEX,...` (B118) gives the fake cars real vehicle models, cycled by key (default 0, which
+//! a real game can't spawn). `--ambient-swap-every S` makes key 0 a different car every S seconds: the next model
+//! in the list, on the opposite side of its ring, as when the host's game reuses a handle (A106).
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
 //! its heading every S seconds (Event::Shot from head height, slightly downward).
 //! `--hit-target NAME_OR_ID` (B108/A79): reports a hit on that player every `--hit-every S` seconds (default 1)
@@ -49,7 +52,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -74,6 +77,9 @@ struct Args {
     hit: Option<(String, f64, u16)>,
     colours: Option<[u8; 4]>,
     ambient_host: u16,
+    /// B118: models for the fake cars (cycled by key), and key 0's swap period in seconds.
+    ambient_models: Vec<u32>,
+    ambient_swap_every: Option<f64>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -142,6 +148,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut hit_target, mut hit_every, mut hit_damage) = (None, 1.0f64, 25u16);
     let mut colours = None;
     let mut ambient_host = 0u16;
+    let (mut ambient_models, mut ambient_swap_every) = (Vec::new(), None);
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -181,6 +188,14 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--hit-damage" => hit_damage = v.parse().map_err(|_| format!("--hit-damage: {v:?} is not 0-65535"))?,
             "--vehicle-colours" => colours = Some(parse_colours(&v)?),
             "--ambient-host" => ambient_host = v.parse().map_err(|_| format!("--ambient-host: {v:?} is not a count"))?,
+            "--ambient-models" => {
+                for m in v.split(',').filter(|x| !x.trim().is_empty()) {
+                    ambient_models.push(u32::from_str_radix(m.trim().trim_start_matches("0x"), 16).map_err(|_| format!("--ambient-models: {m:?} is not hex"))?);
+                }
+            }
+            "--ambient-swap-every" => {
+                ambient_swap_every = Some(v.parse::<f64>().map_err(|_| format!("--ambient-swap-every: {v:?} is not a number"))?.max(0.2))
+            }
             "--outfit" => {
                 for item in v.split(',').filter(|x| !x.trim().is_empty()) {
                     let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
@@ -220,23 +235,29 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
 }
 
-/// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s.
-fn fake_traffic(centre: [f64; 3], n: u16, t: f64) -> Vec<revived_net::proto::AmbientEntity> {
+/// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s. B118: models
+/// cycled by key from `models` (0 if empty); with `swap_every`, key 0 becomes another car every so many seconds.
+fn fake_traffic(centre: [f64; 3], n: u16, t: f64, models: &[u32], swap_every: Option<f64>) -> Vec<revived_net::proto::AmbientEntity> {
     use revived_net::proto::{ambient_flags, AmbientEntity, AmbientKind};
     (0..n)
         .map(|i| {
             let r = 20.0 + (i % 7) as f64 * 20.0;
             let speed = 8.0 + (i % 8) as f64;
-            let a = i as f64 * 2.399 + t * speed / r;
+            let swaps = match swap_every {
+                Some(s) if i == 0 => (t / s).floor() as usize,
+                _ => 0,
+            };
+            let model = if models.is_empty() { 0 } else { models[(i as usize + swaps) % models.len()] };
+            let a = i as f64 * 2.399 + t * speed / r + swaps as f64 * std::f64::consts::PI;
             let (sa, ca) = a.sin_cos();
             let h = (a + std::f64::consts::FRAC_PI_2) as f32;
             AmbientEntity {
                 key: i,
                 kind: AmbientKind::Vehicle,
-                model: 0,
+                model,
                 pos: [centre[0] + r * ca, centre[1] + r * sa, centre[2]],
                 rot: [0.0, 0.0, (h / 2.0).sin(), (h / 2.0).cos()],
                 vel: [(-sa * speed) as f32, (ca * speed) as f32, 0.0],
@@ -607,7 +628,7 @@ fn main() -> ExitCode {
                 }
                 if args.ambient_host > 0 && ambient_host != 0 && Some(ambient_host) == link.player_id() && t >= next_ambient {
                     next_ambient = t + 200_000;
-                    let cars = fake_traffic(state.pos, args.ambient_host, (t - j) as f64 / 1e6);
+                    let cars = fake_traffic(state.pos, args.ambient_host, (t - j) as f64 / 1e6, &args.ambient_models, args.ambient_swap_every);
                     ambient_sent += cars.len() as u64;
                     for p in link.send_ambient(&cars, t) {
                         xmit!(p);
@@ -778,5 +799,18 @@ mod tests {
         assert_eq!(a(&["--vehicle-colours", "12, 0,111,156"]).unwrap().colours, Some([12, 0, 111, 156]));
         assert!(a(&["--vehicle-colours", "1,2,3"]).is_err());
         assert!(a(&["--vehicle-colours", "1,2,3,256"]).is_err());
+    }
+
+    #[test]
+    fn fake_traffic_models_cycle_and_key_0_swaps() {
+        let models = [0xA, 0xB, 0xC];
+        let at = |t: f64| fake_traffic([0.0; 3], 4, t, &models, Some(2.0));
+        let (a, b) = (at(1.9), at(2.1));
+        assert_eq!(a.iter().map(|e| e.model).collect::<Vec<_>>(), vec![0xA, 0xB, 0xC, 0xA]);
+        assert_eq!((b[0].key, b[0].model), (0, 0xB), "key 0 is now another model");
+        let d = ((a[0].pos[0] - b[0].pos[0]).powi(2) + (a[0].pos[1] - b[0].pos[1]).powi(2)).sqrt();
+        assert!(d > 30.0, "and somewhere else on its ring: {d}");
+        assert_eq!(b[1].model, 0xB, "other keys keep theirs");
+        assert!(fake_traffic([0.0; 3], 2, 5.0, &[], None).iter().all(|e| e.model == 0));
     }
 }
