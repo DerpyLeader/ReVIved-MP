@@ -481,3 +481,19 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   reported it "down", the host knocked the real officer out for 20 s. Now only the title's downed state or
   writhing is reported.
 - Peds on foot within 100 m: host 62-66, game 2 40-52 with the 40-copy cap; cap raised to 60 in c973.
+
+## c93-50 (0.0.63 c973, 2026-12-08 00:10)
+
+- Peds on foot within 100 m: host 59, game 2 49-55 (40-46 with the old cap and the key collisions).
+- Vehicle parts: 55 of 59 copies exactly as the host's (the other 4 lack 1 part each).
+- Police: the 10 officers on foot around the host (6-16 m) have **no health component** either, so the check
+  that was meant to skip far, simplified peds also skipped them; weapon and target were not read. c974 reads
+  them (the target native needs the task component only, the shooting native checks its own).
+- The host heard game 2's wanted level and sent officers after game 2's body 23 times (once per officer and
+  20 s). Not known whether they then attacked it.
+- With wanted level 4 and standing still the host was arrested at about t=135 and put at the police station
+  320 m away; game 2 took the area over, police included: there the reader found **2 armed officers** (weapon
+  298d4e30), so the weapon reader works on police.
+- On game 2's screen the host's car lay on its side at t=130; not checked against the host's screen (the
+  host showed the arrest).
+- Both games ran to the end.
