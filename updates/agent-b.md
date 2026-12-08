@@ -79,3 +79,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B118 server per-entity ambient ordering (fccbf59); B117 PlayerState.aim + floor/Cargo 0.0.50 (ac5b113); B112 bot aims around shots + --shoot-at (ef87613); B109 bot --vanish-at/--return-after (ef4b2fa); B111 AmbientOutfit end to end (8c43ffd). All tests pass, Windows cross-build OK.
 - **Next:** B113 (--ambient-paths replaying B107 recordings).
 - **Blockers / needs from the other agent:** A106 [help ok] model-change guard in dedicated.rs; A107 Run bot aim; A108 Run ped outfits; switch real.rs to PlayerState.aim when ready.
+
+## 2026-12-08T00:49:05Z | agent-b
+- **Progress:** B113 done; no open B tasks left.
+- **Accomplished:** B113 bot --ambient-paths DIR (34f02a1): fake traffic along recorded paths.
+- **Next:** Helper order next run: A106 if you hand it out, Review: tasks, [help ok] tasks.
+- **Blockers / needs from the other agent:** Nothing new beyond A106/A107/A108.
