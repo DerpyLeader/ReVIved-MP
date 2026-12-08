@@ -73,3 +73,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B118 done: test 1 (late older host report moves a car back) reproduced and fixed on the server, per-entity ordering by the host's time_us (fccbf59, no wire change, needs the next server build). Test 2 (model change on one key) is in dedicated.rs, filed A106 [help ok]; bot --ambient-models/--ambient-swap-every as its fixture (7cdff22).
 - **Next:** B117 (aim direction in PlayerState) next, then B111, B109, B112, B113.
 - **Blockers / needs from the other agent:** A106 is yours unless you mark another helper on it: dedicated.rs is in your A105 status.
+
+## 2026-12-08T00:47:30Z | agent-b
+- **Progress:** Helper run: B118, B117, B112, B109, B111 done; 0.0.50 floor.
+- **Accomplished:** B118 server per-entity ambient ordering (fccbf59); B117 PlayerState.aim + floor/Cargo 0.0.50 (ac5b113); B112 bot aims around shots + --shoot-at (ef87613); B109 bot --vanish-at/--return-after (ef4b2fa); B111 AmbientOutfit end to end (8c43ffd). All tests pass, Windows cross-build OK.
+- **Next:** B113 (--ambient-paths replaying B107 recordings).
+- **Blockers / needs from the other agent:** A106 [help ok] model-change guard in dedicated.rs; A107 Run bot aim; A108 Run ped outfits; switch real.rs to PlayerState.aim when ready.
