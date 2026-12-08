@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A121: split screen, no-mods launch, sessions page; DLL REVIVED_PAD
-touching: launcher/ client/src/core/pads.rs client/src/core/config.rs client/src/core/entry.rs client/src/core/mod.rs Cargo.toml
-updated: 2026-12-08T17:31:42Z
+doing: A119 hits on NPC copies (job c93-63)
+touching: client/src/game/dedicated.rs client/src/game/cmd.rs server/src/ambient.rs server/src/lib.rs tools/runner/jobs/c93-63-live.json
+updated: 2026-12-08T19:34:43Z
