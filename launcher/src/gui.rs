@@ -512,6 +512,32 @@ fn pick_zip() -> Option<PathBuf> {
 fn pick_zip() -> Option<PathBuf> {
     None
 }
+/// Opens a web page in the default browser (eframe doesn't open links itself).
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = url;
+}
+
+/// A link in the accent colour, underlined on hover; shows the address as a tooltip.
+fn link(ui: &mut Ui, label: &str, url: &str) {
+    let resp = ui.add(egui::Label::new(text(label, 15.0, ACCENT_TEXT)).sense(Sense::click()));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
+    if resp.hovered() {
+        let r = resp.rect;
+        ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, ACCENT_TEXT));
+    }
+    if resp.clicked() {
+        open_url(url);
+    }
+}
+
+const RADMIN_URL: &str = "https://www.radmin-vpn.com/";
+const HAMACHI_URL: &str = "https://vpn.net/";
+
 fn open_folder(p: &Path) {
     #[cfg(windows)]
     {
@@ -783,6 +809,13 @@ impl App {
             14.5,
             MUTED,
         ));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text("No shared VPN yet? Everyone installs the same one:", 14.5, MUTED));
+            link(ui, "Radmin VPN", RADMIN_URL);
+            ui.label(text("or", 14.5, MUTED));
+            link(ui, "Hamachi", HAMACHI_URL);
+            ui.label(text("(more on the About page).", 14.5, MUTED));
+        });
         let running = self.server.is_some();
         section(ui, "Session", "Written to server\\revived-server.toml beside revived-server.exe when you start.");
         card(ui, |ui| {
@@ -1116,6 +1149,28 @@ impl App {
                         ui.label(text("Free software, GPL-3.0-or-later. github.com/DerpyLeader/ReVIved-multiplayer", 13.5, MUTED));
                     });
                 });
+            });
+            section(
+                ui,
+                "Playing over the internet",
+                "No port forwarding needed: every player joins the same free virtual network, then the host's address on it works like a home-network one.",
+            );
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    link(ui, "Radmin VPN", RADMIN_URL);
+                    ui.label(text("· free, no account needed. Its addresses start with 26.", 14.5, MUTED));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    link(ui, "LogMeIn Hamachi", HAMACHI_URL);
+                    ui.label(text("· free for up to 5 computers per network. Its addresses start with 25.", 14.5, MUTED));
+                });
+                ui.add_space(8.0);
+                ui.label(text(
+                    "Everyone uses the same one. The host creates a network with a name and password and shares them privately; the others join it. In Windows, set the VPN's network to Private so the game's traffic gets through.",
+                    13.5,
+                    MUTED,
+                ));
             });
             section(ui, "Credits", "");
             card(ui, |ui| {
