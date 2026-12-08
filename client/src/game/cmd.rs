@@ -624,10 +624,10 @@ impl World {
                 "hits" => {
                     // hits LABEL: the A119 counters on this game.
                     self.cmd.log.push(format!(
-                        "hits: label={} sent={} | host: in={} bullets={} landed={} forced={} dropped_no_health={} last=[{}]",
+                        "hits: label={} sent={} by_damage_record={} | host: in={} bullets={} health_checked_landed={} health_set={} no_health_bullet_only={} of_those_recorded_as_damage={} last=[{}]",
                         a.unwrap_or("-"),
-                        NPC_HITS_SENT.load(Relaxed), NPC_HITS_IN.load(Relaxed), NPC_HITS_BULLET.load(Relaxed), NPC_HITS_LANDED.load(Relaxed),
-                        NPC_HITS_FORCED.load(Relaxed), NPC_HITS_DROPPED.load(Relaxed), NPC_HIT_LAST.lock().map(|s| s.clone()).unwrap_or_default()
+                        NPC_HITS_SENT.load(Relaxed), NPC_HITS_BY_RECORD.load(Relaxed), NPC_HITS_IN.load(Relaxed), NPC_HITS_BULLET.load(Relaxed), NPC_HITS_LANDED.load(Relaxed),
+                        NPC_HITS_FORCED.load(Relaxed), NPC_HITS_DROPPED.load(Relaxed), NPC_HITS_RECORDED.load(Relaxed), NPC_HIT_LAST.lock().map(|s| s.clone()).unwrap_or_default()
                     ));
                     "1 line".into()
                 }

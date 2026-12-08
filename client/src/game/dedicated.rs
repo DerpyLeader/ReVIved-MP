@@ -669,6 +669,7 @@ struct World {
     amb_kill_wait: Vec<(u16, u8, Instant)>,
     /// A119 (host): hits applied and to be checked: key, health before, damage, when.
     amb_hit_check: Vec<(u16, f32, f32, Instant)>,
+    amb_kill_shot: BTreeMap<u16, Instant>,
     /// A119 (follower): per copy, its health as last read, and damage we did not yet report (with since when).
     amb_copy_health: BTreeMap<u16, f32>,
     amb_copy_hurt: BTreeMap<u16, (f32, Instant)>,
@@ -2491,11 +2492,17 @@ impl World {
                     if how >= 0x80 {
                         // A119: a hit, not a death: handled below (a ped without health yet is left out;
                         // the copy's death, if it comes, is reported on its own).
-                        if ped_has_health(ptr) {
-                            hits_in.push((key, ptr, f32::from(how & 0x7f) * 2.0));
-                        } else {
-                            NPC_HITS_DROPPED.fetch_add(1, Relaxed);
+                        hits_in.push((key, ptr, f32::from(how & 0x7f) * 2.0));
+                        continue;
+                    }
+                    // c93-64: a ped without the health component (most of them) cannot be set to 0; it gets
+                    // a deadly bullet instead, once a second until it is dying.
+                    if how == 1 && !ped_has_health(ptr) && since.elapsed() < Duration::from_secs(30) {
+                        if self.amb_kill_shot.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                            self.amb_kill_shot.insert(key, Instant::now());
+                            hits_in.push((key, ptr, 1000.0));
                         }
+                        self.amb_kill_wait.push((key, how, since));
                         continue;
                     }
                     if !(if how == 2 { ped_has_tasks(ptr) } else { ped_has_health(ptr) }) {
@@ -2533,7 +2540,8 @@ impl World {
                 // SAFETY: a live pool ped with a health component (checked where the hit was read).
                 unsafe {
                     let at = engine::position(ptr);
-                    let (before, _) = engine::health_and_max(ptr);
+                    let has_health = ped_has_health(ptr);
+                    let before = if has_health { engine::health_and_max(ptr).0 } else { -1.0 };
                     // The shooter: the armed remote body nearest to the ped (the report names no player).
                     let shooter = self
                         .actors
@@ -2567,8 +2575,23 @@ impl World {
                 let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == key).map(|(_, p)| *p) else { continue };
                 // SAFETY: a live pool ped; health is only written with its component present.
                 unsafe {
-                    if engine::death_state(ptr) >= g::death_state::DYING || !ped_has_health(ptr) {
+                    if engine::death_state(ptr) >= g::death_state::DYING {
                         NPC_HITS_LANDED.fetch_add(1, Relaxed);
+                        continue;
+                    }
+                    if before < 0.0 || !ped_has_health(ptr) {
+                        // No health to read: the title's damage record says whether a remote body's bullet
+                        // reached it.
+                        NPC_HITS_DROPPED.fetch_add(1, Relaxed);
+                        if let (Some(nh), true) = (self.native(N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY), ped_comp(4, ptr)) {
+                            let hp = Handle(engine::script_handle(ptr));
+                            let by = self.actors.values().filter(|b| b.live() && ped_comp(4, b.ptr)).any(|b| {
+                                cmd::invoke(nh, Args::new().handle(hp).handle(Handle(engine::script_handle(b.ptr))).bool(true).bool(false), 1).bool()
+                            });
+                            if by {
+                                NPC_HITS_RECORDED.fetch_add(1, Relaxed);
+                            }
+                        }
                         continue;
                     }
                     let (now_h, _) = engine::health_and_max(ptr);
@@ -2941,7 +2964,7 @@ impl World {
             .then(|| {
                 self.amb_peds
                     .iter()
-                    .filter(|(_, (a, e, _, _))| a.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { ped_has_health(a.ptr) && engine::ped_vehicle(a.ptr).is_none() })
+                    .filter(|(_, (a, e, _, _))| a.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { engine::ped_vehicle(a.ptr).is_none() })
                     .map(|(k, (a, _, _, _))| (unsafe { engine::position(a.ptr) }.distance(me_pos), *k))
                     .min_by(|x, y| x.0.total_cmp(&y.0))
                     .map(|(_, k)| k)
@@ -2951,6 +2974,8 @@ impl World {
             self.last_local_shot = Some(Instant::now());
         }
         let fired_lately = fired_lately || hurt_key.is_some();
+        let (n_dmg_by, n_dmg_clear) = (self.native(N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY), self.native(N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY));
+        let local_dmg_ok = unsafe { ped_comp(4, engine::local_ped()) };
         self.amb_copy_health.retain(|k, _| self.amb_peds.contains_key(k));
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let ptr = a.ptr;
@@ -2972,17 +2997,39 @@ impl World {
             // 200 ms, in steps of 2 points): the original takes it there even though it stands a little off
             // from where we see the copy.
             // SAFETY: a live ped of ours; health is read only with its component present.
-            if e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { ped_has_health(*p) } {
-                let (h, _) = unsafe { engine::health_and_max(*p) };
+            if e.flags & revived_proto::ambient_flags::DEAD == 0 {
+                // c93-64: most copies have no health component (the health read found 8 hits of 2 points
+                // in 12 shots). The title's own record is asked instead: "has this ped been damaged by
+                // that ped" for the local player, cleared after each yes. Each yes counts as 30 points
+                // unless the health read saw more.
+                let mut took = 0.0f32;
                 if hurt_test > 0.0 && hurt_key == Some(e.key) {
-                    unsafe { set_health(*p, (h - hurt_test).max(1.0)) };
+                    took = hurt_test;
                 }
-                let (h, _) = unsafe { engine::health_and_max(*p) };
-                if let Some(before) = self.amb_copy_health.insert(e.key, h) {
-                    if h < before - 0.5 && fired_lately {
-                        let acc = self.amb_copy_hurt.entry(e.key).or_insert((0.0, Instant::now()));
-                        acc.0 += before - h;
+                if fired_lately {
+                    if let (Some(nh), Some(nc), true) = (n_dmg_by, n_dmg_clear, unsafe { ped_comp(4, *p) } && local_dmg_ok) {
+                        // SAFETY: both peds have the component the query reads without a check.
+                        unsafe {
+                            let hp = Handle(engine::script_handle(*p));
+                            if cmd::invoke(nh, Args::new().handle(hp).handle(me_handle).bool(true).bool(false), 1).bool() {
+                                cmd::invoke(nc, Args::new().handle(hp), 0);
+                                took = took.max(30.0);
+                                NPC_HITS_BY_RECORD.fetch_add(1, Relaxed);
+                            }
+                        }
                     }
+                }
+                if unsafe { ped_has_health(*p) } {
+                    let (h, _) = unsafe { engine::health_and_max(*p) };
+                    if let Some(before) = self.amb_copy_health.insert(e.key, h) {
+                        if h < before - 0.5 && fired_lately {
+                            took = took.max(before - h);
+                        }
+                    }
+                }
+                if took > 0.0 {
+                    let acc = self.amb_copy_hurt.entry(e.key).or_insert((0.0, Instant::now()));
+                    acc.0 += took;
                 }
                 if self.amb_copy_hurt.get(&e.key).is_some_and(|(_, t)| t.elapsed() >= Duration::from_millis(200)) {
                     if let Some((dmg, _)) = self.amb_copy_hurt.remove(&e.key) {
@@ -4123,7 +4170,7 @@ let full = ped_has_health(ped);
                 if !ped_has_tasks(ptr) {
                     CLAIM_LACKS[0].fetch_add(1, Relaxed);
                 }
-                for i in 0..PED_COMPS.len() {
+                for i in 0..4 {
                     if !ped_comp(i, ptr) {
                         CLAIM_LACKS[i + 1].fetch_add(1, Relaxed);
                     }
@@ -5749,9 +5796,10 @@ pub(super) unsafe fn ped_has_writhe(ped: usize) -> bool {
 /// 14 bytes before the first call): [0] fn 0x4FA1860, the writhe query's; [1] fn 0x4E371C0 and [2] fn
 /// 0x4EF6280, read by the title's task-giving helper (fn 0x1A5F680, the first unchecked at 0x1A5F984); [3] fn
 /// 0x4E59150, read unchecked by CLEAR_PED_TASKS_IMMEDIATELY's worker (fn 0x44CB70 at 0x44CBD8).
-const PED_COMPS: [(u32, u8); 4] = [(0x04FA_1860, 0x3A), (0x04E3_71C0, 0x34), (0x04EF_6280, 0x3A), (0x04E5_9150, 0x3A)];
-unsafe fn ped_comp(i: usize, ped: usize) -> bool {
-    static OK: [OnceLock<bool>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+/// [4] fn 0x4F03110: read unchecked by HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY's worker (fn 0x20844C0 at 0x20846A0).
+const PED_COMPS: [(u32, u8); 5] = [(0x04FA_1860, 0x3A), (0x04E3_71C0, 0x34), (0x04EF_6280, 0x3A), (0x04E5_9150, 0x3A), (0x04F0_3110, 0x23)];
+pub(super) unsafe fn ped_comp(i: usize, ped: usize) -> bool {
+    static OK: [OnceLock<bool>; 5] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
     let (rva, jne) = PED_COMPS[i];
     let at = viper_rt::link::game_addr(rva);
     let ok = *OK[i].get_or_init(|| {
@@ -5763,7 +5811,7 @@ unsafe fn ped_comp(i: usize, ped: usize) -> bool {
 /// A118: whether one of this game's own peds can be driven as a copy: it has every component the queries and
 /// tasks used on copies read (c93-53).
 pub(super) unsafe fn ped_claimable(ped: usize) -> bool {
-    ped_has_tasks(ped) && (0..PED_COMPS.len()).all(|i| ped_comp(i, ped))
+    ped_has_tasks(ped) && (0..4).all(|i| ped_comp(i, ped))
 }
 /// The component of the ped `ped_task_list` was last asked about (0: it has none).
 static PED_TASK_COMP: AtomicU64 = AtomicU64::new(0);
@@ -6034,6 +6082,13 @@ pub(super) static NPC_HITS_BULLET: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_HITS_LANDED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_HITS_FORCED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_HITS_DROPPED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_BY_RECORD: AtomicU64 = AtomicU64::new(0);
+/// A119 (host): of the hits on peds without health, those the title recorded as damage by a remote body.
+pub(super) static NPC_HITS_RECORDED: AtomicU64 = AtomicU64::new(0);
+/// HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(entity, by, bool, bool) -> bool (fn 0x3C0D1A0 -> 0x20844C0) and
+/// CLEAR_ENTITY_LAST_DAMAGE_ENTITY(entity) (fn 0x3C063A0), NativeDB 1794606036.
+const N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY: u64 = 0xEEBC_5379_8491_8413;
+const N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY: u64 = 0xB231_02F0_44E6_5382;
 pub(super) static NPC_HIT_LAST: Mutex<String> = Mutex::new(String::new());
 pub(super) static NPC_KOS_APPLIED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_DROPPED: AtomicU64 = AtomicU64::new(0);
