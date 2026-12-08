@@ -18,3 +18,5 @@
 /captures/
 # Exception (A85): the tester's own original icon pack ("ReVIved / Online play"), not game art.
 !client/src/overlay/nametags/icons/*.png
+# Exception (A120): the launcher's own neon palm logo, drawn for xVIce, not game art.
+!launcher/assets/*.png
