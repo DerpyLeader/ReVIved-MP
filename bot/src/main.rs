@@ -13,7 +13,10 @@
 //! cars circling 20-140 m around it at 5 Hz. Every bot logs the ambient host and how many ambient
 //! entities it received (needs a server with `ambient = true` / `--ambient`).
 //! `--ambient-models HEX,HEX,...` (B118) gives the fake cars real vehicle models, cycled by key (default 0, which
-//! a real game can't spawn). `--ambient-swap-every S` makes key 0 a different car every S seconds: the next model
+//! a real game can't spawn). `--ambient-paths DIR` (B113): the fake cars follow the path files in DIR instead
+//! (bot path format, e.g. B107's `revived-server --record` files from a drive), in world coordinates, looping:
+//! car i drives file i % F, started (i / F) * 7 s later, so N cars over F files spread along the same roads. A
+//! file's own vehicle model wins over --ambient-models. `--ambient-swap-every S` makes key 0 a different car every S seconds: the next model
 //! in the list, on the opposite side of its ring, as when the host's game reuses a handle (A106).
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
 //! its heading every S seconds (Event::Shot from head height, slightly downward). B112: it aims (flags::AIMING, the
@@ -56,7 +59,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S [--shoot-at NAME_OR_ID]] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S [--shoot-at NAME_OR_ID]] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S] [--ambient-paths DIR]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -89,6 +92,8 @@ struct Args {
     /// B118: models for the fake cars (cycled by key), and key 0's swap period in seconds.
     ambient_models: Vec<u32>,
     ambient_swap_every: Option<f64>,
+    /// B113: paths for the fake cars (empty = rings round the bot).
+    ambient_paths: Vec<Path>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -159,6 +164,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut colours = None;
     let mut ambient_host = 0u16;
     let (mut ambient_models, mut ambient_swap_every) = (Vec::new(), None);
+    let mut ambient_paths = Vec::new();
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -204,6 +210,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     ambient_models.push(u32::from_str_radix(m.trim().trim_start_matches("0x"), 16).map_err(|_| format!("--ambient-models: {m:?} is not hex"))?);
                 }
             }
+            "--ambient-paths" => ambient_paths = load_paths(std::path::Path::new(&v))?,
             "--ambient-swap-every" => {
                 ambient_swap_every = Some(v.parse::<f64>().map_err(|_| format!("--ambient-swap-every: {v:?} is not a number"))?.max(0.2))
             }
@@ -248,7 +255,53 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, vanish_at, return_after, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, vanish_at, return_after, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every, ambient_paths })
+}
+
+/// B113: every readable path file directly in `dir`, by file name. Errors if there is none.
+fn load_paths(dir: &std::path::Path) -> Result<Vec<Path>, String> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| format!("--ambient-paths {}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        match Path::parse(&text) {
+            Ok(p) if p.len() >= 2 => out.push(p),
+            Ok(_) => {}
+            Err(e) => return Err(format!("--ambient-paths {}: {e}", f.display())),
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("--ambient-paths {}: no path files with 2+ keyframes", dir.display()));
+    }
+    Ok(out)
+}
+
+/// B113: N cars along `paths` (see `--ambient-paths`), `t` seconds in.
+fn path_traffic(paths: &[Path], n: u16, t: f64, models: &[u32]) -> Vec<revived_net::proto::AmbientEntity> {
+    use revived_net::proto::{ambient_flags, AmbientEntity, AmbientKind};
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    (0..n)
+        .map(|i| {
+            let f = i as usize % paths.len();
+            let s = paths[f].sample(t + (i as usize / paths.len()) as f64 * 7.0);
+            let (pos, rot, vel, model) = match s.vehicle {
+                Some(v) => (v.pos, v.rot, v.vel, v.model),
+                None => {
+                    let h = s.heading;
+                    (s.pos, [0.0, 0.0, (h / 2.0).sin(), (h / 2.0).cos()], s.vel, 0)
+                }
+            };
+            let model = if model != 0 || models.is_empty() { model } else { models[i as usize % models.len()] };
+            AmbientEntity { key: i, kind: AmbientKind::Vehicle, model, pos, rot, vel, flags: ambient_flags::DRIVEN }
+        })
+        .collect()
 }
 
 /// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s. B118: models
@@ -695,7 +748,12 @@ fn main() -> ExitCode {
                 }
                 if args.ambient_host > 0 && ambient_host != 0 && Some(ambient_host) == link.player_id() && t >= next_ambient {
                     next_ambient = t + 200_000;
-                    let cars = fake_traffic(state.pos, args.ambient_host, (t - j) as f64 / 1e6, &args.ambient_models, args.ambient_swap_every);
+                    let secs = (t - j) as f64 / 1e6;
+                    let cars = if args.ambient_paths.is_empty() {
+                        fake_traffic(state.pos, args.ambient_host, secs, &args.ambient_models, args.ambient_swap_every)
+                    } else {
+                        path_traffic(&args.ambient_paths, args.ambient_host, secs, &args.ambient_models)
+                    };
                     ambient_sent += cars.len() as u64;
                     for p in link.send_ambient(&cars, t) {
                         xmit!(p);
@@ -914,5 +972,33 @@ mod tests {
         let n = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
         assert!((n - 1.0).abs() < 1e-5);
         assert_eq!(aim_at([0.0; 3], Some([0.0, 0.0, 5.0]), 2.0).0, 2.0, "straight above us: keep the heading");
+    }
+
+    #[test]
+    fn path_traffic_follows_the_files_spread_out() {
+        let road = Path::parse("0 0 0 5 0 0 1234 0 0 0 0 0 1\n10 100 0 5 0 0 1234 0 0 0 0 0 1\n").unwrap();
+        let walk = Path::parse("0 50 50 5 0 1\n10 50 60 5 0 1\n").unwrap();
+        let paths = [road, walk];
+        let cars = path_traffic(&paths, 4, 1.0, &[0xAB]);
+        assert_eq!(cars.iter().map(|e| e.key).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+        assert_eq!((cars[0].pos[0], cars[0].model), (10.0, 1234), "1 s along the road, the file's car");
+        assert!((cars[0].vel[0] - 10.0).abs() < 1e-4);
+        assert_eq!((cars[1].pos[1], cars[1].model), (51.0, 0xAB), "walk file: --ambient-models");
+        assert_eq!(cars[2].pos[0], 80.0, "second car on the road starts 7 s later");
+        assert!(path_traffic(&[], 3, 0.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn load_paths_reads_a_folder_and_refuses_an_empty_one() {
+        let d = std::env::temp_dir().join(format!("revived-b113-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(load_paths(&d).is_err());
+        std::fs::write(d.join("b.txt"), "0 0 0 0 0 0\n1 1 0 0 0 0\n").unwrap();
+        std::fs::write(d.join("a.txt"), "0 5 0 0 0 0\n1 6 0 0 0 0\n").unwrap();
+        let p = load_paths(&d).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].sample(0.0).pos[0], 5.0, "sorted by name");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
