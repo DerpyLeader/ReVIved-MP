@@ -458,3 +458,26 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   wanted level and sent the one police ped on foot after game 2's body 9 times; its target never became the
   body. The host was moved 320 m during the run (wanted level gone afterwards): arrested, most likely.
 - `CLEAR_PLAYER_WANTED_LEVEL` with the player ped's handle did not clear the level.
+
+## c93-48 / c93-49 (0.0.63 c971, c972; 2026-12-07 night)
+
+- **Vehicle parts (A114): works.** The host sent 177-183 part lists; game 2 had 49 copies with a list: 45 with
+  exactly the host's parts in c93-48 (the other 4 lacked 7 parts in all), **52 of 52 and 48 of 48 in c93-49**.
+  A car has 130-156 fitted items; about 5,000 add/remove calls bring a street of copies into line in the first
+  half minute. This is variant, paint and customisation in one: the title has no separate paint value.
+- **Clothes (A115): not solved, cause narrowed.** The script command OUTFIT_ADD_ITEM refused 324 items
+  (fn 0x1D8E120: an item with an owner-specific variant entry is taken only if that owner is on a list the
+  title fills for two hard-coded keys). Writing the list into the outfit directly (capacity +0x48, count +0x4C,
+  pairs +0x50, the title's allocator) put all items in (0 refusals) but the copy still wore 96 of 188: the two
+  generic items at the start and the generic tail stay, the model's own items in the middle do not. The title's
+  capture (fn 0x1AD8E10) resolves a ped's items under a key computed from the ped's clothing component
+  (fn 0x537E320 over +0x154/+0x158 of the component from fn 0x50A16E0). Next: read that key on a real ped and
+  on a copy; if a copy has none, find the spawn step that sets it (as the vehicle post-create step was).
+- **Police (A116).** Relationship group 0xA49E591C marks them (0 before a wanted level, 4-10 within 60 m
+  after). While they sit in a car they have no health component, which is why the first scans found none. The
+  one officer on foot near the host had no weapon the readers could see (hud = unarmed) and the host as
+  target. No armed NPC was seen in these runs, so weapon, aim and shot sync for NPCs is **untested**.
+- **A copy going limp knocked the host's ped out.** The officer's copy on game 2 went into a ragdoll, game 2
+  reported it "down", the host knocked the real officer out for 20 s. Now only the title's downed state or
+  writhing is reported.
+- Peds on foot within 100 m: host 62-66, game 2 40-52 with the 40-copy cap; cap raised to 60 in c973.

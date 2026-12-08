@@ -22,3 +22,8 @@ Requested by the tester 2026-12-07 ('do they have names?'). Now: the host captur
   after spawning.
 - Measured with the item-by-item path (c93-38/39/40): copies wear 65-90 % of the original's items at any moment;
   0-8 of 10 complete.
+
+- 2026-12-07 night (Agent A): see docs/findings/a93-viewer-tests.md "c93-48 / c93-49". ADD_ITEM refuses the
+  model's own items; a direct fill puts them in the outfit but they still do not end up on the copy. Lead: the
+  key the title resolves a ped's items under (clothing component, fn 0x50A16E0 / fn 0x537E320). Direct fill is
+  in the code behind REVIVED_OUTFIT_FILL=1 (off).

@@ -21,3 +21,11 @@ Requested by the tester 2026-12-07: NPC shots on the host are not passed to the 
     c93-37 after a death nearby (207, 402, 358, 264, 100, 201, 280, 319, 302; a112 finding). Find what the title
     raises when its own player fires or draws (the event the peds' reaction tasks come from) and raise the same
     at the body, on the ambient host only (the others get the result through the copies).
+
+- 2026-12-07 night (Agent A), 0.0.63: Event 17 AmbientCombat (weapon, target player, flags, shot counter) from
+  a host for its armed peds; copies get the weapon (`arm`), the go-to-while-aiming task at their target and
+  bullets for the shots counted (damage 8 only when the target is the local player). Event 18 Wanted relays a
+  player's wanted level; the host sends police (group 0xA49E591C) within 80 m after a wanted follower's body
+  with TASK_COMBAT_PED, once per officer in 20 s. NPCs on the host flee a remote player's pointed gun (12 m,
+  35 degree cone) as well as shots. **Untested with an armed NPC**: none appeared in c93-47..49 (officers
+  stayed in cars or walked up unarmed). `law`, `combat`, `wanted N` test commands.

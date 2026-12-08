@@ -14,3 +14,11 @@ Requested by the tester 2026-12-07. Natives present in 1.0.2.1: IS_VEHICLE_DOOR_
   copy was set to health 0, the tester saw all cars smashed on the client. Fixed in 0.0.62, floor 62. Open:
   SET_VEHICLE_DOOR_BROKEN has no effect (read stays 00), windows on one copy read all gone, paint and mods,
   visible deformation (no native). Details: docs/findings/a93-viewer-tests.md "c93-45".
+
+- 2026-12-07 night (Agent A), 0.0.63: **variant, paint and customisation are synced.** A vehicle's look is the
+  list of items fitted to it (appearance component from fn 0x4E68150: count +0x304, pointers +0x308, hash at
+  item +0x20; preset hash at +0x2E4, 0 on the title's own traffic). Event 19 VehicleLook carries the list
+  (host's vehicles to followers, kept on the server for later followers; a player's own car to everyone);
+  the receiver adds and removes items with natives 0xF8D9720AB9633C40 / 0xBAF45734DD937C4E. c93-49: 52/52 and
+  48/48 copies with exactly the host's parts. Open: SET_VEHICLE_DOOR_BROKEN does nothing; dents (no native);
+  not looked at by a human yet.
