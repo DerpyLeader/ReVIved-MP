@@ -667,6 +667,13 @@ struct World {
     jolt_at: Option<Instant>,
     /// A110 (host): kills and knock-outs waiting for the ped to have the component they need.
     amb_kill_wait: Vec<(u16, u8, Instant)>,
+    /// A119 (host): hits applied and to be checked: key, health before, damage, when.
+    amb_hit_check: Vec<(u16, f32, f32, Instant)>,
+    /// A119 (follower): per copy, its health as last read, and damage we did not yet report (with since when).
+    amb_copy_health: BTreeMap<u16, f32>,
+    amb_copy_hurt: BTreeMap<u16, (f32, Instant)>,
+    /// Test (`hurtcopy N`): take N health off the nearest copy as if our shot had.
+    pub(super) test_hurt_copy: f32,
     /// A116 host: our armed NPCs (by key) and the law peds near players, as of the last look; when we last
     /// looked; other players' wanted levels (level, when heard); our own as last sent.
     npc_combat: BTreeMap<u16, NpcCombat>,
@@ -2474,10 +2481,21 @@ impl World {
         let kills: Vec<(u16, u8, Instant)> = std::mem::take(&mut self.amb_kill_wait);
         let n_ko = self.native(N_TASK_KNOCKED_OUT);
         let n_force = self.native(N_FORCE_PED_DEATH);
+        let mut hits_in: Vec<(u16, usize, f32)> = Vec::new();
         for (key, how, since) in kills {
             if let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == key).map(|(_, p)| *p) {
                 unsafe {
                     if engine::death_state(ptr) >= g::death_state::DYING {
+                        continue;
+                    }
+                    if how >= 0x80 {
+                        // A119: a hit, not a death: handled below (a ped without health yet is left out;
+                        // the copy's death, if it comes, is reported on its own).
+                        if ped_has_health(ptr) {
+                            hits_in.push((key, ptr, f32::from(how & 0x7f) * 2.0));
+                        } else {
+                            NPC_HITS_DROPPED.fetch_add(1, Relaxed);
+                        }
                         continue;
                     }
                     if !(if how == 2 { ped_has_tasks(ptr) } else { ped_has_health(ptr) }) {
@@ -2497,6 +2515,71 @@ impl World {
                         }
                     } else if kill_npc(ptr, n_force) {
                         NPC_KILLS_APPLIED.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
+        // A119: a follower's shot hit its copy of one of our peds. The copy stands a little off from the
+        // original (it trails it by a few tenths of a metre to a few metres), so the same shot played here
+        // from the shooter's body misses: the tester, 2026-12-08: "it isn't ever shot on host's PC". The
+        // follower reports the damage its copy took; here a bullet with that damage is fired into the
+        // original from one metre away on the shooter's side, owned by the shooter's body (so the title
+        // makes the ped react to that player: blood, flinch, flight or fight). 300 ms later a ped whose
+        // health did not drop by at least half of that is set to it (or killed at 0).
+        if !hits_in.is_empty() || !self.amb_hit_check.is_empty() {
+            let n_bullet = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY);
+            for (key, ptr, dmg) in hits_in {
+                NPC_HITS_IN.fetch_add(1, Relaxed);
+                // SAFETY: a live pool ped with a health component (checked where the hit was read).
+                unsafe {
+                    let at = engine::position(ptr);
+                    let (before, _) = engine::health_and_max(ptr);
+                    // The shooter: the armed remote body nearest to the ped (the report names no player).
+                    let shooter = self
+                        .actors
+                        .values()
+                        .filter(|b| b.live() && b.weapon_shown != 0)
+                        .map(|b| (engine::position(b.ptr).distance(at), b.ptr, b.weapon_shown))
+                        .min_by(|x, y| x.0.total_cmp(&y.0));
+                    if let (Some(f), Some((d, body, weapon))) = (n_bullet, shooter) {
+                        let sp = engine::position(body);
+                        let k = 1.0 / d.max(0.5);
+                        let from = Vec3::new(at.x + (sp.x - at.x) * k, at.y + (sp.y - at.y) * k, at.z + 0.35);
+                        let to = Vec3::new(at.x, at.y, at.z + 0.3);
+                        let hb = Handle(engine::script_handle(body));
+                        cmd::invoke(
+                            f,
+                            Args::new().vec3(from).vec3(to).i32(dmg as i32).bool(true).u32(weapon).handle(hb).bool(true).f32(-1.0).bool(false).handle(hb).handle(Handle::NONE),
+                            0,
+                        );
+                        NPC_HITS_BULLET.fetch_add(1, Relaxed);
+                    }
+                    self.amb_hit_check.push((key, before, dmg, Instant::now()));
+                    *NPC_HIT_LAST.lock().unwrap_or_else(|e| e.into_inner()) = format!("#{key:04x} health {before:.0} damage {dmg:.0}");
+                }
+            }
+            let checks = std::mem::take(&mut self.amb_hit_check);
+            for (key, before, dmg, at) in checks {
+                if at.elapsed() < Duration::from_millis(300) {
+                    self.amb_hit_check.push((key, before, dmg, at));
+                    continue;
+                }
+                let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == key).map(|(_, p)| *p) else { continue };
+                // SAFETY: a live pool ped; health is only written with its component present.
+                unsafe {
+                    if engine::death_state(ptr) >= g::death_state::DYING || !ped_has_health(ptr) {
+                        NPC_HITS_LANDED.fetch_add(1, Relaxed);
+                        continue;
+                    }
+                    let (now_h, _) = engine::health_and_max(ptr);
+                    if now_h <= before - dmg * 0.5 {
+                        NPC_HITS_LANDED.fetch_add(1, Relaxed);
+                    } else if before - dmg <= 1.0 {
+                        kill_npc(ptr, n_force);
+                        NPC_HITS_FORCED.fetch_add(1, Relaxed);
+                    } else {
+                        set_health(ptr, before - dmg);
+                        NPC_HITS_FORCED.fetch_add(1, Relaxed);
                     }
                 }
             }
@@ -2852,6 +2935,23 @@ impl World {
             t.z += 0.5;
         }
         targets.remove(&0);
+        let fired_lately = self.last_local_shot.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        let hurt_test = std::mem::take(&mut self.test_hurt_copy);
+        let hurt_key = (hurt_test > 0.0)
+            .then(|| {
+                self.amb_peds
+                    .iter()
+                    .filter(|(_, (a, e, _, _))| a.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { ped_has_health(a.ptr) && engine::ped_vehicle(a.ptr).is_none() })
+                    .map(|(k, (a, _, _, _))| (unsafe { engine::position(a.ptr) }.distance(me_pos), *k))
+                    .min_by(|x, y| x.0.total_cmp(&y.0))
+                    .map(|(_, k)| k)
+            })
+            .flatten();
+        if hurt_key.is_some() {
+            self.last_local_shot = Some(Instant::now());
+        }
+        let fired_lately = fired_lately || hurt_key.is_some();
+        self.amb_copy_health.retain(|k, _| self.amb_peds.contains_key(k));
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let ptr = a.ptr;
             let p = &ptr;
@@ -2866,6 +2966,31 @@ impl World {
                 if unsafe { engine::position(*p) }.distance(me_pos) < 3.0 {
                     unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(*p))).handle(me_handle).bool(true), 0) };
                     NO_COLLIDE_TICKS.fetch_add(1, Relaxed);
+                }
+            }
+            // A119: damage our own shots did to this copy goes to the host as a hit (the damage summed over
+            // 200 ms, in steps of 2 points): the original takes it there even though it stands a little off
+            // from where we see the copy.
+            // SAFETY: a live ped of ours; health is read only with its component present.
+            if e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { ped_has_health(*p) } {
+                let (h, _) = unsafe { engine::health_and_max(*p) };
+                if hurt_test > 0.0 && hurt_key == Some(e.key) {
+                    unsafe { set_health(*p, (h - hurt_test).max(1.0)) };
+                }
+                let (h, _) = unsafe { engine::health_and_max(*p) };
+                if let Some(before) = self.amb_copy_health.insert(e.key, h) {
+                    if h < before - 0.5 && fired_lately {
+                        let acc = self.amb_copy_hurt.entry(e.key).or_insert((0.0, Instant::now()));
+                        acc.0 += before - h;
+                    }
+                }
+                if self.amb_copy_hurt.get(&e.key).is_some_and(|(_, t)| t.elapsed() >= Duration::from_millis(200)) {
+                    if let Some((dmg, _)) = self.amb_copy_hurt.remove(&e.key) {
+                        if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
+                            q.push((e.key, 0x80 | (dmg / 2.0).ceil().clamp(1.0, 127.0) as u8));
+                        }
+                        NPC_HITS_SENT.fetch_add(1, Relaxed);
+                    }
                 }
             }
             // A110: our copy died here (shot, run over...) while the host's ped lives: tell the host once, so
@@ -5901,6 +6026,15 @@ pub(super) static JOLT_NOTE: Mutex<String> = Mutex::new(String::new());
 pub(super) static JACKS_BLOCKED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_APPLIED: AtomicU64 = AtomicU64::new(0);
+/// A119: hits on copies sent to the host; on the host: hits received, bullets fired for them, hits whose
+/// damage the bullet did, hits whose damage was set directly, hits on a ped without health yet.
+pub(super) static NPC_HITS_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_IN: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_BULLET: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_LANDED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_FORCED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HITS_DROPPED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_HIT_LAST: Mutex<String> = Mutex::new(String::new());
 pub(super) static NPC_KOS_APPLIED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_DROPPED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KOS_COPIED: AtomicU64 = AtomicU64::new(0);

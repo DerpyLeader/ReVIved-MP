@@ -12,10 +12,11 @@ pub mod record;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117; 0.0.62: VehicleStatus health on the title's 0..1 scale, a 0.0.61
 /// client sets every car copy to health 0; 0.0.63: vehicle presets in the ambient rot slots, AmbientCombat, Wanted;
 /// 0.0.64: outfit lists end with outfit asset references and NPC copies are dressed from those alone, a wanted
-/// player hosts its area: a 0.0.63 client next to 0.0.64 ones would dress and host differently).
+/// player hosts its area: a 0.0.63 client next to 0.0.64 ones would dress and host differently;
+/// 0.0.66: AmbientKill carries hits (how >= 0x80), which a host before 0.0.66 would take for a death).
 /// Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 64;
+pub const MIN_PATCH_0_0: u16 = 66;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};

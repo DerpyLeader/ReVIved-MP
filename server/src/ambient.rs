@@ -483,7 +483,8 @@ impl Ambient {
         let ok = host != 0
             && from != 0
             && from != host
-            && matches!(how, 1 | 2)
+            // 1 died, 2 went down; from 0x80 a hit (A119: the low 7 bits are the damage in steps of 2).
+            && matches!(how, 1 | 2 | 0x80..=0xFF)
             && self.areas.get(&host).is_some_and(|a| a.entities.contains_key(&(AmbientKind::Ped as u8, key)));
         let rate = self.kill_rate.entry(from).or_insert((now_us, 0));
         if now_us.saturating_sub(rate.0) >= 1_000_000 {

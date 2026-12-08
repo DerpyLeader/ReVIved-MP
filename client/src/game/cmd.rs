@@ -616,6 +616,21 @@ impl World {
                     }
                     format!("{n} lines")
                 }
+                "hurtcopy" => {
+                    // hurtcopy N: the nearest copy on foot loses N health as if our shot had hit it (A119 test).
+                    self.test_hurt_copy = a.and_then(|v| v.parse().ok()).unwrap_or(20.0f32).clamp(1.0, 250.0);
+                    "next pass".into()
+                }
+                "hits" => {
+                    // hits LABEL: the A119 counters on this game.
+                    self.cmd.log.push(format!(
+                        "hits: label={} sent={} | host: in={} bullets={} landed={} forced={} dropped_no_health={} last=[{}]",
+                        a.unwrap_or("-"),
+                        NPC_HITS_SENT.load(Relaxed), NPC_HITS_IN.load(Relaxed), NPC_HITS_BULLET.load(Relaxed), NPC_HITS_LANDED.load(Relaxed),
+                        NPC_HITS_FORCED.load(Relaxed), NPC_HITS_DROPPED.load(Relaxed), NPC_HIT_LAST.lock().map(|s| s.clone()).unwrap_or_default()
+                    ));
+                    "1 line".into()
+                }
                 "copyfire" => {
                     // copyfire N: every armed copy plays N shots as if its original had fired (A116 test).
                     self.test_copy_fire = a.and_then(|v| v.parse().ok()).unwrap_or(2u8).min(4);
