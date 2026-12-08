@@ -376,3 +376,21 @@ and timed both players out. Server and bot rebuilt.)
 Did not work in this session: `aim on` (simulate aiming) and the real right-click both left the aim camera
 off in game 1 (they worked in c93-26..28), so the aim pose, real shots and aim-while-walking were not
 exercised; the scripted `jump` did not start a jump.
+
+## c93-31..41 (2026-12-07 evening): the freeze, NPCs, weather
+Two real games each time, the hospital road after the host's respawn. Details in
+`a106-pending-set-overflow.md` and `a112-npc-reader.md`.
+
+| job | build | ran | what it showed |
+|---|---|---|---|
+| c93-31..34 | 0.0.49/50 | froze 30-60 s in | stall sampler chains: workers stuck on the world entity manager's object lock, nobody holding it |
+| c93-35 | 0.0.51 | 305 s | freeze gone: 298 vehicles made, pending set 0-2 (drop mode, then the title's post-create) |
+| c93-36 | 0.0.52 | host down at the first NPC scan | the title's GET_ITEM_INTERACTION_STATE on a ped without a task component |
+| c93-37 | 0.0.53 | 210 s | first NPC scans (pairs, items, scenarios, pace); a kill on game 2 reached the host; host down in the title's SetHealth on a far ped without a health component |
+| c93-38 | 0.0.54 | 330 s | knock-outs both ways; copies' own task lists; health 0 does nothing to a downed ped |
+| c93-39 | 0.0.55 | 310 s | downed state (4) as the flag, forced death for downed NPCs (4 of 4 applied); copies out of cars when the original walks (ped warps 1353 → 82); with the test's repositioning off player 2 still moved 21 m and 17 m in single 10 s spans |
+| c93-40 | 0.0.56 | 300 s | traffic copies hold for the local player: player 2 moved 0.0 m in 21 of 26 spans, largest 6.9 m (the yield counter read 0, so the cause is not proven); player 2 died once after a kill round |
+| c93-41 | 0.0.57 | 310 s | weather: the host's state (types and blend) on game 2 within one 10 s sample, three changes; player 2 0.0-0.1 m in 21 of 26 spans, largest 7.3 m; scenario mimic on by default, 20 started; pending sets 0, 159 vehicles finished |
+
+Clothing through these runs: copies wear 65-90 % of the original's items at any moment, 0-8 of 10 complete
+(item-by-item streaming; see task A115 for the preset route).
