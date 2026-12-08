@@ -8,3 +8,16 @@ updated: 2026-12-08T03:48:58Z
 Requested by the tester 2026-12-07: NPC shots on the host are not passed to the other players (nor the reverse), NPC cover is not carried. Today an ambient ped carries position, heading, pace, scenario, flags (phone/item/talking/down) and death. Needs: per-ped weapon hash and aim on the wire, an AmbientShot event (key, origin, dir, weapon) played like a player's shot from the copy, a cover flag (find the title's in-cover query for 1.0.2.1) and door state from A114. Not started.
 
 ## Notes
+
+## Notes
+- 2026-12-08 (Agent A), more from the tester the same evening:
+  - NPCs on the host do not react to a client's gunshots, and do not get nervous when a client holds a gun,
+    the way they do for the host's own player. So the host's NPCs stay calm and every copy with them.
+  - Cause to check first: on the host another player is a ped we made (a body), and its shots are played as a
+    zero-damage bullet between two points. The title's AI reacts to its player (weapon in view, aimed at,
+    gunshot events); nothing raises those events for a body.
+  - Leads in 1.0.2.1: `TASK_SHOCKING_EVENT_REACT`, `TASK_REACT`, `SET_PED_RELATIONSHIP_GROUP_HASH` /
+    `GET_PED_RELATIONSHIP_GROUP_HASH` (give bodies the local player's group), the reaction task types seen in
+    c93-37 after a death nearby (207, 402, 358, 264, 100, 201, 280, 319, 302; a112 finding). Find what the title
+    raises when its own player fires or draws (the event the peds' reaction tasks come from) and raise the same
+    at the body, on the ambient host only (the others get the result through the copies).
