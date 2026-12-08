@@ -166,7 +166,7 @@ impl Running {
             pending: Some(g2),
             started: Instant::now(),
             placed: [0; 2],
-            notes: vec!["Game 1 is starting. Game 2 starts when game 1 is in the world.".into()],
+            notes: vec!["Game 1 is starting: at its title screen, click into it and press Enter (or A on its controller). Game 2 starts when game 1 is in the world.".into()],
         })
     }
 
@@ -185,7 +185,8 @@ impl Running {
                 match crate::larp::start_direct(&self.root, &g2) {
                     Ok(c) => {
                         self.game2 = Some(c);
-                        self.notes.push(if ready { "Game 1 is in the world: game 2 is starting.".into() } else { "Game 2 is starting (game 1 took over 3 minutes).".into() });
+                        let why = if ready { "Game 1 is in the world: game 2 is starting." } else { "Game 2 is starting (game 1 took over 3 minutes)." };
+                        self.notes.push(format!("{why} With a controller it gets past its title screen by itself (ReVIved presses A on that controller until it's in the world); with mouse & keyboard, click into it and press Enter."));
                     }
                     Err(e) => {
                         self.notes.push(format!("Couldn't start game 2: {e}"));

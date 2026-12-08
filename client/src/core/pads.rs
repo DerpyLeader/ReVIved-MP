@@ -8,6 +8,11 @@
 //! - `pad = "none"`: no controllers at all (the mouse & keyboard game).
 //! - unset or `"all"`: larp's imports are left alone.
 //!
+//! Auto-continue (0.0.67): a controller game starts at the title screen, where nobody is looking (game 1 has the
+//! player's attention). Until it is first in the world, A is pressed on its controller for 0.15 s every 2 s,
+//! as the runner taps Enter (= A) into its games; `set_auto_continue(false)` (the entry, on reaching the world)
+//! ends it for good. Only when the real controller answers: no pad is ever faked.
+//!
 //! PlayStation pads larp reads over HID are not covered; the launcher sets `LARP_DUALSENSE=0` in split screen.
 //! Only pointers in larp.exe's import table change; the title's code is not touched.
 
@@ -100,6 +105,33 @@ mod win {
     /// Calls larp made, and how many found the chosen controller there.
     pub static ASKED: AtomicU64 = AtomicU64::new(0);
     pub static ANSWERED: AtomicU64 = AtomicU64::new(0);
+    /// Auto-continue: 0 = off, else the tick count (ms) it was turned on at.
+    static AUTO_SINCE: AtomicU64 = AtomicU64::new(0);
+    /// Presses made, for the log.
+    pub static AUTO_PRESSES: AtomicU64 = AtomicU64::new(0);
+    const XINPUT_GAMEPAD_A: u16 = 0x1000;
+
+    /// Presses A now and then until turned off (see the module notes). Off is for good.
+    pub fn set_auto_continue(on: bool) {
+        if on {
+            // SAFETY: no arguments.
+            let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+            let _ = AUTO_SINCE.compare_exchange(0, now.max(1), Relaxed, Relaxed);
+        } else {
+            AUTO_SINCE.store(u64::MAX, Relaxed);
+        }
+    }
+
+    /// Whether A is held by auto-continue right now: 0.15 s of every 2 s, from 10 s after it was turned on.
+    fn auto_a() -> bool {
+        let since = AUTO_SINCE.load(Relaxed);
+        if since == 0 || since == u64::MAX {
+            return false;
+        }
+        // SAFETY: no arguments.
+        let t = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }.saturating_sub(since);
+        t >= 10_000 && t % 2000 < 150
+    }
 
     unsafe extern "system" fn get_state(slot: u32, state: *mut c_void) -> u32 {
         ASKED.fetch_add(1, Relaxed);
@@ -111,6 +143,19 @@ mod win {
         let r = unsafe { std::mem::transmute::<usize, GetState>(real)(choice, state) };
         if r == 0 {
             ANSWERED.fetch_add(1, Relaxed);
+            if auto_a() && !state.is_null() {
+                // XINPUT_STATE: u32 dwPacketNumber, then XINPUT_GAMEPAD with u16 wButtons first.
+                // SAFETY: larp's XINPUT_STATE, just filled by XInputGetState.
+                unsafe {
+                    let buttons = (state as *mut u8).add(4) as *mut u16;
+                    if buttons.read_unaligned() & XINPUT_GAMEPAD_A == 0 {
+                        buttons.write_unaligned(buttons.read_unaligned() | XINPUT_GAMEPAD_A);
+                        let packet = state as *mut u32;
+                        packet.write_unaligned(packet.read_unaligned().wrapping_add(0x4000_0000));
+                        AUTO_PRESSES.fetch_add(1, Relaxed);
+                    }
+                }
+            }
         }
         r
     }
@@ -162,7 +207,7 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{install, ANSWERED, ASKED};
+pub use win::{install, set_auto_continue, ANSWERED, ASKED, AUTO_PRESSES};
 
 #[cfg(test)]
 mod tests {

@@ -234,6 +234,10 @@ struct App {
     current: Vec<saves::Slot>,
     notes: Vec<(Color32, String)>,
     server: Option<host::Server>,
+    /// The address the running server listens on (Host's, or 127.0.0.1 for split screen's own).
+    server_bind: String,
+    /// The running server was started for split screen (stopped when its games close).
+    split_server: bool,
     server_lines: Vec<String>,
     server_note: Option<(Color32, String)>,
     addresses: Vec<(std::net::Ipv4Addr, String, Option<&'static str>)>,
@@ -304,6 +308,8 @@ impl App {
             current: Vec::new(),
             notes: Vec::new(),
             server: None,
+            server_bind: String::new(),
+            split_server: false,
             server_lines: Vec::new(),
             server_note: None,
             addresses: host::addresses(),
@@ -364,6 +370,7 @@ impl App {
                 if let Some(code) = server.exited() {
                     self.server_note = Some((BAD, format!("The server stopped (exit code {code}). Its output is below.")));
                     self.server = None;
+                    self.split_server = false;
                 }
             }
             if self.s != self.saved {
@@ -673,8 +680,9 @@ impl App {
         let mut req = self.request();
         if self.s.split.on && self.s.split.local_server {
             // Split screen's own server: the one running on Host if there is one, else one on 127.0.0.1.
+            // The address it really listens on (a Host server on the VPN address, or ours on 127.0.0.1).
             req.host = match &self.server {
-                Some(_) if !self.s.hosting.bind.is_empty() && self.s.hosting.bind != "0.0.0.0" => self.s.hosting.bind.clone(),
+                Some(_) if !self.server_bind.is_empty() && self.server_bind != "0.0.0.0" => self.server_bind.clone(),
                 _ => "127.0.0.1".into(),
             };
             req.port = self.s.hosting.port;
@@ -1015,6 +1023,8 @@ impl App {
                 Ok(srv) => {
                     self.server_lines.clear();
                     self.server = Some(srv);
+                    self.server_bind = "127.0.0.1".into();
+                    self.split_server = true;
                     self.server_note = Some((GOOD, format!("Running on 127.0.0.1:{} for split screen (only this PC can join).", hs.port)));
                     self.notes.push((GOOD, format!("Started a server on 127.0.0.1:{}", hs.port)));
                 }
@@ -1094,7 +1104,15 @@ impl App {
             None => {}
         }
         if let Some(dir) = ended {
+            let was_split = matches!(self.live, Some(Live::Split(_)));
             self.live = None;
+            if was_split && self.split_server {
+                if let Some(mut srv) = self.server.take() {
+                    srv.stop();
+                }
+                self.split_server = false;
+                self.server_note = Some((MUTED, "Split screen's server stopped with its games.".into()));
+            }
             if let Some(dir) = dir {
                 if let Some(mut m) = sessions::read_meta(&dir) {
                     m.ended = Some(chrono::Utc::now().timestamp());
@@ -1278,11 +1296,12 @@ impl App {
                     if let Some(mut s) = self.server.take() {
                         s.stop();
                     }
+                    self.split_server = false;
                     self.server_note = Some((MUTED, "Server stopped.".into()));
                 }
                 ui.add_space(12.0);
                 if button(ui, "Join it from Play").clicked() {
-                    self.s.host = self.s.hosting.bind.clone();
+                    self.s.host = if self.server_bind.is_empty() || self.server_bind == "0.0.0.0" { "127.0.0.1".into() } else { self.server_bind.clone() };
                     self.s.port = self.s.hosting.port;
                     self.password = self.s.hosting.password.clone();
                     self.page = Page::Play;
@@ -1291,6 +1310,8 @@ impl App {
                 if let Some(exe) = &self.server_exe {
                     match host::Server::start(exe, &self.s.hosting) {
                         Ok(s) => {
+                            self.server_bind = self.s.hosting.bind.clone();
+                            self.split_server = false;
                             self.server_note = Some((
                                 GOOD,
                                 format!(

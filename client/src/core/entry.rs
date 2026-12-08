@@ -137,7 +137,15 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     // A121: split screen's one controller per game, before the title starts reading pads.
     if let Some(pad) = cfg.pad {
         log.line(&match super::pads::install(pad) {
-            Ok(note) => note,
+            Ok(note) => {
+                if matches!(pad, super::pads::Pad::Slot(_)) {
+                    // 0.0.67: nobody watches this game's title screen; continue past it with A until in the world.
+                    super::pads::set_auto_continue(true);
+                    format!("{note}; auto-continue: A on this controller every 2 s until in the world")
+                } else {
+                    note
+                }
+            }
             Err(e) => format!("controllers: can't limit this game to one ({e}); it reads them all"),
         });
     }
@@ -315,6 +323,10 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
             if session.in_world != was_in_world {
                 was_in_world = session.in_world;
                 out_log.line(if was_in_world { "in the world" } else { "left the world (loading, menu or cutscene)" });
+                if was_in_world && cfg.pad.is_some() {
+                    super::pads::set_auto_continue(false);
+                    out_log.line(&format!("auto-continue off: in the world ({} presses)", super::pads::AUTO_PRESSES.load(Ordering::Relaxed)));
+                }
             }
             let now = Instant::now();
             if now >= next_summary {
