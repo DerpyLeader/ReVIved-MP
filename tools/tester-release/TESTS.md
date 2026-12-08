@@ -1,4 +1,4 @@
-# ReVIved 0.0.62 multi-player tests
+# ReVIved 0.0.63 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -31,7 +31,7 @@ Everyone sees everyone else's own character and clothes, one body and one name t
 5. Time of day and weather: compare the in-game clocks and the sky. When the weather changes for the host,
    does it change for everyone within about 10 seconds?
 
-## T4b. Splitting up and meeting again (new in 0.0.62)
+## T4b. Splitting up and meeting again (new)
 The world now has one host **per place**, not one for the whole session. Players who are together (within
 about 100 m) see one player's traffic and pedestrians; a player who ends up more than about 160 m from that
 player keeps the pedestrians and cars around him and runs them on his own PC from then on.
@@ -42,6 +42,19 @@ player keeps the pedestrians and cars around him and runs them on his own PC fro
 3. Two players start in different parts of the map. Does each have a normal, full street? Then meet.
 4. Cars: open a car door and leave it open, burst a tyre, break a window. Does the other player see it?
    Cars should **not** look wrecked on one screen and fine on the other (that was a bug in a test build).
+
+## T4c. Cars' looks, police and guns (new in 0.0.63)
+1. Stand together and compare 5 cars near you (parked and driving): **same model, same colour, same wheels and
+   body parts** on every screen? (Each car's fitted parts are now sent from the player who hosts the area.)
+2. One player drives a customised or unusual-looking car past the others. Does it look the same to them?
+3. Count the pedestrians in front of you again (T4.1). Up to 60 are shown now instead of 40, and pedestrians
+   are no longer lost when they share a number with a car.
+4. A **joiner** points a gun at a pedestrian on the street. Does the pedestrian run, on every screen?
+5. Police: one player gets a wanted level (the host first, then a joiner). What do the others see: police
+   cars arriving, officers on foot, guns drawn, shooting? Do the officers go for the wanted **joiner**?
+   This part could not be tested by the machine (no armed officer turned up in its runs): say exactly what
+   each of you saw.
+6. Known: pedestrians' clothes still differ between screens (about half of a pedestrian's items arrive).
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?

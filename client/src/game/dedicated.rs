@@ -3104,9 +3104,15 @@ impl World {
                     if law {
                         self.law_peds.push(ped);
                     }
-                    if engine::ped_vehicle(ped).is_some() || !ped_has_health(ped) {
+                    if engine::ped_vehicle(ped).is_some() {
                         continue;
                     }
+                    // c93-50: the 10 officers on foot around the host had no health component either (the
+                    // check that marks far, simplified peds), so it is not asked for here. What is called on
+                    // them was read for null handling: the target native uses the task component (checked
+                    // above), the shooting native checks its component; the cover natives are only called on
+                    // peds with the health component.
+                    let full = ped_has_health(ped);
                     let weapon = held_item(ped);
                     let armed = weapon != 0 && weapon != UNARMED && engine::weapon_exists(weapon);
                     let key = (engine::entity_id(ped) & 0xffff) as u16;
@@ -3123,7 +3129,7 @@ impl World {
                     } else {
                         bodies.iter().find(|(_, b)| *b == target_ptr).map_or(0, |(id, _)| *id)
                     };
-                    let cover = [n_cover_aim, n_cover_go].into_iter().flatten().any(|n| cmd::invoke(n, Args::new().handle(hd), 1).i32() != 0);
+                    let cover = full && [n_cover_aim, n_cover_go].into_iter().flatten().any(|n| cmd::invoke(n, Args::new().handle(hd), 1).i32() != 0);
                     use revived_proto::combat_flags as cf;
                     let flags = if target_ptr != 0 { cf::COMBAT | cf::AIMING } else { 0 } | if cover { cf::COVER } else { 0 } | if law { cf::LAW } else { 0 };
                     let c = self.npc_combat.entry(key).or_insert(NpcCombat { ped, weapon, target, flags, shots: 0, shot_at: None, sent: None });
@@ -3455,14 +3461,7 @@ impl World {
                 }
                 let hd = Handle(engine::script_handle(ped));
                 let group = cmd::invoke(n_group, Args::new().handle(hd), 1).u32();
-                if !ped_has_health(ped) {
-                    // No health component (a ped sitting in a vehicle, as far as seen): group and place only.
-                    if group == REL_GROUP_COP {
-                        out.push(format!("law #{:04x} m={:08x} grp={group:08x} d={d:.0} in_car={} no health component: weapon and target not read",
-                            copy_key.map_or(engine::entity_id(ped) & 0xffff, u32::from), engine::model_of(ped) as u32, engine::ped_vehicle(ped).is_some()));
-                    }
-                    continue;
-                }
+let full = ped_has_health(ped);
                 let model = engine::model_of(ped) as u32;
                 let hud = engine::held_weapon(ped) as u64 & 0x1_ffff_ffff;
                 let item = held_item(ped);
@@ -3477,7 +3476,7 @@ impl World {
                 let shooting = n_shooting.is_some_and(|n| cmd::invoke(n, Args::new().handle(hd), 1).bool());
                 let tasks: Vec<String> = ped_task_list(ped).iter().filter(|t| t.3).map(|t| t.0.to_string()).collect();
                 out.push(format!(
-                    "law #{:04x} m={model:08x} grp={group:08x} d={d:.0} in_car={} dead={} hud={hud:x} item={item:08x} slots={:x?} armed={armed} target={who} shooting={shooting} tasks=[{}]",
+                    "law #{:04x} m={model:08x} grp={group:08x} d={d:.0} in_car={} health_comp={full} dead={} hud={hud:x} item={item:08x} slots={:x?} armed={armed} target={who} shooting={shooting} tasks=[{}]",
                     copy_key.map_or(engine::entity_id(ped) & 0xffff, u32::from), engine::ped_vehicle(ped).is_some(), engine::death_state(ped), equip_slots(ped), tasks.join(" ")
                 ));
             }
