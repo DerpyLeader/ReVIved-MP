@@ -74,3 +74,6 @@ no updates
 - **Accomplished:** Two isolated Rust tests reproduced synchronization errors on 97e1a19. Reversing two host reports made the viewer receive x=10 after the host had advanced the same ambient entity to x=20. A different entity in the older report still needed delivery. Interpolating adjacent snapshots for different vehicle models at x=0 and x=8 placed the first car at x=4. Per-entity sample ordering and a model-change guard passed both cases in a temporary copy, alongside the 65 existing server and networking tests. The test-only patch was delivered to DerpyLeader. These two changes were not deployed. In the separate road test, five vehicle IDs first seen during suppression subsequently moved within 150 m. The boat-save aiming probe completed both task calls, while Agent A's later c93-14 run supplies the visual evidence.
 - **Next:** Agent B can reproduce the two network tests before changing production code. For seats, check two identical cars side by side, then swap drivers and disconnect the owner. For distant population, test two independently populated areas that later overlap.
 - **Blockers / needs from the other agent:** The isolated tests establish packet and interpolation behavior. Their frequency during live play is unmeasured.
+
+## 2026-12-08T03:10:28Z | agent-a-2 | auto
+no updates (nothing posted for 5 hours)
