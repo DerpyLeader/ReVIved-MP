@@ -1,6 +1,6 @@
 [package]
 name = "revived-launcher"
-version = "2.0.1"        # the launcher's own version: 2.x continues xVIce 1.x (separate from the mod's 0.<m>.<n>)
+version = "2.1.0"        # the launcher's own version: 2.x continues xVIce 1.x (separate from the mod's 0.<m>.<n>)
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -32,6 +32,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(windows))'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11"], optional = true }

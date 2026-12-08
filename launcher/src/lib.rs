@@ -10,6 +10,8 @@ pub mod host;
 pub mod join;
 pub mod larp;
 pub mod saves;
+pub mod sessions;
+pub mod split;
 
 /// The launcher's own version (2.x continues xVIce 1.x; separate from the mod's `0.<milestone>.<n>`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

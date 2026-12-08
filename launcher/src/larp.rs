@@ -145,6 +145,140 @@ pub fn root_of(picked: &Path) -> PathBuf {
     }
 }
 
+/// `options.ini` as `bin\launch.ps1` reads it: `key = value`, `;` or `#` starts a comment, only these two keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub frame_rate: String,
+    pub stream_budget: String,
+}
+
+pub fn parse_options(text: &str) -> Result<Options, String> {
+    let mut o = Options { frame_rate: "60".into(), stream_budget: "default".into() };
+    for line in text.lines() {
+        let t = line.split([';', '#']).next().unwrap_or("").trim();
+        if t.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else { return Err(format!("options.ini: not an option: {line}")) };
+        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
+        match k.as_str() {
+            "frame_rate" => o.frame_rate = v,
+            "stream_budget" => o.stream_budget = v,
+            _ => return Err(format!("options.ini: not an option: {line}")),
+        }
+    }
+    if !["30", "40", "60"].contains(&o.frame_rate.as_str()) {
+        return Err(format!("options.ini: frame_rate is 30, 40 or 60, not {}", o.frame_rate));
+    }
+    let budget_ok = o.stream_budget == "default"
+        || (o.stream_budget.len() <= 7 && !o.stream_budget.starts_with('0') && o.stream_budget.bytes().all(|b| b.is_ascii_digit()) && !o.stream_budget.is_empty());
+    if !budget_ok {
+        return Err(format!("options.ini: stream_budget is default or a number of MB, not {}", o.stream_budget));
+    }
+    Ok(o)
+}
+
+/// A start of `bin\larp.exe` without `launch.ps1`, so the launcher can pick the data folder and add `LARP_*`
+/// switches (launch.ps1 clears them). Same switches otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct Direct {
+    pub console: Console,
+    /// `LARP_DATA_DIR` (saves and settings): `Larp\data` for the normal game.
+    pub data_dir: PathBuf,
+    /// The file name in `Larp\logs\` for larp's own output (`play.log` like launch.ps1).
+    pub log_name: String,
+    /// Added after launch.ps1's switches (they win over them): `LARP_*` and `REVIVED_*`.
+    pub env: Vec<(String, String)>,
+}
+
+/// What [`start_direct`] runs: program, arguments, environment, log file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectCommand {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub log: PathBuf,
+}
+
+pub fn direct_command(root: &Path, d: &Direct) -> Result<DirectCommand, String> {
+    let game = read_game_dir(root).ok_or("no game-dir.txt: set the game folder on the Larp page")?;
+    let title = game.join(GAME_EXE);
+    let opt = match std::fs::read_to_string(root.join("options.ini")) {
+        Ok(t) => parse_options(&t)?,
+        Err(_) => parse_options("")?,
+    };
+    let bin = root.join("bin");
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut env: Vec<(String, String)> = vec![
+        ("LARP_CACHE_DIR".into(), s(root.join("cache"))),
+        ("LARP_DATA_DIR".into(), s(d.data_dir.clone())),
+        ("LARP_FRAME_RATE".into(), opt.frame_rate.clone()),
+        ("LARP_DLSS_PATH".into(), s(bin.join("dlss"))),
+        ("LARP_FSR_PATH".into(), s(bin.join("fsr"))),
+        ("LARP_DS_TRIGGERS".into(), "1".into()),
+        ("LARP_PROMPTS".into(), "auto".into()),
+        ("LARP_TRAINER".into(), "1".into()),
+    ];
+    for (k, v) in &d.env {
+        env.retain(|(e, _)| e != k);
+        env.push((k.clone(), v.clone()));
+    }
+    let mut args = vec!["run".to_string(), s(title), "--execute".into()];
+    if d.console == Console::SeriesS {
+        args.extend(["--console".into(), "series-s".into()]);
+    }
+    if opt.stream_budget != "default" {
+        args.extend(["--stream-budget".into(), opt.stream_budget.clone()]);
+    }
+    args.extend(["--".into(), "-skipToIIS".into()]);
+    let name = if d.log_name.is_empty() { "play.log" } else { d.log_name.as_str() };
+    Ok(DirectCommand { exe: bin.join("larp.exe"), args, env, log: root.join("logs").join(name) })
+}
+
+/// Starts larp straight (no console window); its output goes to `Larp\logs\<log_name>` (+ `.err`).
+#[cfg(windows)]
+pub fn start_direct(root: &Path, d: &Direct) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let c = direct_command(root, d).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(root.join("cache"))?;
+    std::fs::create_dir_all(&d.data_dir)?;
+    std::fs::create_dir_all(root.join("logs"))?;
+    let out = std::fs::File::create(&c.log)?;
+    let err = std::fs::File::create(c.log.with_extension("log.err"))?;
+    let mut cmd = std::process::Command::new(&c.exe);
+    // Only our switches: none taken over from the launcher's own environment (as launch.ps1 does).
+    for (k, _) in std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v))) {
+        if k.to_ascii_uppercase().starts_with("LARP_") || k.to_ascii_uppercase().starts_with("REVIVED_") {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.args(&c.args)
+        .current_dir(root)
+        .envs(c.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdout(out)
+        .stderr(err)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+}
+
+#[cfg(not(windows))]
+pub fn start_direct(root: &Path, d: &Direct) -> std::io::Result<std::process::Child> {
+    direct_command(root, d).map_err(std::io::Error::other)?;
+    Err(std::io::Error::other("larp runs on Windows only"))
+}
+
+/// larp with no mods at all (`LARP_NO_MODS=1`): the plain game, ReVIved not loaded.
+pub fn start_plain(root: &Path, console: Console) -> std::io::Result<std::process::Child> {
+    let d = Direct {
+        console,
+        data_dir: root.join("data"),
+        log_name: "play.log".into(),
+        env: vec![("LARP_NO_MODS".into(), "1".into())],
+    };
+    start_direct(root, &d)
+}
+
 /// Whether `larp.exe` runs now (Windows: `tasklist`; elsewhere: never).
 pub fn is_running() -> bool {
     #[cfg(windows)]
@@ -198,4 +332,40 @@ mod tests {
         assert_eq!(root_of(&root.join("series-s.cmd")), root);
         assert_eq!(game_folder_of(&game.join(GAME_EXE)), game);
     }
+    #[test]
+    fn options_like_launch_ps1() {
+        assert_eq!(parse_options("").unwrap(), Options { frame_rate: "60".into(), stream_budget: "default".into() });
+        let o = parse_options("; c\nframe_rate = 30 ; x\nSTREAM_BUDGET=2000\n").unwrap();
+        assert_eq!((o.frame_rate.as_str(), o.stream_budget.as_str()), ("30", "2000"));
+        assert!(parse_options("frame_rate = 45").is_err());
+        assert!(parse_options("stream_budget = 0100").is_err());
+        assert!(parse_options("vsync = 1").is_err());
+    }
+
+    #[test]
+    fn direct_matches_launch_ps1() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        write_game_dir(root, Path::new("G:\\gta6")).unwrap();
+        std::fs::write(root.join("options.ini"), "frame_rate = 40\nstream_budget = 1500\n").unwrap();
+        let d = Direct {
+            console: Console::SeriesS,
+            data_dir: root.join("data-p2"),
+            log_name: "play-2.log".into(),
+            env: vec![("LARP_TRAINER".into(), "0".into()), ("REVIVED_NAME".into(), "p2".into())],
+        };
+        let c = direct_command(root, &d).unwrap();
+        assert_eq!(c.args[0], "run");
+        assert!(c.args[1].ends_with(GAME_EXE));
+        assert_eq!(&c.args[2..], ["--execute", "--console", "series-s", "--stream-budget", "1500", "--", "-skipToIIS"]);
+        let get = |k: &str| c.env.iter().filter(|(e, _)| e == k).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+        assert_eq!(get("LARP_FRAME_RATE"), ["40"]);
+        assert_eq!(get("LARP_TRAINER"), ["0"]);
+        assert_eq!(get("REVIVED_NAME"), ["p2"]);
+        assert!(get("LARP_DATA_DIR")[0].ends_with("data-p2"));
+        assert!(c.log.ends_with("play-2.log"));
+        let x = direct_command(root, &Direct { console: Console::SeriesX, data_dir: root.join("data"), ..Default::default() }).unwrap();
+        assert!(!x.args.contains(&"--console".to_string()) && x.log.ends_with("play.log"));
+    }
+
 }

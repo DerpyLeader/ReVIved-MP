@@ -29,6 +29,8 @@ pub struct Settings {
     pub library: Vec<PathBuf>,
     pub extra: String,
     pub hosting: HostSettings,
+    /// A121: two games side by side on this PC.
+    pub split: crate::split::SplitSettings,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             library: Vec::new(),
             extra: String::new(),
             hosting: HostSettings::default(),
+            split: crate::split::SplitSettings::default(),
         }
     }
 }

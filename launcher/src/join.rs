@@ -304,6 +304,14 @@ pub fn stamp() -> String {
 
 /// Runs the plan: DLL, save, then larp in its own console window. Windows only.
 pub fn launch(req: &JoinRequest, plan: &Plan, cache: &Path) -> io::Result<Vec<String>> {
+    let mut notes = prepare(req, plan, cache)?;
+    start(&req.larp_root, &plan.script, &plan.env)?;
+    notes.push(format!("Started larp as \"{}\" -> {}:{}", req.name.trim(), plan.host, plan.port));
+    Ok(notes)
+}
+
+/// Everything LAUNCH does before starting larp: the DLL into `mods\`, the chosen save into larp.
+pub fn prepare(req: &JoinRequest, plan: &Plan, cache: &Path) -> io::Result<Vec<String>> {
     if larp::is_running() {
         return Err(io::Error::other("larp is already running: close it first."));
     }
@@ -316,8 +324,6 @@ pub fn launch(req: &JoinRequest, plan: &Plan, cache: &Path) -> io::Result<Vec<St
             notes.push(format!("Your previous save is in {}", b.display()));
         }
     }
-    start(&req.larp_root, &plan.script, &plan.env)?;
-    notes.push(format!("Started larp as \"{}\" -> {}:{}", req.name.trim(), plan.host, plan.port));
     Ok(notes)
 }
 

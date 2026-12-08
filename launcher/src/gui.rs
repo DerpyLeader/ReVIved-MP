@@ -5,7 +5,7 @@ use eframe::egui::{
     self, text::LayoutJob, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
     Layout, Margin, RichText, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui,
 };
-use revived_launcher::{config, config::Settings, host, join, larp, larp::Console, saves};
+use revived_launcher::{config, config::Settings, host, join, larp, larp::Console, saves, sessions, split};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -175,17 +175,19 @@ enum Page {
     Play,
     Host,
     Saves,
+    Sessions,
     Larp,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::Play, Page::Host, Page::Saves, Page::Larp, Page::About];
+    const ALL: [Page; 6] = [Page::Play, Page::Host, Page::Saves, Page::Sessions, Page::Larp, Page::About];
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
             Page::Host => "Host",
             Page::Saves => "Saves",
+            Page::Sessions => "Sessions",
             Page::Larp => "Larp",
             Page::About => "About",
         }
@@ -196,11 +198,13 @@ impl Page {
             (Page::Play, true) => "\u{E768}",
             (Page::Host, true) => "\u{E774}",
             (Page::Saves, true) => "\u{E74E}",
+            (Page::Sessions, true) => "\u{E81C}",
             (Page::Larp, true) => "\u{E713}",
             (Page::About, true) => "\u{E946}",
             (Page::Play, false) => "▶",
             (Page::Host, false) => "◎",
             (Page::Saves, false) => "▣",
+            (Page::Sessions, false) => "◷",
             (Page::Larp, false) => "⚙",
             (Page::About, false) => "ℹ",
         }
@@ -241,6 +245,23 @@ struct App {
     save_notes: Vec<(Color32, String)>,
     last: Instant,
     shot: Option<(PathBuf, u32)>,
+    /// What the launcher started and is watching (A121).
+    live: Option<Live>,
+    live_at: Instant,
+    sessions: Vec<sessions::Session>,
+    sessions_at: Option<Instant>,
+    /// The session whose details are open (by its start time).
+    session_open: Option<i64>,
+}
+
+/// A game the launcher started and watches until it closes.
+enum Live {
+    /// LAUNCH through larp's series-s.cmd: watched with tasklist; ends the session when larp is gone.
+    Join { dir: PathBuf, seen: bool, since: Instant },
+    /// Split screen: both games are our children.
+    Split(split::Running),
+    /// Launch with no mods.
+    Plain(std::process::Child),
 }
 
 impl App {
@@ -261,6 +282,7 @@ impl App {
         let page = match std::env::var("REVIVED_LAUNCHER_PAGE").unwrap_or_default().as_str() {
             "host" => Page::Host,
             "saves" => Page::Saves,
+            "sessions" => Page::Sessions,
             "larp" => Page::Larp,
             "about" => Page::About,
             _ => Page::Play,
@@ -293,6 +315,12 @@ impl App {
             save_notes: Vec::new(),
             last: Instant::now() - Duration::from_secs(10),
             shot,
+            live: None,
+            live_at: Instant::now(),
+            sessions: Vec::new(),
+            sessions_at: None,
+            // Preview builds: REVIVED_LAUNCHER_OPEN=<start seconds> opens a session's details.
+            session_open: std::env::var("REVIVED_LAUNCHER_OPEN").ok().and_then(|v| v.parse().ok()),
         };
         app.reload_saves();
         if app.s.hosting.bind.is_empty() {
@@ -344,7 +372,11 @@ impl App {
                 }
             }
         }
-        if self.server.is_some() {
+        if self.live.is_some() && self.live_at.elapsed() >= Duration::from_secs(1) {
+            self.live_at = Instant::now();
+            self.poll_live();
+        }
+        if self.server.is_some() || self.live.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         // Preview builds: a screenshot after the window settled, then close.
@@ -403,6 +435,7 @@ impl eframe::App for App {
             Page::Play => self.play(ui),
             Page::Host => self.host_page(ui),
             Page::Saves => self.saves_page(ui),
+            Page::Sessions => self.sessions_page(ui),
             Page::Larp => self.larp_page(ui),
             Page::About => self.about(ui),
         });
@@ -637,7 +670,18 @@ impl App {
 
     // ---------- Play ----------
     fn play(&mut self, ui: &mut Ui) {
-        let req = self.request();
+        let mut req = self.request();
+        if self.s.split.on && self.s.split.local_server {
+            // Split screen's own server: the one running on Host if there is one, else one on 127.0.0.1.
+            req.host = match &self.server {
+                Some(_) if !self.s.hosting.bind.is_empty() && self.s.hosting.bind != "0.0.0.0" => self.s.hosting.bind.clone(),
+                _ => "127.0.0.1".into(),
+            };
+            req.port = self.s.hosting.port;
+            if self.server.is_some() {
+                req.password = self.s.hosting.password.clone();
+            }
+        }
         let planned = join::plan(&req);
         egui::Panel::bottom("launch")
             .resizable(false)
@@ -753,6 +797,8 @@ impl App {
             }
         });
 
+        self.split_section(ui);
+
         section(ui, "Advanced", "");
         egui::CollapsingHeader::new(text("Extra ReVIved settings", 15.0, SILVER)).show(ui, |ui| {
             ui.label(text("One REVIVED_NAME=value per line, for tests the agents ask for. Leave empty to play.", 13.5, MUTED));
@@ -789,13 +835,42 @@ impl App {
             status_line(ui, *c, n);
         }
         ui.add_space(6.0);
+        let split = self.s.split.on;
+        let split_problem = if split { self.s.split.problem(&self.s.name) } else { None };
+        if let Some(p) = &split_problem {
+            status_line(ui, WARN, p);
+        }
+        let ready = ready && split_problem.is_none() && self.live.is_none();
         let steps = match planned {
+            Ok((p, _)) if split => {
+                let mut v: Vec<String> = p.steps.iter().take(p.steps.len().saturating_sub(1)).cloned().collect();
+                if self.s.split.local_server && self.server.is_none() {
+                    v.push(format!("Start a server on this PC (127.0.0.1:{})", self.s.hosting.port));
+                }
+                v.push(format!(
+                    "Start game 1 (left, {}) as \"{}\", then game 2 (right, {}) as \"{}\" on a copy of the save, both connecting to {}:{}",
+                    self.s.split.control1.label(),
+                    self.s.name.trim(),
+                    self.s.split.control2.label(),
+                    self.s.split.name2_or(&self.s.name),
+                    p.host,
+                    p.port
+                ));
+                v.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect::<Vec<_>>().join("\n")
+            }
             Ok((p, _)) => p.steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect::<Vec<_>>().join("\n"),
             Err(problems) => problems.iter().filter(|p| p.blocks).map(|p| format!("• {}", p.text)).collect::<Vec<_>>().join("\n"),
         };
         let mut clicked = false;
+        let mut plain = false;
+        let can_plain = self.larp.is_larp() && self.larp.game_ok && self.live.is_none();
         ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
             clicked = launch_button(ui, ready).clicked() && ready;
+            ui.add_space(10.0);
+            plain = sized_button(ui, "No mods", 120.0, can_plain, false)
+                .on_hover_text("Launch with no mods: plain larp, ReVIved not loaded, no server. Your normal save and settings.")
+                .clicked()
+                && can_plain;
             ui.add_space(12.0);
             // The box takes what is left, and its text wraps.
             egui::Frame::NONE
@@ -811,19 +886,321 @@ impl App {
                     });
                 });
         });
+        if plain {
+            self.launch_plain();
+        }
         if clicked {
             self.notes.clear();
             if let Ok((plan, _)) = planned {
-                match join::launch(req, plan, &config::cache()) {
-                    Ok(notes) => {
-                        self.s.remember(&plan.host, plan.port);
-                        for n in notes {
-                            self.notes.push((GOOD, n));
-                        }
-                    }
-                    Err(e) => self.notes.push((BAD, format!("Couldn't start: {e}"))),
+                if split {
+                    self.launch_split(req, plan);
+                } else {
+                    self.launch_join(req, plan);
                 }
             }
+        }
+    }
+
+    fn split_section(&mut self, ui: &mut Ui) {
+        section(ui, "Split screen", "Two games side by side on this PC, each with its own controls: test multiplayer by yourself, or play with someone next to you.");
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                if segment(ui, !self.s.split.on, "One game").clicked() {
+                    self.s.split.on = false;
+                }
+                if segment(ui, self.s.split.on, "Split screen (two games)").clicked() {
+                    self.s.split.on = true;
+                }
+            });
+            if !self.s.split.on {
+                return;
+            }
+            ui.add_space(12.0);
+            let name2_hint = self.s.split.name2_or(&self.s.name);
+            row(ui, "Player 2 name", "The right-hand game's player.", |ui| {
+                field(ui, &mut self.s.split.name2, ui.available_width(), &name2_hint, false);
+            });
+            for (n, side) in [(1u8, "left"), (2, "right")] {
+                let hint = if n == 1 { "Player 1 (your name above), on the left half of the screen." } else { "Player 2, on the right half." };
+                row(ui, &format!("Game {n} ({side}) plays with"), hint, |ui| {
+                    let c = if n == 1 { &mut self.s.split.control1 } else { &mut self.s.split.control2 };
+                    egui::ComboBox::from_id_salt(("control", n))
+                        .width(ui.available_width() - 8.0)
+                        .selected_text(text(c.label(), 15.0, INK))
+                        .show_ui(ui, |ui| {
+                            for k in split::Control::ALL {
+                                ui.selectable_value(c, k, k.label());
+                            }
+                        });
+                });
+            }
+            row(ui, "Server", "A server on this PC needs nothing else. Or both games join the address under Server above.", |ui| {
+                if segment(ui, self.s.split.local_server, "On this PC").clicked() {
+                    self.s.split.local_server = true;
+                }
+                if segment(ui, !self.s.split.local_server, "The address above").clicked() {
+                    self.s.split.local_server = false;
+                }
+            });
+            for line in [
+                "Controllers are numbered in the order Windows connected them: an Xbox controller's light shows its number (1 to 4).",
+                "Mouse & keyboard goes to whichever game window you last clicked; a controller always drives its own game.",
+                "Xbox-style (XInput) controllers only. A PlayStation controller works through Steam Input or DS4Windows.",
+                "Game 2 plays on a fresh copy of your current save and settings (Larp\\data-p2), made at each launch. It starts once game 1 is in the world.",
+            ] {
+                ui.label(text(format!("•  {line}"), 13.5, MUTED));
+            }
+            if let Some(Live::Split(run)) = &mut self.live {
+                ui.add_space(8.0);
+                let label = if run.waiting_for_second() { "Close game 1 (game 2 hasn't started)" } else { "Close both games" };
+                if button(ui, label).clicked() {
+                    run.stop();
+                }
+            }
+        });
+    }
+
+    fn new_session(&self, mode: &str, host: &str, port: u16, names: Vec<String>) -> std::io::Result<PathBuf> {
+        let meta = sessions::Meta {
+            started: chrono::Utc::now().timestamp(),
+            ended: None,
+            host: host.to_string(),
+            port,
+            names,
+            mode: mode.into(),
+            console: self.s.console.label().into(),
+            launcher: revived_launcher::VERSION.into(),
+        };
+        sessions::create(&meta, &join::stamp())
+    }
+
+    /// LAUNCH: one game through larp's own series-s.cmd, its log in a new session folder.
+    fn launch_join(&mut self, req: &join::JoinRequest, plan: &join::Plan) {
+        let dir = match self.new_session("join", &plan.host, plan.port, vec![req.name.trim().to_string()]) {
+            Ok(d) => d,
+            Err(e) => return self.notes.push((BAD, format!("Couldn't make the session folder: {e}"))),
+        };
+        let mut plan = plan.clone();
+        for (k, v) in plan.env.iter_mut() {
+            match k.as_str() {
+                "REVIVED_LOG" => *v = sessions::log_path(&dir, 1).to_string_lossy().into_owned(),
+                "REVIVED_CLIENT_STATUS" => *v = sessions::status_path(&dir, 1).to_string_lossy().into_owned(),
+                _ => {}
+            }
+        }
+        match join::launch(req, &plan, &config::cache()) {
+            Ok(notes) => {
+                self.s.remember(&plan.host, plan.port);
+                for n in notes {
+                    self.notes.push((GOOD, n));
+                }
+                self.live = Some(Live::Join { dir, seen: false, since: Instant::now() });
+            }
+            Err(e) => {
+                let _ = sessions::delete(&dir);
+                self.notes.push((BAD, format!("Couldn't start: {e}")));
+            }
+        }
+    }
+
+    /// Split screen: the server if asked for, then game 1, and game 2 once game 1 is in the world.
+    fn launch_split(&mut self, req: &join::JoinRequest, plan: &join::Plan) {
+        if self.s.split.local_server && self.server.is_none() {
+            let Some(exe) = self.server_exe.clone() else {
+                return self.notes.push((BAD, "No server\\revived-server.exe beside the launcher: can't start a local server.".into()));
+            };
+            let mut hs = self.s.hosting.clone();
+            hs.bind = "127.0.0.1".into();
+            match host::Server::start(&exe, &hs) {
+                Ok(srv) => {
+                    self.server_lines.clear();
+                    self.server = Some(srv);
+                    self.server_note = Some((GOOD, format!("Running on 127.0.0.1:{} for split screen (only this PC can join).", hs.port)));
+                    self.notes.push((GOOD, format!("Started a server on 127.0.0.1:{}", hs.port)));
+                }
+                Err(e) => return self.notes.push((BAD, format!("Couldn't start the server: {e}"))),
+            }
+        }
+        let notes = match join::prepare(req, plan, &config::cache()) {
+            Ok(n) => n,
+            Err(e) => return self.notes.push((BAD, format!("Couldn't start: {e}"))),
+        };
+        let names = vec![req.name.trim().to_string(), self.s.split.name2_or(&req.name)];
+        let dir = match self.new_session("split", &plan.host, plan.port, names) {
+            Ok(d) => d,
+            Err(e) => return self.notes.push((BAD, format!("Couldn't make the session folder: {e}"))),
+        };
+        let games = split::games(&req.larp_root, self.s.console, &plan.env, &req.name, &self.s.split, &dir);
+        match split::Running::start(&req.larp_root, &dir, games) {
+            Ok(run) => {
+                for n in notes {
+                    self.notes.push((GOOD, n));
+                }
+                if !self.s.split.local_server {
+                    self.s.remember(&plan.host, plan.port);
+                }
+                self.live = Some(Live::Split(run));
+            }
+            Err(e) => {
+                let _ = sessions::delete(&dir);
+                self.notes.push((BAD, format!("Couldn't start game 1: {e}")));
+            }
+        }
+    }
+
+    /// "No mods": larp by itself (LARP_NO_MODS=1), the normal save and settings.
+    fn launch_plain(&mut self) {
+        self.notes.clear();
+        let Some(root) = self.s.larp_root.clone() else { return };
+        if larp::is_running() {
+            return self.notes.push((WARN, "larp is already running: close it first.".into()));
+        }
+        match larp::start_plain(&root, self.s.console) {
+            Ok(child) => {
+                self.notes.push((GOOD, format!("Started larp with no mods ({}). Its log: Larp\\logs\\play.log", self.s.console.label())));
+                self.live = Some(Live::Plain(child));
+            }
+            Err(e) => self.notes.push((BAD, format!("Couldn't start larp: {e}"))),
+        }
+    }
+
+    /// About once a second while something runs: split screen's steps, and the end of a session.
+    fn poll_live(&mut self) {
+        let mut ended: Option<Option<PathBuf>> = None;
+        match &mut self.live {
+            Some(Live::Join { dir, seen, since }) => {
+                let running = larp::is_running();
+                if running {
+                    *seen = true;
+                } else if *seen || since.elapsed() > Duration::from_secs(600) {
+                    ended = Some(Some(dir.clone()));
+                }
+            }
+            Some(Live::Split(run)) => {
+                let before = run.notes.len();
+                let done = run.poll();
+                for n in run.notes[before..].to_vec() {
+                    self.notes.push((GOOD, n));
+                }
+                if done {
+                    ended = Some(Some(run.session.clone()));
+                }
+            }
+            Some(Live::Plain(child)) => {
+                if child.try_wait().ok().flatten().is_some() {
+                    ended = Some(None);
+                }
+            }
+            None => {}
+        }
+        if let Some(dir) = ended {
+            self.live = None;
+            if let Some(dir) = dir {
+                if let Some(mut m) = sessions::read_meta(&dir) {
+                    m.ended = Some(chrono::Utc::now().timestamp());
+                    let _ = sessions::write_meta(&dir, &m);
+                }
+                self.notes.push((MUTED, "The game closed. Its stats are on the Sessions page.".into()));
+                self.sessions_at = None;
+            } else {
+                self.notes.push((MUTED, "larp closed.".into()));
+            }
+        }
+    }
+
+    // ---------- Sessions ----------
+    fn sessions_page(&mut self, ui: &mut Ui) {
+        if self.sessions_at.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+            self.sessions_at = Some(Instant::now());
+            self.sessions = sessions::list();
+            if let Some(o) = self.s.larp_root.as_deref().and_then(sessions::older) {
+                self.sessions.push(o);
+            }
+        }
+        self.page_frame(ui, |app, ui| app.sessions_body(ui));
+    }
+
+    fn sessions_body(&mut self, ui: &mut Ui) {
+        title(ui, "Sessions");
+        ui.label(text(
+            "Every game you launch from here, newest first: how long it lasted, who was there, your ping, and what went out of sync. Read from the ReVIved logs, so a session still running shows what it has so far.",
+            14.5,
+            MUTED,
+        ));
+        ui.add_space(6.0);
+        if self.sessions.is_empty() {
+            card(ui, |ui| {
+                ui.label(text("No sessions yet. Press LAUNCH on Play; when the game closes its stats show up here.", 14.5, MUTED));
+            });
+            return;
+        }
+        let list = self.sessions.clone();
+        let mut delete = None;
+        for sess in &list {
+            let open = self.session_open == Some(sess.started());
+            let live = matches!(&self.live, Some(Live::Join { dir, .. }) if Some(dir) == sess.dir.as_ref())
+                || matches!(&self.live, Some(Live::Split(r)) if Some(&r.session) == sess.dir.as_ref());
+            egui::Frame::NONE
+                .fill(if open { CARD } else { RAISED })
+                .stroke(Stroke::new(1.0, if open { ACCENT } else { LINE }))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(18, 12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let head = ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            let when_text = when(sess.started().max(0) as u64);
+                            let mode = match sess.meta.mode.as_str() {
+                                "split" => " · split screen",
+                                _ => "",
+                            };
+                            let state = if live { "  · running now" } else { "" };
+                            ui.label(strong(format!("{when_text}{mode}{state}"), 15.5, if live { NEON } else { INK }));
+                            ui.label(text(session_line(sess), 13.5, MUTED));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let r = ui.add(egui::Button::new(text(if open { "Hide" } else { "Details" }, 14.0, INK)).min_size(egui::vec2(84.0, 32.0)));
+                            if r.clicked() {
+                                self.session_open = if open { None } else { Some(sess.started()) };
+                            }
+                            if let Some(d) = &sess.dir {
+                                if !live && self.delete_button(ui, d) {
+                                    delete = Some(d.clone());
+                                }
+                            }
+                        });
+                    });
+                    let _ = head;
+                    if open {
+                        ui.add_space(8.0);
+                        for (i, g) in sess.games.iter().enumerate() {
+                            if sess.games.len() > 1 {
+                                ui.label(strong(format!("Game {} · {}", i + 1, g.name.clone().unwrap_or_default()), 15.0, ACCENT_TEXT));
+                            }
+                            game_details(ui, g);
+                            ui.add_space(6.0);
+                        }
+                        if sess.games.is_empty() {
+                            ui.label(text("No ReVIved log for this session (the game may not have loaded the mod).", 14.0, WARN));
+                        }
+                        if let Some(n) = &sess.note {
+                            ui.label(text(n, 13.0, FAINT));
+                        }
+                        if let Some(d) = &sess.dir {
+                            if button(ui, "Open the session's folder").on_hover_text("Its logs, to send to the agents").clicked() {
+                                open_folder(d);
+                            }
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+        }
+        if let Some(d) = delete {
+            self.confirm = None;
+            if let Err(e) = sessions::delete(&d) {
+                self.notes.push((BAD, format!("Couldn't delete it: {e}")));
+            }
+            self.sessions_at = None;
         }
     }
 
@@ -1491,6 +1868,90 @@ fn slot_row(ui: &mut Ui, s: &saves::Slot) {
     });
 }
 
+/// "36 min · 2 players · ping 2.1 ms · 57 sync problems · no errors" for a session's row.
+fn session_line(s: &sessions::Session) -> String {
+    let mut parts = vec![duration(s.seconds())];
+    let players = s.games.iter().map(|g| g.players_max).max().unwrap_or(0);
+    if players > 0 {
+        parts.push(format!("{players} player{}", if players == 1 { "" } else { "s" }));
+    }
+    if let Some(p) = s.games.first().and_then(|g| g.ping_avg) {
+        parts.push(format!("ping {p:.1} ms"));
+    }
+    let sync: u64 = s.games.iter().map(|g| g.sync.iter().filter(|c| c.of.is_none()).map(|c| c.n).sum::<u64>()).sum();
+    parts.push(format!("{sync} sync problem{}", if sync == 1 { "" } else { "s" }));
+    let errors: u32 = s.games.iter().map(|g| g.error_count).sum();
+    parts.push(if errors == 0 { "no errors".into() } else { format!("{errors} error{}", if errors == 1 { "" } else { "s" }) });
+    let server = s.games.first().and_then(|g| g.server.clone()).unwrap_or_else(|| format!("{}:{}", s.meta.host, s.meta.port));
+    if !server.trim_matches(':').is_empty() && server != ":0" {
+        parts.push(server);
+    }
+    parts.join("  ·  ")
+}
+
+fn duration(secs: f64) -> String {
+    let m = (secs / 60.0).round() as u64;
+    match m {
+        0 => format!("{:.0} s", secs.max(0.0)),
+        1..=59 => format!("{m} min"),
+        _ => format!("{} h {} min", m / 60, m % 60),
+    }
+}
+
+/// One game's numbers in a session's details.
+fn game_details(ui: &mut Ui, g: &sessions::Stats) {
+    let kv = |ui: &mut Ui, k: &str, v: String| {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(190.0, 20.0), Sense::hover());
+            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, k, FontId::proportional(14.0), MUTED);
+            ui.label(text(v, 14.5, INK));
+        });
+    };
+    let lasted = match g.joined_seconds() {
+        Some(j) => format!("{} (in the session {})", duration(g.seconds), duration(j)),
+        None => format!("{} (never joined)", duration(g.seconds)),
+    };
+    kv(ui, "Lasted", lasted);
+    let others: Vec<String> = g.others.iter().cloned().collect();
+    kv(ui, "Players", if g.players_max == 0 { "-".into() } else if others.is_empty() {
+        format!("{} at most (only you)", g.players_max)
+    } else {
+        format!("{} at most · with {}", g.players_max, others.join(", "))
+    });
+    kv(ui, "Ping", match (g.ping_min, g.ping_avg, g.ping_max) {
+        (Some(lo), Some(avg), Some(hi)) => format!("average {avg:.1} ms · lowest {lo:.1} ms · highest {hi:.1} ms ({} readings, one every 5 s)", g.ping_samples),
+        _ => "no readings (not joined long enough)".into(),
+    });
+    if let Some(v) = &g.version {
+        kv(ui, "ReVIved build", v.clone());
+    }
+    if let Some(r) = &g.refused {
+        kv(ui, "Refused", r.clone());
+    }
+    if g.dropped {
+        kv(ui, "Ended by", "the server closing or going silent".into());
+    }
+    ui.add_space(4.0);
+    ui.label(strong("Out of sync", 14.5, INK));
+    for c in &g.sync {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(190.0, 20.0), Sense::hover());
+            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, c.what, FontId::proportional(14.0), MUTED);
+            let n = match c.of {
+                Some(of) if of > 0 => format!("{} of {} ({:.1}%)", c.n, of, c.n as f64 * 100.0 / of as f64),
+                _ => c.n.to_string(),
+            };
+            ui.label(text(n, 14.5, if c.n == 0 { GOOD } else { INK }));
+            ui.add(egui::Label::new(text(c.means, 13.0, FAINT)).wrap());
+        });
+    }
+    ui.add_space(4.0);
+    ui.label(strong(if g.error_count == 0 { "Errors: none".to_string() } else { format!("Errors: {}", g.error_count) }, 14.5, if g.error_count == 0 { GOOD } else { WARN }));
+    for e in &g.errors {
+        ui.label(RichText::new(e).family(FontFamily::Monospace).size(12.5).color(SILVER));
+    }
+}
+
 /// A button with a short explanation of what it does beside it.
 fn action(ui: &mut Ui, what: &str, button: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -1506,7 +1967,11 @@ fn launch_button(ui: &mut Ui, enabled: bool) -> egui::Response {
 }
 
 fn big_button(ui: &mut Ui, label: &str, enabled: bool, primary: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(210.0, 58.0), if enabled { Sense::click() } else { Sense::hover() });
+    sized_button(ui, label, 210.0, enabled, primary)
+}
+
+fn sized_button(ui: &mut Ui, label: &str, width: f32, enabled: bool, primary: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 58.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     let hovered = enabled && resp.hovered();
     if primary && enabled {
@@ -1524,7 +1989,8 @@ fn big_button(ui: &mut Ui, label: &str, enabled: bool, primary: bool) -> egui::R
     p.rect_filled(rect, CornerRadius::same(6), fill);
     p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, if primary { ACCENT } else { EDGE }), StrokeKind::Inside);
     let color = if enabled { Color32::WHITE } else { FAINT };
-    p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(19.0, bold()), color);
+    let size = if width < 180.0 { 16.0 } else { 19.0 };
+    p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(size, bold()), color);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
