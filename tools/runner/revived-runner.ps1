@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.6 (A93: command files for both games, live.txt: shot/fire/end while a job runs)'
+$Version = 'revived-runner 0.4.7 (A93: two games side by side, command files, live.txt: shot/fire/end)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -98,6 +98,7 @@ public static class RvWin {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     public static void Center(IntPtr h) { RECT r; if (GetWindowRect(h, out r)) { SetCursorPos((r.L + r.R) / 2, (r.T + r.B) / 2); } }
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, out RECT r, uint winini);
     public static uint MouseBtn(uint flags) {
         INPUT[] i = new INPUT[1]; i[0].type = 0; i[0].u.mi.dwFlags = flags;
         return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
@@ -132,6 +133,28 @@ function Send-Key($proc, [int]$vk, [double]$holdSeconds = 0.08) {
     return $true
 }
 
+# 0.4.7 (tester, 2026-12-07): two-game jobs sit side by side, nothing overlapping: game 1 fills the left half of
+# the work area (the desktop without the taskbar), game 2 the right half. $side is 0 (left) or 1 (right).
+function Place-Game($p, [int]$side) {
+    try {
+        $p.Refresh(); $h = $p.MainWindowHandle
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        $dr = New-Object RvWin+RECT
+        [void][RvWin]::GetWindowRect([RvWin]::GetDesktopWindow(), [ref]$dr)
+        $wa = New-Object RvWin+RECT
+        $got = [RvWin]::SystemParametersInfo(0x30, 0, [ref]$wa, 0)
+        # The work area must be in the units GetWindowRect uses (0.4.3: another API reported a scaled size).
+        if (-not $got -or [math]::Abs(($wa.R - $wa.L) - ($dr.R - $dr.L)) -gt 4) {
+            $wa = $dr; $wa.B = $dr.B - [int](($dr.B - $dr.T) * 0.045)
+        }
+        $hw = [int](($wa.R - $wa.L) / 2); $hh = [int]($wa.B - $wa.T)
+        [void][RvWin]::ShowWindow($h, 4)
+        [void][RvWin]::MoveWindow($h, $wa.L + $side * $hw, $wa.T, $hw, $hh, $true)
+        Say "window placed: game $($side + 1) at x $($wa.L + $side * $hw), ${hw}x${hh}"
+        return $true
+    } catch { Say "placing a window failed: $($_.Exception.Message)"; return $false }
+}
+
 function Save-Shot([string]$path, $proc) {
     try {
         $proc.Refresh(); $h = $proc.MainWindowHandle
@@ -144,7 +167,7 @@ function Save-Shot([string]$path, $proc) {
         $ok = [RvWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
         # A flip-model D3D12 window can come back black from PrintWindow: copy the screen area instead when
         # larp is in front.
-        if (-not $ok -or $script:Tiled -or [RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) {
+        if (-not $ok -or [RvWin]::PidOf([RvWin]::GetForegroundWindow()) -eq [uint32]$proc.Id) {
             $g2 = [System.Drawing.Graphics]::FromImage($bmp)
             $g2.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $hh)); $g2.Dispose()
         }
@@ -341,7 +364,7 @@ function Run-Job($jobFile) {
     $worldAt = $null; $reason = ''; $lastEnter = Get-Date '2000-01-01'; $lastShot = Get-Date '2000-01-01'
     $enters = 0; $enterRefused = 0; $done = @{}; $probe = @{}
     $proc2 = $null; $world2At = $null; $start2 = $null; $lastEnter2 = Get-Date '2000-01-01'; $enters2 = 0; $envs2 = $null; $probe2 = @{}
-    $script:Tiled = $false
+    $script:Tiled = $false; $script:TileState = 0
     while ($true) {
         Start-Sleep -Milliseconds 500
         $now = Get-Date; $t = ($now - $start).TotalSeconds
@@ -352,6 +375,11 @@ function Run-Job($jobFile) {
         if (-not $worldAt -and $probe.phase -eq 'in_world') {
             $worldAt = $now; $result.world_after_s = [int]$t; Say "world reached after $([int]$t) s (pos $($probe.pos))"
             if ($job.bot -and $botsAt -ne 'start') { & $startBots }
+        }
+        # 0.4.7: side by side from the start: game 1 left as soon as it has a window, game 2 right as soon as it has.
+        if ($job.second -and $job.second.tile -ne $false) {
+            if ($script:TileState -lt 1 -and $proc -and -not $proc.HasExited) { if (Place-Game $proc 0) { $script:TileState = 1 } }
+            if ($script:TileState -eq 1 -and $proc2 -and -not $proc2.HasExited) { if (Place-Game $proc2 1) { $script:TileState = 2 } }
         }
         # 0.4.0 (A93): the second game. Started once the first is in the world, on its own data folder, log and
         # status files and its own player name; Enter until it is in the world too; then both windows are tiled
@@ -385,21 +413,8 @@ function Run-Job($jobFile) {
             if ($probe2.phase -eq 'in_world') {
                 $world2At = $now; $result.second.world_after_s = [int]($now - $start2).TotalSeconds
                 Say "second game in the world after $([int]($now - $start2).TotalSeconds) s (pos $($probe2.pos))"
-                # 0.4.4: tiling only when the job asks (second.tile). The tester's desktop is 1366x768 and larp's
-                # window is larger than it; PrintWindow captures both games at full size without tiling.
-                if ($job.second.tile) { try {
-                    $proc.Refresh(); $proc2.Refresh()
-                    # 0.4.2: the monitor game 1 is on (the primary one reported 1366 px on the tester's PC).
-                    # 0.4.3: the desktop's size in the same units GetWindowRect uses (Forms reported 1366 px
-                    # for a 3840 px desktop, which made 683x410 tiles and the wheel drag left the window).
-                    $dr = New-Object RvWin+RECT
-                    [void][RvWin]::GetWindowRect([RvWin]::GetDesktopWindow(), [ref]$dr)
-                    $hw = [int](($dr.R - $dr.L) / 2); $hh2 = [int]([math]::Min(($dr.B - $dr.T) - 80, $hw * 0.6))
-                    [void][RvWin]::MoveWindow($proc.MainWindowHandle, $dr.L, $dr.T, $hw, $hh2, $true)
-                    [void][RvWin]::MoveWindow($proc2.MainWindowHandle, $dr.L + $hw, $dr.T, $hw, $hh2, $true)
-                    $script:Tiled = $true
-                    Say "windows tiled: ${hw}x${hh2} each"
-                } catch { Say "tiling failed: $($_.Exception.Message)" } }
+                # 0.4.7: place both again now that both are in the world (a window can change size on the way).
+                if ($job.second.tile -ne $false) { [void](Place-Game $proc 0); [void](Place-Game $proc2 1) }
             } elseif (($now - $lastEnter2).TotalSeconds -ge 2 -and ($now - $start2).TotalSeconds -ge 15) {
                 if (Send-Key $proc2 0x0D) { $enters2++ }
                 $lastEnter2 = $now
@@ -534,7 +549,7 @@ function Run-Job($jobFile) {
         if (-not $proc2.HasExited) { try { Stop-Process -Id $proc2.Id -Force } catch {} }
         $result.second.enters_sent = $enters2; $result.second.probe_last = $probe2
     }
-    $script:Tiled = $false
+    $script:Tiled = $false; $script:TileState = 0
     foreach ($p in @($script:bots)) { if ($p -and -not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} } }
     if ($server -and -not $server.HasExited) { try { Stop-Process -Id $server.Id -Force } catch {} }
     if ($job.bot) {

@@ -41,3 +41,9 @@ A job with `second` and a long `world_seconds` keeps both games up. In `results\
 - `cmd.txt` / `cmd-2.txt`: commands for game 1 / game 2 (`client/src/game/cmd.rs`); append lines while the job runs
   (rewrite the whole file with the old lines kept; lines already run are skipped). Results: `cmd.txt.log`, `cmd-2.txt.log`.
 - `live.txt`: `shot NAME` (screenshots of both games as `live-NAME.jpg`, `live-NAME-p2.jpg`) and `end`.
+
+## Window layout for two-game jobs (0.4.7)
+Asked for by the tester (2026-12-07): both games visible on one screen, not overlapping. Game 1 fills the left half
+of the work area (the desktop without the taskbar) as soon as it has a window, game 2 the right half as soon as it
+has one, and both are placed again when both are in the world. `"second": {"tile": false}` leaves the windows alone.
+Screenshots still come from each window (PrintWindow), so the layout does not change them.
