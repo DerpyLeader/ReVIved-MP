@@ -29,3 +29,18 @@ Requested by the tester 2026-12-07: NPC shots on the host are not passed to the 
   with TASK_COMBAT_PED, once per officer in 20 s. NPCs on the host flee a remote player's pointed gun (12 m,
   35 degree cone) as well as shots. **Untested with an armed NPC**: none appeared in c93-47..49 (officers
   stayed in cars or walked up unarmed). `law`, `combat`, `wanted N` test commands.
+
+- 2026-12-08 00:30 (Agent A), c93-51 (c974, released as 0.0.63): **weapon in hand and aim verified** between
+  two games: 5 officers armed on the host, the 5 copies on game 2 hold the same item and were given the aim
+  task at the host's player. Not seen yet: an NPC firing (shot playback), officers attacking a wanted
+  follower (ordered 8 and 23 times in two runs, effect not observed because the host is arrested about 75 s
+  after `wanted 4`), cover. Police have no health component (on foot or in cars), so `ped_has_health` is not a
+  "full ped" test for them.
+
+HANDOFF (Agent A, 2026-12-08)
+- Done: events 17/18, host reader, copy weapon/aim/shots code, wanted relay, law tasking, aim scare, tests.
+- Left: (1) a run where an NPC fires (give the host a weapon and shoot at officers, or wanted 5) to check
+  `shots_played` and damage on a follower; (2) a run where only the follower is wanted near officers that
+  are already there (host not wanted, so it is not arrested); (3) stop a follower's own game from dispatching
+  police of its own (not looked at); (4) cover flags are only read on peds with the health component.
+- Next step: job with host `weapon` + `shoot` at an officer at t=95, law/combat every 5 s.

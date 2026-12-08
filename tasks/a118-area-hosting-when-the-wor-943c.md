@@ -36,3 +36,6 @@ HANDOFF (Agent A, 2026-12-07)
   server/src/ambient.rs, not in revived-server.toml; (4) taken-over cars and peds are removed by us at 250 m,
   not by the title.
 - Next step: job like c93-46 but with game 2's menu keys left alone and `watch on` only on game 1.
+
+- 2026-12-08 (Agent A): the server's entity store is keyed by (kind, key) since c971: a ped and a vehicle of
+  one host can share a key (separate id spaces in the title; seen in c93-47), and one overwrote the other.

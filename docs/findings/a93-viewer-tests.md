@@ -497,3 +497,16 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
 - On game 2's screen the host's car lay on its side at t=130; not checked against the host's screen (the
   host showed the arrest).
 - Both games ran to the end.
+
+## c93-51 (0.0.63 c974 = the released build, 2026-12-08 00:25): NPC guns on the copies
+
+- Host, wanted level 4, t=90-100: 5-6 officers on foot 11-29 m away with a weapon in hand (item 298d4e30 or
+  5875b5dc), the host as target, flags combat + aiming + police; more armed ones in cars.
+- **Game 2 at the same time: 5 copies holding the same weapon as their original** (`copy_holds` equals the
+  host's item hash for each key; the weapon reader on the copies says the same), target = the host's player
+  id, 61-101 aim tasks given. Two newer entries had not drawn yet.
+- No officer fired in the window (shots 0 on the host), so playing NPC shots on the copies is still untested.
+- The host was arrested at about t=105 again. Its order to the officers to go after game 2's body (8 sent when
+  game 2's wanted level arrived) came right before that; its effect was not seen.
+- After the arrest game 2 took the area over with the police in it and read 8 armed officers of its own.
+- Both games ran to the end.
