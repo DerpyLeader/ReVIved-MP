@@ -263,6 +263,12 @@ pub enum Event {
     WorldWeather { prev: u32, next: u32, blend: f32 },
     /// `how`: 1 = died, 2 = went down (knocked out / incapacitated), so the host knocks its ped out instead.
     AmbientKill { key: u16, how: u8 },
+    /// A123 (0.0.69), both ways: an object of the world changed state on the sender's game: `state` bit 0 =
+    /// broken (a smashed display case, glass), bit 1 = fully looted (its valuables taken). The object is named
+    /// by its model hash and where it stands; every other player finds its own object of that model at that
+    /// place and gives it the same state. c→s `id` ignored; the server fills it and relays to everyone else,
+    /// and keeps the states for players who join later.
+    WorldObject { id: u8, model: u32, pos: [f32; 3], state: u8 },
 }
 
 /// Most outfit items an [`Event::Outfit`] carries.
@@ -310,6 +316,7 @@ impl Event {
             Event::VehicleStatus { .. } => 16,
             Event::AmbientCombat { .. } => 17,
             Event::Wanted { .. } => 18,
+            Event::WorldObject { .. } => 20,
             Event::VehicleLook { .. } => 19,
         }
     }
@@ -382,6 +389,12 @@ impl Event {
                 w.u8(*id);
                 w.u8(*level);
             }
+            Event::WorldObject { id, model, pos, state } => {
+                w.u8(*id);
+                w.u32(*model);
+                w.f32s(pos);
+                w.u8(*state);
+            }
             Event::VehicleLook { id, key, items } => {
                 w.u8(*id);
                 w.u16(*key);
@@ -425,6 +438,7 @@ impl Event {
                 }
                 Event::VehicleLook { id, key, items }
             }
+            20 => Event::WorldObject { id: r.u8()?, model: r.u32()?, pos: r.f32s()?, state: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -594,6 +608,7 @@ mod tests {
             Event::VehicleStatus { id: 3, key: 0x1234, doors_open: 0b101, doors_broken: 1, tyres: 2, windows: 0x80, body: 200, engine: 250 },
             Event::AmbientCombat { key: 0x0102, weapon: 0x7F02_43FE, target: 3, flags: 0b101, shots: 250 },
             Event::Wanted { id: 2, level: 3 },
+            Event::WorldObject { id: 2, model: 0x9614_E598, pos: [-920.5, -1043.0, 7.5], state: 3 },
             Event::VehicleLook { id: 0, key: 0x0018, items: vec![0xAABB_CCDD, 1, 2, 3] },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,

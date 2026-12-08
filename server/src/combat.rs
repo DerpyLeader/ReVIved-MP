@@ -34,6 +34,9 @@ pub const AMBIENT_COMBAT_BURST: f64 = 120.0;
 /// B121: Wanted events per second a player may send on average (on change and every 10 s while above 0).
 pub const WANTED_RATE: f64 = 2.0;
 pub const WANTED_BURST: f64 = 6.0;
+/// A123: world object states a player may report (a smash-and-grab breaks and empties a few cases a second).
+pub const OBJECT_RATE: f64 = 20.0;
+pub const OBJECT_BURST: f64 = 80.0;
 
 /// Token bucket: `rate` per second, at most `burst` stored.
 #[derive(Clone, Debug)]

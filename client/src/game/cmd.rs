@@ -7,6 +7,7 @@
 //!   leave_car [FLAGS|warp]    TASK_LEAVE_VEHICLE (flags, default 16 = warp out); `warp` moves the ped beside the car
 //!   goto X Y Z                long teleport of the local player (waits for the ground there, 10 s at most)
 //!   wear [-]HASH[:VARIANT]..  A123: the local outfit with those items added (or removed), applied to ourselves
+//!   objtest MODE [MODEL]      A123: glass|frag|shoot|loot|fix on the nearest fitting object within 14 m
 //!   enter_car                 into the driver's seat of the nearest vehicle (SET_PED_INTO_VEHICLE)
 //!   drive SPEED SECONDS       forward speed on our vehicle for that long
 //!   walk METRES               walk that far straight ahead (the nav task bodies use)
@@ -276,6 +277,74 @@ impl World {
                             format!("request refused ({refused} items refused)")
                         }
                     }
+                }
+                // A123 experiment: what makes an object "broken" / "looted" the way a player's smash-and-grab does.
+                // objtest glass|frag|shoot|loot|fix [MODEL]: the nearest object within 14 m (of that model) that
+                // is not yet broken (loot: not yet looted). The recorder (`record on`) logs what changes.
+                "objtest" => {
+                    let me_at = engine::position(local);
+                    let mode = a.unwrap_or("");
+                    let want: Option<u32> = b.and_then(|m| u32::from_str_radix(m, 16).ok());
+                    let n_broken = self.native(0xB633_BC1D_7540_48F3);
+                    let n_looted = self.native(0xFD17_A8A9_721B_E166);
+                    let mut best: Option<(f32, usize)> = None;
+                    for o in engine::Pool::Objects.live() {
+                        let d = engine::position(o).distance(me_at);
+                        if d > 14.0 || want.is_some_and(|m| engine::model_of(o) as u32 != m) {
+                            continue;
+                        }
+                        let ho = Handle(engine::script_handle(o));
+                        let done = if mode == "loot" {
+                            n_looted.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).bool())
+                        } else if mode == "fix" {
+                            !n_broken.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho).bool(false), 1).bool())
+                        } else {
+                            n_broken.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho).bool(false), 1).bool())
+                        };
+                        if !done && best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, o));
+                        }
+                    }
+                    match best {
+                        None => "no such object within 14 m".to_string(),
+                        Some((d, o)) => {
+                            let ho = Handle(engine::script_handle(o));
+                            let at = engine::position(o);
+                            let did = match mode {
+                                "glass" => self.native(0x091C_F70C_D19B_72E9).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(ho).vec3(at).f32(3.0).vec3(Vec3::new(0.0, 0.0, -1.0)).f32(1000.0).i32(0).bool(true), 0);
+                                    "BREAK_ENTITY_GLASS"
+                                }),
+                                "frag" => self.native(0x4064_66F5_5553_0CC3).map(|n| {
+                                    for i in 0..16 {
+                                        cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
+                                    }
+                                    "_DAMAGE_OBJECT_FRAGMENT_BY_INDEX 0..16"
+                                }),
+                                "shoot" => self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY).map(|n| {
+                                    let from = Vec3::new(at.x + (me_at.x - at.x) / d.max(0.5), at.y + (me_at.y - at.y) / d.max(0.5), at.z + 0.6);
+                                    let me_h = Handle(engine::script_handle(local));
+                                    cmd::invoke(n, Args::new().vec3(from).vec3(Vec3::new(at.x, at.y, at.z + 0.1)).i32(25).bool(true).u32(0x7f02_43fe).handle(me_h).bool(true).f32(-1.0).bool(false).handle(me_h).handle(Handle::NONE), 0);
+                                    "bullet from 1 m"
+                                }),
+                                "loot" => self.native(0x7001_6772_9430_A0C2).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(ho).bool(true), 0);
+                                    "_SET_ENTITY_FULLY_LOOTED true"
+                                }),
+                                "fix" => self.native(0xB837_42EA_063E_97EC).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(ho), 0);
+                                    "FIX_OBJECT_FRAGMENT"
+                                }),
+                                _ => None,
+                            };
+                            format!("{} on #{:05x} model={:08x} at=({:.1},{:.1},{:.1}) d={d:.1}", did.unwrap_or("nothing (mode or native missing)"), engine::entity_id(o) & 0x1ffff, engine::model_of(o) as u32, at.x, at.y, at.z)
+                        }
+                    }
+                }
+                "objs" => {
+                    use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_IN, OBJ_PASS_US_MAX, OBJ_SCANNED, OBJ_SENT};
+                    self.cmd.log.push(format!("objsync: label={} scanned={} pass_us_max={} sent={} in={} applied={} already={} pending={}", a.unwrap_or(""), OBJ_SCANNED.load(Relaxed), OBJ_PASS_US_MAX.load(Relaxed), OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), self.objs.pending.len()));
+                    "logged".to_string()
                 }
                 "enter_car" => {
                     let here = engine::position(local);

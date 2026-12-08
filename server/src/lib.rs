@@ -16,7 +16,9 @@ pub mod record;
 /// 0.0.68: AmbientKill carries hits (how >= 0x80), which a host before 0.0.68 would take for a death).
 /// Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 68;
+pub const MIN_PATCH_0_0: u16 = 69;
+/// A123: most world object states kept for joiners (the oldest key goes first).
+pub const MAX_OBJECTS: usize = 2000;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -73,6 +75,8 @@ struct Player {
     /// B121: AmbientCombat and Wanted from this player, rate-limited (see `combat`).
     ambient_combat: combat::Bucket,
     wanted: combat::Bucket,
+    /// A123: world object states (broken, looted) this player may report.
+    objects: combat::Bucket,
 }
 
 /// B121: a player's join backlog is fed into its connection while fewer reliable events than this wait there.
@@ -118,6 +122,8 @@ pub struct Server {
     pub dropped_events: u64,
     /// A113: the weather authority's last report (prev type, next type, blend), for relays and joiners.
     pub weather_now: Option<(u32, u32, f32)>,
+    /// A123: world objects reported broken / looted: (model, the place's bits) -> (place, state bits).
+    pub objects: std::collections::BTreeMap<(u32, [u32; 3]), ([f32; 3], u8)>,
     /// Shots and hits relayed or refused (B98).
     pub combat: combat::CombatStats,
     /// B99: ambient sync (host choice, the host's entities, relay).
@@ -144,6 +150,7 @@ impl Server {
             log: Vec::new(),
             dropped_events: 0,
             weather_now: None,
+            objects: std::collections::BTreeMap::new(),
             combat: combat::CombatStats::default(),
             ambient: ambient::Ambient::default(),
         }
@@ -299,6 +306,20 @@ impl Server {
                         }
                     } else {
                         self.combat.wanted_dropped += 1;
+                    }
+                }
+                // A123: a world object broke or was looted on a player's game: to everyone else, and kept.
+                Event::WorldObject { model, pos, state, .. } => {
+                    if pos.iter().all(|c| c.is_finite()) && self.players.get_mut(&id).is_some_and(|p| p.objects.take(now_us, combat::OBJECT_RATE, combat::OBJECT_BURST)) {
+                        let key = (model, [pos[0].to_bits(), pos[1].to_bits(), pos[2].to_bits()]);
+                        let s = self.objects.entry(key).or_insert((pos, 0));
+                        s.1 |= state & 3;
+                        if self.objects.len() > MAX_OBJECTS {
+                            self.objects.pop_first();
+                        }
+                        self.broadcast(Event::WorldObject { id, model, pos, state: state & 3 }, Some(id));
+                    } else {
+                        self.dropped_events += 1;
                     }
                 }
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient
@@ -460,6 +481,10 @@ impl Server {
         if let Some((prev, next, blend)) = self.weather_now {
             conn.send_event(Event::WorldWeather { prev, next, blend });
         }
+        // A123: what was broken or looted before they came (at most 300 at once).
+        for ((model, _), (pos, state)) in self.objects.iter().take(300) {
+            conn.send_event(Event::WorldObject { id: 0, model: *model, pos: *pos, state: *state });
+        }
         // A118: known to ambient sync from now on (it follows the first host until its first State says where
         // it is); queue_outfits tells it.
         if self.cfg.ambient {
@@ -470,7 +495,7 @@ impl Server {
         let backlog = self.queue_outfits(&mut conn, id);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST) });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST) });
         self.by_addr.insert(from, id);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));

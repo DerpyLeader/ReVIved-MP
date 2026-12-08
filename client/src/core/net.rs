@@ -147,6 +147,7 @@ pub fn run(
                 Ok(ToNet::WorldWeather { prev, next, blend }) => link.send_event(Event::WorldWeather { prev, next, blend }),
                 Ok(ToNet::AmbientCombat { key, weapon, target, flags, shots }) => link.send_event(Event::AmbientCombat { key, weapon, target, flags, shots }),
                 Ok(ToNet::Wanted(level)) => link.send_event(Event::Wanted { id: 0, level }),
+                Ok(ToNet::WorldObject { model, pos, state }) => link.send_event(Event::WorldObject { id: 0, model, pos, state }),
                 Ok(ToNet::VehicleLook { key, items }) => link.send_event(Event::VehicleLook { id: 0, key, items }),
                 Ok(ToNet::VehicleStatus { key, bits }) => link.send_event(Event::VehicleStatus { id: 0, key, doors_open: bits[0], doors_broken: bits[1], tyres: bits[2], windows: bits[3], body: bits[4], engine: bits[5] }),
                 Ok(ToNet::Ambient(entities)) => {

@@ -60,6 +60,8 @@ pub enum ToNet {
     AmbientCombat { key: u16, weapon: u32, target: u8, flags: u8, shots: u8 },
     /// A116: our wanted level (from game::WANTED_OUT).
     Wanted(u8),
+    /// A123: an object of the world broke / was looted here (from game::OBJECTS_OUT).
+    WorldObject { model: u32, pos: [f32; 3], state: u8 },
     /// A114: the parts fitted to the car we sit in (key 0) or to our ambient vehicle `key` (host).
     VehicleLook { key: u16, items: Vec<u32> },
     /// A113: the title's weather here (every 5 s; the server uses the authority's).
@@ -368,6 +370,14 @@ impl Session {
                 }
                 None
             }
+            FromNet::Event(Event::WorldObject { model, pos, state, .. }) => {
+                if let Ok(mut q) = crate::game::OBJECTS_IN.lock() {
+                    if q.len() < 2048 {
+                        q.push((model, pos, state));
+                    }
+                }
+                None
+            }
             FromNet::Event(Event::Wanted { id, level }) => {
                 if let Ok(mut q) = crate::game::WANTED_IN.lock() {
                     if q.len() < 64 {
@@ -504,6 +514,12 @@ impl Session {
             }
             if let Some(level) = crate::game::WANTED_OUT.lock().ok().and_then(|mut w| w.take()) {
                 out.push(ToNet::Wanted(level));
+            }
+            if let Ok(mut q) = crate::game::OBJECTS_OUT.lock() {
+                let n = q.len().min(8);
+                for (model, pos, state) in q.drain(..n) {
+                    out.push(ToNet::WorldObject { model, pos, state });
+                }
             }
             // A114: vehicle looks the game side read (a few per tick: each is up to 800 bytes).
             if let Ok(mut q) = crate::game::VEHICLE_LOOK_OUT.lock() {

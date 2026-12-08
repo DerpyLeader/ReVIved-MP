@@ -17,6 +17,8 @@ mod cmd_file;
 mod stall;
 #[path = "record.rs"]
 mod record;
+#[path = "objects.rs"]
+mod objects;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -674,6 +676,8 @@ struct World {
     amb_kill_shot: BTreeMap<u16, Instant>,
     /// A123: the hand-played session recorder.
     pub(super) rec: record::Recorder,
+    /// A123: broken / looted world objects shared between players.
+    pub(super) objs: objects::ObjSync,
     /// A119 (follower): per copy, its health as last read, and damage we did not yet report (with since when).
     amb_copy_health: BTreeMap<u16, f32>,
     amb_copy_hurt: BTreeMap<u16, (f32, Instant)>,
@@ -1191,6 +1195,7 @@ impl World {
             self.scare_npcs(local);
             crumb("npc-combat");
             self.wanted_tick(local);
+            self.objects_tick(local);
             self.npc_combat_host(local);
             self.npc_combat_apply(local);
             self.veh_status_tick(local);

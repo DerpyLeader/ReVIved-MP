@@ -26,6 +26,9 @@ const N_IS_ENTITY_FULLY_LOOTED: u64 = 0xFD17_A8A9_721B_E166;
 const N_FIND_ENTITY_LOOTING_PED: u64 = 0x3197_B0F7_10D2_6128;
 const N_IS_VEHICLE_ALARM_ACTIVATED: u64 = 0xBADB_A0A6_2170_658B;
 const N_DOES_PICKUP_OBJECT_EXIST: u64 = 0x0825_515C_2610_4924;
+const N_IS_PED_CURRENT_WEAPON_HOLSTERED: u64 = 0x272E_FAD1_4226_3DCA;
+const N_IS_PED_USING_ACTION_MODE: u64 = 0x2F7A_08BA_FF18_CB97;
+const N_GET_IS_TASK_ACTIVE: u64 = 0x3855_BEAA_4F89_FCCE;
 
 #[derive(Clone, PartialEq)]
 struct Obj {
@@ -49,6 +52,8 @@ pub(super) struct Recorder {
     alarms: BTreeSet<usize>,
     bodies: BTreeMap<u8, Vec<[u32; 2]>>,
     marks: u32,
+    tasks_at: Option<Instant>,
+    tasks: BTreeSet<u16>,
     key_down: bool,
 }
 
@@ -127,9 +132,24 @@ impl World {
                 (h / 10.0).round() * 10.0,
                 ped_cloth(local),
             );
+            let flags = format!("{flags} holstered={} action_mode={}", ask(self, N_IS_PED_CURRENT_WEAPON_HOLSTERED), ask(self, N_IS_PED_USING_ACTION_MODE));
             if flags != self.rec.flags {
                 out.push(format!("rec: me {flags} at=({:.1},{:.1},{:.1})", me.x, me.y, me.z));
                 self.rec.flags = flags;
+            }
+            // The tasks the title runs on the player (c93-74: crouching, cover, peeking, the gun held behind
+            // the back, melee and grabbing all left the flags above unchanged): which of the first 512 task
+            // types are active, logged when the set changes, twice a second at most.
+            if self.rec.tasks_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                self.rec.tasks_at = Some(Instant::now());
+                if let Some(n) = self.native(N_GET_IS_TASK_ACTIVE) {
+                    let now: BTreeSet<u16> = (0..0x200u16).filter(|i| cmd::invoke(n, Args::new().handle(hl).i32(*i as i32), 1).bool()).collect();
+                    if now != self.rec.tasks {
+                        let f = |a: &BTreeSet<u16>, b: &BTreeSet<u16>| a.difference(b).map(|i| format!("{i:x}")).collect::<Vec<_>>().join(",");
+                        out.push(format!("rec: tasks on=[{}] off=[{}] active={}", f(&now, &self.rec.tasks), f(&self.rec.tasks, &now), now.len()));
+                        self.rec.tasks = now;
+                    }
+                }
             }
             // Objects near.
             let (n_broken, n_frag, n_looted, n_looter, n_pick) = (

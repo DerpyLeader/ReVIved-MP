@@ -1,0 +1,142 @@
+//! A123: objects of the world that break or get looted are the same for every player.
+//!
+//! The tester's smash-and-grab (c93-71/74): he broke the display cases of a jewellery store and took what
+//! was in them; on the other player's game every case was whole and full, and could be robbed again. The
+//! title keeps two states per object that say it all (the recorder's `rec: obj` lines): "has been broken"
+//! and "fully looted".
+//!
+//! Every client watches the objects within [`NEAR_M`] of its player, [`EVERY_MS`] apart. One that turns
+//! broken or looted here is reported (model hash, where it stands, state bits) through the server to
+//! everyone else (`Event::WorldObject`), who give their own object of that model at that place the same
+//! state: its fragments damaged (`_DAMAGE_OBJECT_FRAGMENT_BY_INDEX`, which c93-78-dry showed turns
+//! "broken" on; `BREAK_ENTITY_GLASS` and a bullet did not) and `_SET_ENTITY_FULLY_LOOTED`. A report for
+//! an object that is not loaded here waits until it is (the server also keeps them for late joiners).
+
+use super::*;
+
+const N_HAS_OBJECT_BEEN_BROKEN: u64 = 0xB633_BC1D_7540_48F3;
+const N_IS_ENTITY_FULLY_LOOTED: u64 = 0xFD17_A8A9_721B_E166;
+const N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX: u64 = 0x4064_66F5_5553_0CC3;
+const N_SET_ENTITY_FULLY_LOOTED: u64 = 0x7001_6772_9430_A0C2;
+
+const NEAR_M: f32 = 22.0;
+const EVERY_MS: u64 = 400;
+/// The same object stands at the same place in every game; neighbours of one model can be 0.2 m apart.
+const SAME_PLACE_M: f32 = 0.12;
+pub(super) const BROKEN: u8 = 1;
+pub(super) const LOOTED: u8 = 2;
+
+pub(super) static OBJ_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_IN: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_ALREADY: AtomicU64 = AtomicU64::new(0);
+/// Objects looked at in the last pass, and the longest pass so far in microseconds.
+pub(super) static OBJ_SCANNED: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_PASS_US_MAX: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+pub(super) struct ObjSync {
+    last: Option<Instant>,
+    /// (object, pool generation) -> state bits as last seen here.
+    seen: BTreeMap<(usize, u32), u8>,
+    /// Reports from other players whose object is not loaded here yet: (model, place, bits, since).
+    pub pending: Vec<(u32, [f32; 3], u8, Instant)>,
+}
+
+fn sync_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_OBJECT_SYNC").map_or(true, |v| v != "0"))
+}
+
+impl World {
+    pub(super) fn objects_tick(&mut self, local: usize) {
+        if !sync_on() || local == 0 || self.objs.last.is_some_and(|t| t.elapsed() < Duration::from_millis(EVERY_MS)) {
+            return;
+        }
+        self.objs.last = Some(Instant::now());
+        if let Ok(mut q) = crate::game::OBJECTS_IN.lock() {
+            for (model, pos, bits) in q.drain(..) {
+                OBJ_IN.fetch_add(1, Relaxed);
+                match self.objs.pending.iter_mut().find(|(m, p, _, _)| *m == model && *p == pos) {
+                    Some(p) => p.2 |= bits,
+                    None => self.objs.pending.push((model, pos, bits, Instant::now())),
+                }
+            }
+        }
+        // Reports wait half an hour at most for their object to load here.
+        self.objs.pending.retain(|(_, _, _, since)| since.elapsed() < Duration::from_secs(1800));
+        if self.objs.pending.len() > 2048 {
+            let cut = self.objs.pending.len() - 2048;
+            self.objs.pending.drain(..cut);
+        }
+        let (Some(n_broken), Some(n_looted)) = (self.native(N_HAS_OBJECT_BEEN_BROKEN), self.native(N_IS_ENTITY_FULLY_LOOTED)) else { return };
+        let (n_frag, n_set_looted) = (self.native(N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX), self.native(N_SET_ENTITY_FULLY_LOOTED));
+        // SAFETY: live objects of the title's pool, script commands as its own scripts call them.
+        unsafe {
+            let me = engine::position(local);
+            let mut now: BTreeMap<(usize, u32), u8> = BTreeMap::new();
+            let mut out: Vec<(u32, [f32; 3], u8)> = Vec::new();
+            for o in engine::Pool::Objects.live() {
+                if now.len() >= 5000 {
+                    break;
+                }
+                let at = engine::position(o);
+                if at.distance(me) > NEAR_M {
+                    continue;
+                }
+                let Some(generation) = engine::Pool::Objects.slot_of(o) else { continue };
+                let ho = Handle(engine::script_handle(o));
+                let mut state = (cmd::invoke(n_broken, Args::new().handle(ho).bool(false), 1).bool() as u8) * BROKEN
+                    | (cmd::invoke(n_looted, Args::new().handle(ho), 1).bool() as u8) * LOOTED;
+                let model = engine::model_of(o) as u32;
+                // Another player's report for this object: the same state here.
+                if let Some(i) = self.objs.pending.iter().position(|(m, p, _, _)| *m == model && Vec3::new(p[0], p[1], p[2]).distance(at) <= SAME_PLACE_M) {
+                    let (_, _, bits, _) = self.objs.pending.swap_remove(i);
+                    let todo = bits & !state;
+                    if todo == 0 {
+                        OBJ_ALREADY.fetch_add(1, Relaxed);
+                    }
+                    if todo & BROKEN != 0 {
+                        if let Some(n) = n_frag {
+                            for i in 0..16 {
+                                cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
+                            }
+                        }
+                    }
+                    if todo & LOOTED != 0 {
+                        if let Some(n) = n_set_looted {
+                            cmd::invoke(n, Args::new().handle(ho).bool(true), 0);
+                        }
+                    }
+                    if todo != 0 {
+                        OBJ_APPLIED.fetch_add(1, Relaxed);
+                        // Ours now too: not reported back.
+                        state |= todo;
+                    }
+                }
+                // Turned broken or looted here since the last look: tell the others. An object first seen
+                // already broken is not news (it loaded that way).
+                if let Some(old) = self.objs.seen.get(&(o, generation)) {
+                    let new = state & !old;
+                    if new != 0 {
+                        out.push((model, [at.x, at.y, at.z], new));
+                    }
+                }
+                now.insert((o, generation), state);
+            }
+            OBJ_SCANNED.store(now.len() as u64, Relaxed);
+            OBJ_PASS_US_MAX.fetch_max(self.objs.last.map_or(0, |t| t.elapsed().as_micros() as u64), Relaxed);
+            self.objs.seen = now;
+            if !out.is_empty() {
+                if let Ok(mut q) = crate::game::OBJECTS_OUT.lock() {
+                    for r in out {
+                        if q.len() < 512 {
+                            q.push(r);
+                            OBJ_SENT.fetch_add(1, Relaxed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

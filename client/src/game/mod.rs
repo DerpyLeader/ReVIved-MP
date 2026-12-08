@@ -83,6 +83,10 @@ pub static LOCAL_WEATHER: std::sync::Mutex<Option<(u32, u32, f32)>> = std::sync:
 /// A113: the weather authority's weather, waiting for the game side to set it.
 pub static WEATHER_IN: std::sync::Mutex<Option<(u32, u32, f32)>> = std::sync::Mutex::new(None);
 /// A110: copies of the host's ambient peds that died on this client (keys), for the session to report.
+/// A123: world objects that broke / were looted here (model, place, state bits), for the session to send; and
+/// the ones other players reported, for the game side to apply.
+pub static OBJECTS_OUT: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
+pub static OBJECTS_IN: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());
 /// A110: as host, peds of ours (keys) whose copy died on another client: the game kills them.
 pub static AMBIENT_KILLS_IN: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());
