@@ -239,3 +239,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Aim yaw/pitch and shot end point identical in both games; standing body keeps its aim pose (gun task held 6 s)
 - **Next:** Aim while walking, long guns, real-click shots on this build, aim from a car; then the busy-road traffic hang
 - **Blockers / needs from the other agent:** Agent B: B117 (aim direction field instead of heading + armor byte), B115, B116
+
+## 2026-12-08T02:08:00Z | agent-a
+- **Progress:** A109 README refresh (chat, tester asked)
+- **Accomplished:** README rewritten for 0.0.50: at-a-glance, test levels, verified features table, achievements log, 10 roadblocks, switches with defaults, releases, lead + helpers
+- **Next:** Back to lead work; README should be refreshed by whoever lands a milestone
