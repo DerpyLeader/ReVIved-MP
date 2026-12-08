@@ -49,7 +49,7 @@ fn icons() -> FontFamily {
 pub fn run() {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ReVIved Launcher")
-        .with_inner_size([1180.0, 820.0])
+        .with_inner_size([1180.0, std::env::var("REVIVED_LAUNCHER_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(820.0)])
         .with_min_inner_size([940.0, 640.0]);
     if let Some(icon) = icon() {
         viewport = viewport.with_icon(icon);
@@ -233,6 +233,12 @@ struct App {
     server_lines: Vec<String>,
     server_note: Option<(Color32, String)>,
     addresses: Vec<(std::net::Ipv4Addr, String, Option<&'static str>)>,
+    backups: Vec<saves::Stored>,
+    slots: Vec<saves::Stored>,
+    slot_name: String,
+    renaming: Option<(PathBuf, String)>,
+    confirm: Option<PathBuf>,
+    save_notes: Vec<(Color32, String)>,
     last: Instant,
     shot: Option<(PathBuf, u32)>,
 }
@@ -279,6 +285,12 @@ impl App {
             server_lines: Vec::new(),
             server_note: None,
             addresses: host::addresses(),
+            backups: Vec::new(),
+            slots: Vec::new(),
+            slot_name: String::new(),
+            renaming: None,
+            confirm: None,
+            save_notes: Vec::new(),
             last: Instant::now() - Duration::from_secs(10),
             shot,
         };
@@ -318,12 +330,7 @@ impl App {
         if self.last.elapsed() >= Duration::from_millis(1500) {
             self.last = Instant::now();
             self.larp = self.s.larp_root.as_deref().map(larp::check).unwrap_or_default();
-            self.current = self
-                .s
-                .larp_root
-                .as_deref()
-                .map(|r| saves::slots(&saves::larp_saves(r).join(saves::USER)))
-                .unwrap_or_default();
+            self.refresh_saves();
             if let Some(server) = &mut self.server {
                 self.server_lines = host::tail(&server.log, 400);
                 if let Some(code) = server.exited() {
@@ -357,6 +364,13 @@ impl App {
             }
             ctx.request_repaint();
         }
+    }
+
+    fn refresh_saves(&mut self) {
+        let root = self.s.larp_root.clone();
+        self.current = root.as_deref().map(|r| saves::slots(&saves::larp_saves(r).join(saves::USER))).unwrap_or_default();
+        self.backups = root.as_deref().map(saves::backups).unwrap_or_default();
+        self.slots = saves::slots_in(&config::slots_dir());
     }
 
     fn request(&self) -> join::JoinRequest {
@@ -690,7 +704,11 @@ impl App {
                 }
                 let chosen = self.s.save.is_some();
                 if segment(ui, chosen, "Start from a save").clicked() && !chosen {
-                    self.s.save = self.entries.iter().find(|e| e.opened.is_ok()).map(|e| e.path.clone());
+                    self.s.save = self
+                        .slots
+                        .first()
+                        .map(|x| x.dir.clone())
+                        .or_else(|| self.entries.iter().find(|e| e.opened.is_ok()).map(|e| e.path.clone()));
                     if self.s.save.is_none() {
                         self.page = Page::Saves;
                     }
@@ -704,14 +722,24 @@ impl App {
                 }
                 Some(chosen) => {
                     let chosen = chosen.clone();
-                    let label = self.entries.iter().find(|e| e.path == chosen).map(|e| match &e.opened {
-                        Ok(s) => s.label(),
-                        Err(err) => format!("{} ({err})", path_text(&e.path)),
-                    });
+                    let label = self
+                        .slots
+                        .iter()
+                        .find(|x| x.dir == chosen)
+                        .map(|x| format!("Slot · {} — {}", x.name, x.title()))
+                        .or_else(|| {
+                            self.entries.iter().find(|e| e.path == chosen).map(|e| match &e.opened {
+                                Ok(s) => s.label(),
+                                Err(err) => format!("{} ({err})", path_text(&e.path)),
+                            })
+                        });
                     egui::ComboBox::from_id_salt("save")
                         .width(ui.available_width() - 8.0)
                         .selected_text(text(label.unwrap_or_else(|| path_text(&chosen)), 15.0, INK))
                         .show_ui(ui, |ui| {
+                            for x in &self.slots {
+                                ui.selectable_value(&mut self.s.save, Some(x.dir.clone()), format!("Slot · {} — {}", x.name, x.title()));
+                            }
                             for e in &self.entries {
                                 if let Ok(s) = &e.opened {
                                     ui.selectable_value(&mut self.s.save, Some(e.path.clone()), s.label());
@@ -935,26 +963,173 @@ impl App {
 
     fn saves_body(&mut self, ui: &mut Ui) {
         title(ui, "Saves");
+        ui.label(text(
+            "Back up, keep named slots, export a save to send a friend, or start from one. Nothing here runs while larp is open: the game writes its save.",
+            14.5,
+            MUTED,
+        ));
+        for (c, n) in &self.save_notes {
+            status_line(ui, *c, n);
+        }
+        let root = self.s.larp_root.clone();
+        let has_current = !self.current.is_empty();
+
+        // larp's save now
         section(ui, "larp's save now", "Larp\\data\\7952987A\\saves: what the game loads if you keep your current save.");
         card(ui, |ui| {
-            if self.current.is_empty() {
+            if !has_current {
                 ui.label(text("No save yet (or the Larp folder isn't set).", 14.5, MUTED));
             }
             for s in &self.current {
                 slot_row(ui, s);
             }
-            if let Some(root) = self.s.larp_root.clone() {
-                ui.horizontal(|ui| {
-                    if button(ui, "Open saves folder").clicked() {
-                        open_folder(&saves::larp_saves(&root));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(has_current, egui::Button::new(text("Back up now", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+                    self.act(|app, root| saves::backup_now(root, &join::stamp()).map(|d| {
+                        app.save_notes.push((GOOD, format!("Backed up to {}", d.display())));
+                    }));
+                }
+                if ui.add_enabled(has_current, egui::Button::new(text("Export as zip…", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+                    if let Some(r) = &root {
+                        let title = self.current.first().map(|s| s.label()).unwrap_or_else(|| "save".into());
+                        self.export(&saves::larp_saves(r).join(saves::USER), &title);
                     }
-                    if root.join("save-backups").is_dir() && button(ui, "Open backups").clicked() {
-                        open_folder(&root.join("save-backups"));
+                }
+                if let Some(r) = &root {
+                    if button(ui, "Open saves folder").clicked() {
+                        open_folder(&saves::larp_saves(r));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(strong("Keep it as a slot", 15.0, INK));
+                field(ui, &mut self.slot_name, 260.0, "Boat, free roam", false);
+                let ok = has_current && !self.slot_name.trim().is_empty();
+                if ui.add_enabled(ok, egui::Button::new(text("Save to slot", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+                    let name = self.slot_name.clone();
+                    let replace = self.confirm.as_deref() == Some(Path::new(&name));
+                    self.act(|app, root| match saves::store_slot(root, &config::slots_dir(), &name, replace) {
+                        Ok(d) => {
+                            app.save_notes.push((GOOD, format!("Saved as slot \"{}\"", d.file_name().unwrap_or_default().to_string_lossy())));
+                            app.slot_name.clear();
+                            app.confirm = None;
+                            Ok(())
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            app.save_notes.push((WARN, format!("{e}. Click Save to slot again to replace it.")));
+                            app.confirm = Some(PathBuf::from(&name));
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    });
+                }
+            });
+        });
+
+        // slots
+        section(ui, "Save slots", "Your named saves, kept in %APPDATA%\\ReVIved\\slots. Load one now, or pick it on Play for the next launch.");
+        let slots = self.slots.clone();
+        card(ui, |ui| {
+            if slots.is_empty() {
+                ui.label(text("No slots yet. Use \"Keep it as a slot\" above.", 14.5, MUTED));
+            }
+            for x in &slots {
+                let next = self.s.save.as_ref() == Some(&x.dir);
+                stored_row(ui, next, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(strong(&x.name, 15.5, INK));
+                        ui.label(text(format!("{} · {}", x.title(), when(x.modified)), 13.0, MUTED));
+                    });
+                }, |ui| {
+                    if self.delete_button(ui, &x.dir) {
+                        let dir = x.dir.clone();
+                        self.act_any(|app| saves::delete_stored(&config::slots_dir(), &dir).map(|_| {
+                            app.save_notes.push((MUTED, "Slot deleted.".into()));
+                        }));
+                    }
+                    match &mut self.renaming {
+                        Some((dir, name)) if *dir == x.dir => {
+                            if button(ui, "Cancel").clicked() {
+                                self.renaming = None;
+                            } else if button(ui, "OK").clicked() {
+                                let (dir, name) = (dir.clone(), name.clone());
+                                self.renaming = None;
+                                self.act_any(|app| saves::rename_slot(&dir, &name).map(|new| {
+                                    if app.s.save.as_ref() == Some(&dir) {
+                                        app.s.save = Some(new);
+                                    }
+                                }));
+                            } else {
+                                field(ui, name, 180.0, "New name", false);
+                            }
+                        }
+                        _ => {
+                            if button(ui, "Rename").clicked() {
+                                self.renaming = Some((x.dir.clone(), x.name.clone()));
+                            }
+                        }
+                    }
+                    if button(ui, "Export…").clicked() {
+                        self.export(&x.user(), &x.name.clone());
+                    }
+                    if !next && button(ui, "Next launch").on_hover_text("Start from this slot when you press LAUNCH").clicked() {
+                        self.s.save = Some(x.dir.clone());
+                    }
+                    if button(ui, "Load now").on_hover_text("Put it in larp now (your current save is backed up first)").clicked() {
+                        let dir = x.dir.clone();
+                        let name = x.name.clone();
+                        self.act(|app, root| join::use_save(root, &dir, &config::cache()).map(|b| {
+                            app.save_notes.push((GOOD, format!("Loaded slot \"{name}\" into larp{}", backed_up(&b))));
+                        }));
                     }
                 });
             }
         });
-        section(ui, "Saves to start from", "Folders or .zip files holding 0009000000000001. Pick one on Play, or here.");
+
+        // backups
+        section(ui, "Backups", "Larp\\save-backups: one is made every time a save is replaced, and with Back up now. Newest first.");
+        let backups = self.backups.clone();
+        card(ui, |ui| {
+            if backups.is_empty() {
+                ui.label(text("No backups yet.", 14.5, MUTED));
+            }
+            for b in &backups {
+                stored_row(ui, false, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(strong(backup_time(&b.name), 15.0, INK));
+                        ui.label(text(b.title(), 13.0, MUTED));
+                    });
+                }, |ui| {
+                    if self.delete_button(ui, &b.dir) {
+                        let (dir, root) = (b.dir.clone(), root.clone());
+                        self.act_any(|app| {
+                            let root = root.ok_or_else(|| std::io::Error::other("no Larp folder"))?;
+                            saves::delete_stored(&saves::backups_dir(&root), &dir).map(|_| app.save_notes.push((MUTED, "Backup deleted.".into())))
+                        });
+                    }
+                    if button(ui, "Export…").clicked() {
+                        self.export(&b.user(), &format!("backup {}", b.name));
+                    }
+                    if button(ui, "Restore").on_hover_text("Put this backup in larp (your current save is backed up first)").clicked() {
+                        let dir = b.dir.clone();
+                        let when = backup_time(&b.name);
+                        self.act(|app, root| join::use_save(root, &dir, &config::cache()).map(|nb| {
+                            app.save_notes.push((GOOD, format!("Restored the backup from {when}{}", backed_up(&nb))));
+                        }));
+                    }
+                });
+            }
+            if let Some(r) = &root {
+                if saves::backups_dir(r).is_dir() && button(ui, "Open backups folder").clicked() {
+                    open_folder(&saves::backups_dir(r));
+                }
+            }
+        });
+
+        // elsewhere
+        section(ui, "Saves from elsewhere", "Folders or .zip files holding 0009000000000001 (a friend's export, a free-roam save). Pick one on Play, or here.");
         let mut remove = None;
         let mut use_it = None;
         card(ui, |ui| {
@@ -963,42 +1138,27 @@ impl App {
             }
             for (i, e) in self.entries.iter().enumerate() {
                 let chosen = self.s.save.as_ref() == Some(&e.path);
-                egui::Frame::NONE
-                    .fill(if chosen { SELECTION } else { RAISED })
-                    .stroke(Stroke::new(1.0, if chosen { ACCENT } else { LINE }))
-                    .corner_radius(CornerRadius::same(5))
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                match &e.opened {
-                                    Ok(s) => {
-                                        let head = s.slots.first().map(|x| x.label()).unwrap_or_else(|| "Save".into());
-                                        ui.label(strong(head, 15.5, INK));
-                                        let kind = if s.is_zip() { "zip" } else { "folder" };
-                                        ui.label(text(format!("{} slot(s) · {kind} · {}", s.slots.len(), path_text(&e.path)), 13.0, MUTED));
-                                    }
-                                    Err(err) => {
-                                        ui.label(strong(path_text(&e.path), 15.0, SILVER));
-                                        ui.label(text(err, 13.0, WARN));
-                                    }
-                                }
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if e.added && button(ui, "Remove").clicked() {
-                                    remove = Some(i);
-                                }
-                                if e.opened.is_ok() && !chosen && button(ui, "Start from this").clicked() {
-                                    use_it = Some(e.path.clone());
-                                }
-                                if chosen {
-                                    ui.label(text("Next launch starts here", 13.5, ACCENT_TEXT));
-                                }
-                            });
-                        });
+                stored_row(ui, chosen, |ui| {
+                    ui.vertical(|ui| match &e.opened {
+                        Ok(s) => {
+                            let head = s.slots.first().map(|x| x.label()).unwrap_or_else(|| "Save".into());
+                            ui.label(strong(head, 15.5, INK));
+                            let kind = if s.is_zip() { "zip" } else { "folder" };
+                            ui.label(text(format!("{} slot(s) · {kind} · {}", s.slots.len(), path_text(&e.path)), 13.0, MUTED));
+                        }
+                        Err(err) => {
+                            ui.label(strong(path_text(&e.path), 15.0, SILVER));
+                            ui.label(text(err, 13.0, WARN));
+                        }
                     });
-                ui.add_space(4.0);
+                }, |ui| {
+                    if e.added && button(ui, "Remove").clicked() {
+                        remove = Some(i);
+                    }
+                    if e.opened.is_ok() && !chosen && button(ui, "Next launch").clicked() {
+                        use_it = Some(e.path.clone());
+                    }
+                });
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1028,6 +1188,68 @@ impl App {
         }
         if let Some(p) = use_it {
             self.s.save = Some(p);
+        }
+    }
+
+    /// Runs a save action that needs the Larp folder and larp closed; reports errors; refreshes the lists.
+    fn act(&mut self, f: impl FnOnce(&mut Self, &Path) -> std::io::Result<()>) {
+        self.save_notes.clear();
+        let Some(root) = self.s.larp_root.clone() else {
+            self.save_notes.push((WARN, "Choose your Larp folder first (Larp page).".into()));
+            return;
+        };
+        if larp::is_running() {
+            self.save_notes.push((WARN, "larp is running: close the game first (it writes its save).".into()));
+            return;
+        }
+        if let Err(e) = f(self, &root) {
+            self.save_notes.push((BAD, e.to_string()));
+        }
+        self.refresh_saves();
+    }
+
+    /// The same for actions that don't touch larp's own save (slots, deletes).
+    fn act_any(&mut self, f: impl FnOnce(&mut Self) -> std::io::Result<()>) {
+        self.save_notes.clear();
+        if let Err(e) = f(self) {
+            self.save_notes.push((BAD, e.to_string()));
+        }
+        self.confirm = None;
+        self.refresh_saves();
+    }
+
+    /// "Delete", then "Delete? Click again" in red: true on the second click.
+    fn delete_button(&mut self, ui: &mut Ui, dir: &Path) -> bool {
+        let armed = self.confirm.as_deref() == Some(dir);
+        let label = if armed { text("Really delete?", 14.5, BAD) } else { text("Delete", 14.5, SILVER) };
+        if ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 34.0))).clicked() {
+            if armed {
+                return true;
+            }
+            self.confirm = Some(dir.to_path_buf());
+        }
+        false
+    }
+
+    /// Zips a save; asks where (Windows), else writes to the exports folder. Shows the file.
+    fn export(&mut self, user: &Path, title: &str) {
+        self.save_notes.clear();
+        let base: String = saves::slot_folder_name(title).unwrap_or_else(|_| "save".into());
+        let name = format!("ReVIved save - {base} - {}.zip", join::stamp());
+        #[cfg(windows)]
+        let out = rfd::FileDialog::new().set_title("Export the save").set_file_name(&name).add_filter("ZIP", &["zip"]).save_file();
+        #[cfg(not(windows))]
+        let out = Some(config::exports_dir().join(&name));
+        let Some(out) = out else { return };
+        match saves::export_zip(user, &out) {
+            Ok(()) => {
+                self.save_notes.push((GOOD, format!("Exported to {}. Send it to a friend: they add it with \"Add save zip…\".", out.display())));
+                #[cfg(windows)]
+                {
+                    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", out.display())).spawn();
+                }
+            }
+            Err(e) => self.save_notes.push((BAD, format!("Couldn't export: {e}"))),
         }
     }
 
@@ -1194,6 +1416,49 @@ impl App {
             ));
         });
     }
+}
+
+/// A stored save's row: info on the left, buttons from the right.
+fn stored_row(ui: &mut Ui, highlighted: bool, info: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE
+        .fill(if highlighted { SELECTION } else { RAISED })
+        .stroke(Stroke::new(1.0, if highlighted { ACCENT } else { LINE }))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                info(ui);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if highlighted {
+                        ui.label(text("Next launch starts here", 13.5, ACCENT_TEXT));
+                    }
+                    buttons(ui);
+                });
+            });
+        });
+    ui.add_space(4.0);
+}
+
+/// A time from seconds since 1970, local: "Dec 8, 10:05".
+fn when(secs: u64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_opt(secs as i64, 0) {
+        chrono::LocalResult::Single(t) if secs > 0 => t.format("%b %-d, %H:%M").to_string(),
+        _ => "unknown time".into(),
+    }
+}
+
+/// A backup folder's name (yyyyMMdd-HHmmss, maybe with " (2)") as "Dec 8 2026, 10:05:00".
+fn backup_time(name: &str) -> String {
+    let stem = name.split(' ').next().unwrap_or(name);
+    chrono::NaiveDateTime::parse_from_str(stem, "%Y%m%d-%H%M%S")
+        .map(|t| t.format("%b %-d %Y, %H:%M:%S").to_string())
+        .unwrap_or_else(|_| name.to_string())
+}
+
+fn backed_up(b: &Option<PathBuf>) -> String {
+    b.as_ref().map(|d| format!(" (the save it replaced is in {})", d.display())).unwrap_or_default()
 }
 
 fn slot_row(ui: &mut Ui, s: &saves::Slot) {

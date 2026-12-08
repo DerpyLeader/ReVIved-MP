@@ -242,6 +242,185 @@ pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// ---------- export, backups, slots ----------
+
+/// Zips a `0009000000000001` folder so that importing it (here or with `Join-Larp.ps1`) finds the save:
+/// the zip holds `0009000000000001\...`.
+pub fn export_zip(user: &Path, out: &Path) -> io::Result<()> {
+    if !user.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("no save at {}", user.display())));
+    }
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = out.with_extension("zip.part");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    fn add(zip: &mut zip::ZipWriter<std::fs::File>, dir: &Path, rel: &str, opts: zip::write::SimpleFileOptions) -> io::Result<()> {
+        zip.add_directory(format!("{rel}/"), opts).map_err(io::Error::other)?;
+        let mut entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = format!("{rel}/{}", e.file_name().to_string_lossy());
+            if e.file_type()?.is_dir() {
+                add(zip, &e.path(), &name, opts)?;
+            } else {
+                zip.start_file(name, opts).map_err(io::Error::other)?;
+                io::copy(&mut std::fs::File::open(e.path())?, zip)?;
+            }
+        }
+        Ok(())
+    }
+    add(&mut zip, user, USER, opts)?;
+    zip.finish().map_err(io::Error::other)?;
+    std::fs::rename(tmp, out)
+}
+
+/// A save the launcher keeps: a backup (`Larp\save-backups\<time>\`) or a named slot (`%APPDATA%\ReVIved\slots\<name>\`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stored {
+    /// The folder holding `0009000000000001`.
+    pub dir: PathBuf,
+    /// The slot's name, or the backup's folder name (its time).
+    pub name: String,
+    pub slots: Vec<Slot>,
+    /// Newest file time in it, seconds since 1970.
+    pub modified: u64,
+}
+
+impl Stored {
+    pub fn user(&self) -> PathBuf {
+        self.dir.join(USER)
+    }
+    pub fn title(&self) -> String {
+        self.slots.first().map(Slot::label).unwrap_or_else(|| "(no readable slot)".into())
+    }
+}
+
+/// Every folder under `root` that holds a save, newest first.
+pub fn list_stored(root: &Path) -> Vec<Stored> {
+    let mut v: Vec<Stored> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join(USER).is_dir())
+        .map(|e| {
+            let slots = slots(&e.path().join(USER));
+            let modified = slots.iter().map(|s| s.modified).max().unwrap_or_else(|| {
+                e.metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs())
+            });
+            Stored { dir: e.path(), name: e.file_name().to_string_lossy().into_owned(), slots, modified }
+        })
+        .collect();
+    v.sort_by(|a, b| b.name.cmp(&a.name).then(b.modified.cmp(&a.modified)));
+    v
+}
+
+/// `Larp\save-backups`.
+pub fn backups_dir(larp_root: &Path) -> PathBuf {
+    larp_root.join("save-backups")
+}
+
+/// Backups, newest first (their folder names are times, `yyyyMMdd-HHmmss`).
+pub fn backups(larp_root: &Path) -> Vec<Stored> {
+    list_stored(&backups_dir(larp_root))
+}
+
+/// Named slots, by name.
+pub fn slots_in(dir: &Path) -> Vec<Stored> {
+    let mut v = list_stored(dir);
+    v.sort_by_key(|s| s.name.to_lowercase());
+    v
+}
+
+/// A free folder `<root>\<name>` (adds ` (2)`, ` (3)`, ... when taken).
+pub fn free_dir(root: &Path, name: &str) -> PathBuf {
+    let mut dir = root.join(name);
+    let mut n = 2;
+    while dir.exists() {
+        dir = root.join(format!("{name} ({n})"));
+        n += 1;
+    }
+    dir
+}
+
+/// Copies larp's current save into a new backup folder named by `stamp`. Returns the folder.
+pub fn backup_now(larp_root: &Path, stamp: &str) -> io::Result<PathBuf> {
+    let current = larp_saves(larp_root).join(USER);
+    if !current.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "larp has no save to back up yet"));
+    }
+    let dir = free_dir(&backups_dir(larp_root), stamp);
+    copy_dir(&current, &dir.join(USER))?;
+    Ok(dir)
+}
+
+/// A slot name as a folder name: Windows' forbidden characters and control characters dropped, no trailing dots or
+/// spaces, no reserved device names, at most 60 characters. Err when nothing is left.
+pub fn slot_folder_name(name: &str) -> Result<String, String> {
+    let cleaned: String = name.chars().filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c)).collect();
+    let cleaned: String = cleaned.trim().trim_end_matches(['.', ' ']).chars().take(60).collect();
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() {
+        return Err("Give the slot a name.".into());
+    }
+    let upper = cleaned.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or("");
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem)
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return Err(format!("\"{cleaned}\" is a name Windows reserves; pick another."));
+    }
+    Ok(cleaned)
+}
+
+/// Copies larp's current save into a slot `<slots>\<name>`. Err if a slot has that name (unless `replace`).
+pub fn store_slot(larp_root: &Path, slots_root: &Path, name: &str, replace: bool) -> io::Result<PathBuf> {
+    let folder = slot_folder_name(name).map_err(io::Error::other)?;
+    let current = larp_saves(larp_root).join(USER);
+    if !current.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "larp has no save to store yet"));
+    }
+    let dir = slots_root.join(&folder);
+    if dir.exists() {
+        if !replace {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("a slot named \"{folder}\" exists")));
+        }
+        let old = slots_root.join(format!(".replacing-{folder}"));
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(&dir, &old)?;
+        copy_dir(&current, &dir.join(USER))?;
+        let _ = std::fs::remove_dir_all(&old);
+    } else {
+        copy_dir(&current, &dir.join(USER))?;
+    }
+    Ok(dir)
+}
+
+/// Renames a slot folder.
+pub fn rename_slot(slot_dir: &Path, new_name: &str) -> io::Result<PathBuf> {
+    let folder = slot_folder_name(new_name).map_err(io::Error::other)?;
+    let target = slot_dir.parent().ok_or_else(|| io::Error::other("no parent"))?.join(folder);
+    if target.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a slot has that name"));
+    }
+    std::fs::rename(slot_dir, &target)?;
+    Ok(target)
+}
+
+/// Deletes a stored save (a backup or a slot): only folders that hold exactly a save, under `root`.
+pub fn delete_stored(root: &Path, dir: &Path) -> io::Result<()> {
+    let ok = dir.parent() == Some(root) && dir.join(USER).is_dir();
+    if !ok {
+        return Err(io::Error::other(format!("{} is not a stored save", dir.display())));
+    }
+    std::fs::remove_dir_all(dir)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -320,6 +499,53 @@ pub(crate) mod tests {
         assert!(s.label().starts_with("Zipped"));
         // Opened again: the same unpacked folder.
         assert_eq!(open(&zip_path, &cache).unwrap().user, s.user);
+    }
+
+    #[test]
+    fn export_then_import_round_trips() {
+        let t = tempfile::tempdir().unwrap();
+        let user = make_save(&t.path().join("src"), "Exported");
+        let out = t.path().join("out").join("my save.zip");
+        export_zip(&user, &out).unwrap();
+        let s = open(&out, &t.path().join("cache")).unwrap();
+        assert_eq!(s.slots[0].title.as_deref(), Some("Exported"));
+        assert!(export_zip(&t.path().join("nope"), &out).is_err());
+    }
+
+    #[test]
+    fn backups_and_slots() {
+        let t = tempfile::tempdir().unwrap();
+        let larp = t.path().join("Larp");
+        assert!(backup_now(&larp, "20261208-100000").is_err()); // nothing to back up yet
+        make_save(&larp_saves(&larp), "Ocean Drive");
+        let b1 = backup_now(&larp, "20261208-100000").unwrap();
+        let b2 = backup_now(&larp, "20261208-100000").unwrap(); // same second: a second folder
+        assert_ne!(b1, b2);
+        let list = backups(&larp);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].title(), "Ocean Drive");
+        let slots_root = t.path().join("slots");
+        let s = store_slot(&larp, &slots_root, "Heist: practice?", false).unwrap();
+        assert_eq!(s.file_name().unwrap(), "Heist practice");
+        assert!(store_slot(&larp, &slots_root, "Heist practice", false).is_err());
+        assert!(store_slot(&larp, &slots_root, "Heist practice", true).is_ok());
+        let r = rename_slot(&s, "Boat start").unwrap();
+        assert_eq!(slots_in(&slots_root).iter().map(|x| x.name.clone()).collect::<Vec<_>>(), vec!["Boat start"]);
+        assert!(delete_stored(&slots_root, &t.path().join("Larp")).is_err()); // not under that root
+        delete_stored(&slots_root, &r).unwrap();
+        assert!(slots_in(&slots_root).is_empty());
+        delete_stored(&backups_dir(&larp), &b1).unwrap();
+        assert_eq!(backups(&larp).len(), 1);
+    }
+
+    #[test]
+    fn slot_names() {
+        assert_eq!(slot_folder_name("  Boat / free roam.  ").unwrap(), "Boat  free roam");
+        assert!(slot_folder_name("???").is_err());
+        assert!(slot_folder_name("con").is_err());
+        assert!(slot_folder_name("COM3.txt").is_err());
+        assert!(slot_folder_name("Compound").is_ok());
+        assert_eq!(slot_folder_name(&"x".repeat(80)).unwrap().len(), 60);
     }
 
     #[test]

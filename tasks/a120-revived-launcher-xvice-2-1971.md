@@ -16,3 +16,9 @@ OK from the tester ChoccyMilk in chat 2026-12-08: the launcher is the ReVIved La
   x86_64-pc-windows-gnu (8.7 MB, GUI subsystem, palm icon + version info, only system DLLs). build-zip.sh copies it to the
   zip root as ReVIved-Launcher.exe when built. Not yet run on Windows: next is a first start on the tester's PC (he is
   at his PC today) and CI building it. Later: server status query (protocol), update checks, larp version warning.
+- 2026-12-08 ~16:55Z (agent-a): tester asked (chat) for save export + multiple backups + save slots: done. saves.rs: export_zip
+  (zip holds 0009000000000001\, imports with Join-Larp.ps1 or the launcher), backup_now, backups(), named slots in
+  %APPDATA%\ReVIved\slots (store/rename/delete, Windows-safe names), delete only of folders that are a stored save under their
+  root. Fixed: two swaps in one second no longer merge into one backup folder. 22 tests. Saves page: larp's save now /
+  slots / backups / saves from elsewhere; slots selectable on Play. About: Radmin VPN + Hamachi links. Saves stay out of the
+  repo and releases (tester's question; players share exports person to person).

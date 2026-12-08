@@ -60,6 +60,16 @@ pub fn path() -> PathBuf {
     dir().join("launcher.toml")
 }
 
+/// Named save slots: `%APPDATA%\ReVIved\slots\<name>\0009000000000001`.
+pub fn slots_dir() -> PathBuf {
+    dir().join("slots")
+}
+
+/// Where exports go when there is no file dialog (preview builds).
+pub fn exports_dir() -> PathBuf {
+    dir().join("exports")
+}
+
 /// Where unpacked save zips go.
 pub fn cache() -> PathBuf {
     dir().join("save-cache")
