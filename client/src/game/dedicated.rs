@@ -3917,7 +3917,7 @@ let full = ped_has_health(ped);
         }
     }
 
-    /// A118: our own live ped of `model` nearest to `at` within 3 m (seated in a vehicle or not, as asked) that
+    /// A118: our own live ped of `model` nearest to `at` within [`CLAIM_PED_M`] (seated in a vehicle or not, as asked) that
     /// is nobody's yet, as an `Actor`: one we took over earlier keeps its record, any other gets a new one
     /// marked dressed (the title dressed it).
     fn claim_ped(&mut self, model: u32, at: Vec3, in_car: bool, now: Instant) -> Option<Actor> {
@@ -3929,13 +3929,25 @@ let full = ped_has_health(ped);
                 .live()
                 .into_iter()
                 .filter(|p| !taken.contains(p) && super::puppet::human_ped(*p) && engine::model_of(*p) as u32 == model && engine::ped_vehicle(*p).is_some() == in_car)
-                // c93-53: a ped without the components the copy code asks about stays the title's own.
-                .filter(|p| ped_claimable(*p))
                 .map(|p| (engine::position(p).distance(at), p))
-                .filter(|(d, _)| *d <= 3.0)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, p)| p)
-        }?;
+        };
+        // Why a ped is not matched (c93-54: 6 of 60 were): counted per entity and try, with the distance of the
+        // nearest own ped of that model, for the `area` test line.
+        let Some((d, ptr)) = ptr else {
+            CLAIM_MISS.0.fetch_add(1, Relaxed);
+            return None;
+        };
+        if d > CLAIM_PED_M {
+            CLAIM_MISS.1.fetch_add(1, Relaxed);
+            CLAIM_MISS.3.fetch_add((d.min(200.0) * 10.0) as u64, Relaxed);
+            return None;
+        }
+        // c93-53: a ped without the components the copy code asks about stays the title's own.
+        if !unsafe { ped_claimable(ptr) } {
+            CLAIM_MISS.2.fetch_add(1, Relaxed);
+            return None;
+        }
         if let Some(i) = self.handed_peds.iter().position(|a| a.ptr == ptr) {
             return Some(self.handed_peds.swap_remove(i));
         }
@@ -4524,11 +4536,12 @@ pub fn set_session(rtt_us: Option<u64>, player_id: Option<u8>) {
     LOCAL_ID.store(player_id.map_or(0, u32::from), Relaxed);
 }
 
-/// The top bar's three texts: host, players, ping (empty parts are left out). Empty players = hidden.
+/// The top bar's texts: host, players, ping, area, and "1" when the area is ours (empty parts are left
+/// out). Empty players = hidden.
 ///
 /// The protocol has no host flag yet, so "host" is the player with the lowest id still in the
 /// session: whoever joined first, which on a LAN is the one who started the server.
-fn session_bar(peers: &[Peer]) -> [String; 3] {
+fn session_bar(peers: &[Peer]) -> [String; 5] {
     if peers.is_empty() {
         return Default::default();
     }
@@ -4540,7 +4553,16 @@ fn session_bar(peers: &[Peer]) -> [String; 3] {
         _ => "You".into(),
     };
     let rtt = RTT_MS.load(Relaxed);
-    [host, format!("{}/16", peers.len() + 1), if rtt == u32::MAX { String::new() } else { format!("{rtt} ms") }]
+    // A118: whose game supplies the traffic and pedestrians where we are (the server's AmbientHost for us):
+    // our own ("Your area", green disc) or another player's ("<name>'s area", blue ring). Nothing while
+    // world sync is off or no host is in reach.
+    let area = AMBIENT_HOST.load(Relaxed);
+    let (area_text, mine) = match (area & 0xff, area & 0x100 != 0) {
+        (0, _) => (String::new(), false),
+        (_, true) => ("Your area".to_string(), true),
+        (id, false) => (peers.iter().find(|p| u32::from(p.id) == id).map_or(format!("#{id}'s area"), |p| format!("{}'s area", p.name)), false),
+    };
+    [host, format!("{}/16", peers.len() + 1), if rtt == u32::MAX { String::new() } else { format!("{rtt} ms") }, area_text, if mine { "1".into() } else { "0".into() }]
 }
 
 /// Hide tags (but keep edge markers) further than this, metres.
@@ -5777,6 +5799,11 @@ pub(super) static HANDOVERS: AtomicU64 = AtomicU64::new(0);
 const CLAIM_MS: u64 = 4000;
 pub(super) static HANDBACKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PEDS_CLAIMED: AtomicU64 = AtomicU64::new(0);
+/// A118: how far the new host's ped may be from our own ped of the same model to be taken as the same one.
+const CLAIM_PED_M: f32 = 8.0;
+/// A118: tries that matched no ped: none of that model left, the nearest one too far (and the sum of those
+/// distances in decimetres), the nearest one without the components a copy needs.
+pub(super) static CLAIM_MISS: (AtomicU64, AtomicU64, AtomicU64, AtomicU64) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
 pub(super) static CARS_CLAIMED: AtomicU64 = AtomicU64::new(0);
 pub(super) static HANDED_REMOVED: AtomicU64 = AtomicU64::new(0);
 pub(super) static HANDOVER_NOTE: Mutex<String> = Mutex::new(String::new());

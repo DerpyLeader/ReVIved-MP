@@ -744,9 +744,10 @@ impl World {
                     }
                     let cars_100 = engine::Pool::Vehicles.live().into_iter().filter(|v| engine::position(*v).distance(me) <= 100.0).count();
                     self.cmd.log.push(format!(
-                        "area: label={} host={} hosting={} handbacks={} claimed_peds={} claimed_cars={} handovers={} taken_peds={} taken_cars={} taken_removed={} copies_peds={} copies_cars={} copies_parked={} peds_on_foot_100m={on_foot} peds_in_cars_100m={in_cars} cars_100m={cars_100} at=({:.0},{:.0},{:.0}) note=[{}]",
+                        "area: label={} host={} hosting={} handbacks={} claimed_peds={} claimed_cars={} handovers={} taken_peds={} taken_cars={} taken_removed={} copies_peds={} copies_cars={} copies_parked={} peds_on_foot_100m={on_foot} peds_in_cars_100m={in_cars} cars_100m={cars_100} at=({:.0},{:.0},{:.0}) claim_miss[no_ped_of_model={} too_far={} mean_far_m={:.1} unfit={}] note=[{}]",
                         a.unwrap_or("-"), host & 0xff, host & 0x100 != 0, HANDBACKS.load(Relaxed), PEDS_CLAIMED.load(Relaxed), CARS_CLAIMED.load(Relaxed), HANDOVERS.load(Relaxed), self.handed_peds.len(), self.handed_cars.len(), HANDED_REMOVED.load(Relaxed),
                         self.amb_peds.len(), self.amb_cars.len(), self.amb_parked.len(), me.x, me.y, me.z,
+                        CLAIM_MISS.0.load(Relaxed), CLAIM_MISS.1.load(Relaxed), CLAIM_MISS.3.load(Relaxed) as f32 / 10.0 / CLAIM_MISS.1.load(Relaxed).max(1) as f32, CLAIM_MISS.2.load(Relaxed),
                         HANDOVER_NOTE.lock().map(|n| n.clone()).unwrap_or_default()
                     ));
                     "logged".into()

@@ -154,6 +154,8 @@ class SessionBar extends Sprite {
     var iconHost:Sprite;
     var iconPlayers:Sprite;
     var iconPing:Sprite;
+    var area:TextField;
+    var iconArea:Sprite;
     var dots:Shape;
 
     public function new(font:String) {
@@ -168,19 +170,42 @@ class SessionBar extends Sprite {
         iconHost = Look.icon(new IconHost(0, 0), 14, 0xFFD36E);
         iconPlayers = Look.icon(new IconPlayers(0, 0), 14);
         iconPing = Look.icon(new IconNetwork(0, 0), 13);
-        for (c in [host, count, ping]) addChild(c);
-        for (c in [iconHost, iconPlayers, iconPing]) addChild(c);
+        area = Look.field(font, 13, Look.TEXT);
+        iconArea = new Sprite();
+        for (c in [host, count, ping, area]) addChild(c);
+        for (c in [iconHost, iconPlayers, iconPing, iconArea]) addChild(c);
     }
 
     /// Lays out "crown host · people n/16 · bars ms", centred on x = 0, top at y = 0. An empty
     /// part (unknown ping) is left out.
-    public function set(h:String, c:String, ms:String) {
+    /// The area part (A118): whose game supplies the traffic and pedestrians where this player is. `mine`:
+    /// a filled green disc with a ring (this player hosts its area); otherwise a blue ring with a dot (it
+    /// is in another player's area). Drawn here, the icon pack has no such icon.
+    public function set(h:String, c:String, ms:String, a:String, mine:Bool) {
         host.text = h;
         count.text = c;
         ping.text = ms;
+        area.text = a;
+        var ag = iconArea.graphics;
+        ag.clear();
+        if (mine) {
+            ag.lineStyle(1.5, 0x6EE7A0, 1);
+            ag.drawCircle(0, 0, 6);
+            ag.lineStyle();
+            ag.beginFill(0x6EE7A0, 1);
+            ag.drawCircle(0, 0, 3.5);
+            ag.endFill();
+        } else {
+            ag.lineStyle(1.5, 0x7CC4FF, 1);
+            ag.drawCircle(0, 0, 6);
+            ag.lineStyle();
+            ag.beginFill(0x7CC4FF, 1);
+            ag.drawCircle(0, 0, 1.6);
+            ag.endFill();
+        }
         var height = 22.0;
         var parts:Array<{icon:Sprite, text:TextField}> = [];
-        for (p in [{icon: iconHost, text: host}, {icon: iconPlayers, text: count}, {icon: iconPing, text: ping}]) {
+        for (p in [{icon: iconHost, text: host}, {icon: iconPlayers, text: count}, {icon: iconPing, text: ping}, {icon: iconArea, text: area}]) {
             var on = p.text.text != "";
             p.icon.visible = p.text.visible = on;
             if (on) parts.push(p);
@@ -301,10 +326,10 @@ class Main {
 
     /// The top bar: host, players ("3/16") and ping ("32 ms"); an unknown part is "" and left out.
     /// An empty player count hides the bar.
-    static function showBar(host:String, count:String, ping:String):Bool {
+    static function showBar(host:String, count:String, ping:String, area:String, mine:String):Bool {
         bar.visible = count != "";
         if (count == "") return true;
-        bar.set(host, count, ping);
+        bar.set(host, count, ping, area == null ? "" : area, mine == "1");
         var s = uiScale();
         bar.scaleX = bar.scaleY = s;
         bar.x = flash.Lib.current.stage.stageWidth / 2;
