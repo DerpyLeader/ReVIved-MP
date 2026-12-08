@@ -79,7 +79,7 @@ impl World {
     pub(super) unsafe fn grey_aim_task(handler: usize, body: Handle, goal: Vec3, at: Vec3, gait: f32) {
         cmd::invoke(
             handler,
-            Args::new().handle(body).vec3(goal).vec3(at).f32(gait.max(1.0)).f32(0.5).i32(0).i32(0).u32(0).handle(Handle([0, 0])),
+            Args::new().handle(body).vec3(goal).vec3(at).f32(gait).f32(0.5).i32(0).i32(0).u32(0).handle(Handle([0, 0])),
             0,
         );
     }

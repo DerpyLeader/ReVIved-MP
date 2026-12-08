@@ -1767,7 +1767,9 @@ impl World {
                         cmd_file::FOOT_SNAPS.fetch_add(1, Relaxed);
                     }
                     let err = (pos.x - p.at.x).hypot(pos.y - p.at.y);
-                    if speed < 0.3 && err <= 0.6 {
+                    // A105: not while they aim: the stand-still task would replace the aim task (c93-27: gun down).
+                    let aim_holds = p.aiming && grey::AIM_HANDLER.load(Relaxed) != 0;
+                    if speed < 0.3 && err <= 0.6 && !aim_holds {
                         if actor.held.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
                             // A102: a crouched player's body ducks instead of standing.
                             if let Some(n) = if p.crouching { n_duck.or(n_stand_still) } else { n_stand_still } {
@@ -1803,6 +1805,7 @@ impl World {
                 // A91 (opt-in, REVIVED_AIM_TASK=1): an aiming player's body walks to its goal while
                 // aiming 20 m along the player's heading (a92-07: the gun task starts with this call).
                 let aim_handler = grey::AIM_HANDLER.load(Relaxed);
+                let mut aim_mbr: Option<f32> = None;
                 let aiming_now = grey_aim.is_none() && aim_handler != 0 && p.aiming;
                 if aiming_now {
                     // A105: 20 m along the player's camera (yaw in the heading while aiming, pitch when sent).
@@ -1812,7 +1815,15 @@ impl World {
                         goal.y + p.heading.cos() * pitch.cos() * 20.0,
                         goal.z + 0.6 + pitch.sin() * 20.0,
                     );
-                    grey_aim = Some((aim_handler, at, None));
+                    // c93-27: with the goal where the body already stands the task is over at once and the gun
+                    // comes down (this build has no aim-at-coord task). A standing player's body gets a goal
+                    // 4 m ahead and a move ratio of 0: it never arrives, so it keeps aiming.
+                    let standing = speed < 0.3;
+                    if standing {
+                        aim_mbr = Some(0.0);
+                    }
+                    let spot = standing.then(|| Vec3::new(pos.x - p.heading.sin() * 4.0, pos.y + p.heading.cos() * 4.0, pos.z));
+                    grey_aim = Some((aim_handler, at, spot));
                 }
                 if let Some((handler, at, spot)) = grey_aim {
                     // c93-26: asked again every 0.4 s the body never got its gun up (the task starts over each
@@ -1823,7 +1834,7 @@ impl World {
                     if due || (aiming_now && moved && settle) {
                         actor.aim_at = Some((at, spot.unwrap_or(goal)));
                         let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
-                        unsafe { Self::grey_aim_task(handler, handle, spot.unwrap_or(goal), at, p.gait) };
+                        unsafe { Self::grey_aim_task(handler, handle, spot.unwrap_or(goal), at, aim_mbr.unwrap_or(p.gait.max(1.0))) };
                         actor.last_goal = Some((goal, Instant::now()));
                         grey::AIM_CALLS.fetch_add(1, Relaxed);
                     }
