@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.52 (AmbientKill and the ped activity slots, A109/A110). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -69,7 +69,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
 | 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
 
-| 14 | AmbientKill | key u16: a player's copy of the ambient host's ped `key` died on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped and then reports it dead (A110, 0.0.52+) |
+| 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -115,7 +115,7 @@ model     u32    model hash (low 32 bits)
 pos       f64×3  world metres
 rot       f32×4  quaternion. Peds (A109, 0.0.52+): slots 2 and 3 are the yaw (z, w); slot 0 = scenario type
                  hash, low 24 bits; slot 1 = move blend ratio × 50 (8 bits) | activity flags << 8 (bit0 phone
-                 task, bit1 item interaction, bit2 in a conversation, bit3 in a scenario) | scenario hash top
+                 task, bit1 item interaction, bit2 in a conversation, bit3 in a scenario, bit4 down: writhing or ragdoll, not dead) | scenario hash top
                  8 bits << 16; both whole numbers below 2^24 stored as f32 (finite, exact)
 vel       f32×3  m/s
 flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 police,

@@ -1,42 +1,51 @@
-# ReVIved 0.0.37 two-PC tests (session 2)
+# ReVIved 0.0.53 multi-player tests
 
-Host = the player running the server. Joiner = the other player. Both start from a free-roam save past the
-prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick the other player -> F11.
+Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
+from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
+player -> F11.
 
-## T1. Each other's character (new)
-1. Look at each other. Do you see the **other player's own character and clothes** (not a copy of yours)?
-2. If you change outfit (or character), does the other player see the change within ~10 s?
+## T1. Characters (repeat)
+Everyone sees everyone else's own character and clothes, one body and one name tag each.
 
-## T2. Driving (new) - the main test
-1. Joiner gets into an ordinary car and drives slowly around the host, then a sharp turn, then a stop.
-   Host: is the joiner **sitting in the driver's seat** of a car, and does the car **follow smoothly** (no sliding
-   sideways, no jumping, no driving through walls)? How far behind does it feel (rough seconds)?
-2. Joiner gets out. Host: does the joiner **climb out and walk**, and does the car **stay parked** where it was left?
-3. Swap: host drives, joiner watches. Same questions.
-4. Joiner drives fast down a long road for ~30 s while the host follows on foot or in a car.
-   Any warping or the car disappearing?
-5. Not built yet (just note what happens): riding as a passenger in the other player's car, motorbikes, boats,
-   planes.
+## T2. Guns (new)
+1. One player draws a pistol, then a rifle, then a shotgun. Others: is it the **right gun** each time?
+2. Aim at a wall, then up at the sky, then at the ground. Others: does the body **point the gun the same way**?
+3. Fire 5 shots at one spot on a wall. Others: do the bullet marks land **on that spot**?
+4. Known: the body does not play the firing animation yet.
 
-## T3. Death (repeat from session 1)
-1. One player dies. Other: does the body die and stay down, then one new body appears on respawn?
-2. **Slow motion:** does the dying player's death slow-mo slow down anything on the **other** PC?
+## T3. Cars and players near them (changed, please look closely)
+1. Player A parks a car and stays in it. Player B walks around it, bumps into it, climbs on the roof.
+   Is B **pushed or thrown** at any point? Does A's car twitch?
+2. B presses enter at A's **driver door** while A sits there. Expected: B is not allowed to pull A out; B goes
+   to a free seat or nothing happens. What happened?
+3. A gets out; B gets in and drives A's car away. What does A see?
+4. A drives past B at speed. Does the car pass smoothly?
 
-## T4. Leave and rejoin (repeat)
-Joiner closes larp, then rejoins with the same name: exactly one body, one tag?
+## T4. World sync (new; only when the host switched it on)
+1. Stand together at a street. Pick one pedestrian and one moving car: does **everyone see the same one**
+   (same model, same clothes, same place)? Count how many pedestrians each of you sees in front of you.
+2. Find pedestrians **standing in a group, on a phone, sitting or leaning**. Do they do the same on every screen?
+3. A **joiner** shoots a pedestrian. Does it die on the host's screen and on a third player's screen?
+   Then the **host** shoots one. Does it die for the joiners?
+4. Everyone drives to a busy road and stays 5 minutes. Any freeze, any player's game closing?
+5. Time of day: compare the in-game clocks.
 
-## Still not synced (don't test, just note if you notice)
-Weapons and shots (being built), damage/kills between players, traffic and pedestrians (approved, after
-driving), chat.
+## T5. Jumping and climbing (new)
+Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?
+
+## T6. Death, leave and rejoin (repeat)
+1. One player dies: the body stays down, then one new body on respawn; nobody else is slowed down.
+2. A joiner closes larp and rejoins with the same name: exactly one body, one tag.
+3. The **host** (world host) leaves and rejoins: traffic and pedestrians switch to another player's and back.
 
 ## Report format (one per test)
 ```
-Test: T2.1
+Test: T3.2
 PC: host | joiner      Name: <player name>
 Result: pass | fail | partly
 What I saw: <one or two sentences>
 Time: <clock time>
 F9 snapshot taken: yes | no
 ```
-After the session: both send `Larp\mods\revived-lan-client.log`; host also the newest `server\server-*.log`.
-Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo.
+After the session: everyone sends `Larp\mods\revived-lan-client.log`; the host also the newest
+`server\server-*.log`. Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo.

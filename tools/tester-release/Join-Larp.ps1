@@ -78,6 +78,9 @@ $env:REVIVED_PUPPETS = '1'
 $env:REVIVED_DEDICATED = '1'
 $env:REVIVED_OVERLAY = '0'
 $env:REVIVED_GAME_THREAD = '0'
+# World sync: on here always; it only does anything when the host's server has it switched on.
+$env:REVIVED_AMBIENT = '1'
+$env:REVIVED_AMBIENT_PEDS = '1'
 if (Test-Path -LiteralPath $presets) { $env:REVIVED_PRESETS = $presets }
 $env:REVIVED_LOG = Join-Path $mods 'revived-lan-client.log'
 $env:REVIVED_CLIENT_STATUS = Join-Path $mods 'revived-lan-status.json'

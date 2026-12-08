@@ -11,7 +11,7 @@ pub mod record;
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117). Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 52;
+pub const MIN_PATCH_0_0: u16 = 54;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -203,11 +203,11 @@ impl Server {
                     }
                 }
                 // A110: a player's copy of the host's ped died there: tell the host (only), who kills the ped.
-                Event::AmbientKill { key } if self.cfg.ambient => {
+                Event::AmbientKill { key, how } if self.cfg.ambient => {
                     let host = self.ambient.host();
                     if host != 0 && host != id {
                         if let Some(h) = self.players.get_mut(&host) {
-                            h.conn.send_event(Event::AmbientKill { key });
+                            h.conn.send_event(Event::AmbientKill { key, how });
                         }
                     }
                 }

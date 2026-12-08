@@ -53,7 +53,7 @@ pub enum ToNet {
     /// B111: the outfit of our ambient ped `key`, as the host (once per ped, from game::AMBIENT_OUTFITS_OUT).
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110: our copy of the host's ambient ped `key` died here (from game::AMBIENT_KILLS_OUT).
-    AmbientKill { key: u16 },
+    AmbientKill { key: u16, how: u8 },
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
@@ -302,12 +302,12 @@ impl Session {
                     id => format!("ambient: host is #{id}"),
                 })
             }
-            FromNet::Event(Event::AmbientKill { key }) => {
+            FromNet::Event(Event::AmbientKill { key, how }) => {
                 // A110: only the host acts on it (the server sends it to the host only).
                 if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) == self.player_id {
                     if let Ok(mut q) = crate::game::AMBIENT_KILLS_IN.lock() {
                         if q.len() < 64 {
-                            q.push(key);
+                            q.push((key, how));
                         }
                     }
                 }
@@ -399,8 +399,8 @@ impl Session {
         if !me && a.host != 0 && self.phase == Phase::Joined {
             if let Ok(mut q) = crate::game::AMBIENT_KILLS_OUT.lock() {
                 let n = q.len().min(4);
-                for key in q.drain(..n) {
-                    out.push(ToNet::AmbientKill { key });
+                for (key, how) in q.drain(..n) {
+                    out.push(ToNet::AmbientKill { key, how });
                 }
             }
         }

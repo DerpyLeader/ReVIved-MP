@@ -621,6 +621,11 @@ struct World {
     amb_ped_scn: BTreeMap<u16, u32>,
     /// A110: copies whose death here was reported to the host.
     amb_ped_kill_sent: BTreeSet<u16>,
+    /// A110 (host): kills and knock-outs waiting for the ped to have the component they need.
+    amb_kill_wait: Vec<(u16, u8, Instant)>,
+    /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
+    amb_ped_down_sent: BTreeSet<u16>,
+    amb_ped_ko: BTreeMap<u16, Instant>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
     amb_outfits_dressed: u64,
@@ -2269,11 +2274,35 @@ impl World {
         self.amb_last_keys = found.iter().take(max).map(|(_, e)| (e.kind as u8, e.key)).collect();
         // A110: copies of our peds that died on another player's screen: the ped dies here too (and is then
         // reported dead to everyone).
-        let kills: Vec<u16> = super::AMBIENT_KILLS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
-        for key in kills {
+        let fresh: Vec<(u16, u8)> = super::AMBIENT_KILLS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        let now = Instant::now();
+        self.amb_kill_wait.extend(fresh.into_iter().map(|(k, h)| (k, h, now)));
+        // A ped too simplified to take it yet (no health or task component) is tried again for 30 s: the
+        // title gives a ped its full set when a player comes near.
+        let kills: Vec<(u16, u8, Instant)> = std::mem::take(&mut self.amb_kill_wait);
+        let n_ko = self.native(N_TASK_KNOCKED_OUT);
+        for (key, how, since) in kills {
             if let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == key).map(|(_, p)| *p) {
                 unsafe {
-                    if engine::death_state(ptr) < g::death_state::DYING {
+                    if engine::death_state(ptr) >= g::death_state::DYING {
+                        continue;
+                    }
+                    if !(if how == 2 { ped_has_tasks(ptr) } else { ped_has_health(ptr) }) {
+                        if since.elapsed() < Duration::from_secs(30) {
+                            self.amb_kill_wait.push((key, how, since));
+                        } else {
+                            NPC_KILLS_DROPPED.fetch_add(1, Relaxed);
+                        }
+                        continue;
+                    }
+                    if how == 2 {
+                        // Went down on another screen: knocked out here (the title's task; it reads the ped's
+                        // task component without a check, so only for a ped that has one).
+                        if let (Some(n), true) = (n_ko, ped_has_tasks(ptr)) {
+                            cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).i32(KO_MS).bool(false), 0);
+                            NPC_KOS_APPLIED.fetch_add(1, Relaxed);
+                        }
+                    } else {
                         set_health(ptr, 0.0);
                         NPC_KILLS_APPLIED.fetch_add(1, Relaxed);
                     }
@@ -2439,6 +2468,11 @@ impl World {
         scn_started.retain(|k, _| self.amb_peds.contains_key(k));
         let mut kill_sent = std::mem::take(&mut self.amb_ped_kill_sent);
         kill_sent.retain(|k| self.amb_peds.contains_key(k));
+        let mut down_sent = std::mem::take(&mut self.amb_ped_down_sent);
+        down_sent.retain(|k| self.amb_peds.contains_key(k));
+        let mut ko_at = std::mem::take(&mut self.amb_ped_ko);
+        ko_at.retain(|k, t| self.amb_peds.contains_key(k) && t.elapsed() < Duration::from_secs(60));
+        let (n_writhe, n_ragdoll, n_ko, n_clear_now) = (self.native(N_IS_PED_IN_WRITHE), self.native(N_IS_PED_RAGDOLL), self.native(N_TASK_KNOCKED_OUT), self.native(N_CLEAR_PED_TASKS_IMMEDIATELY));
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let p = &a.ptr;
             let at = Vec3::new(e.pos[0] as f32, e.pos[1] as f32, e.pos[2] as f32);
@@ -2447,11 +2481,55 @@ impl World {
             if unsafe { engine::death_state(*p) } >= g::death_state::DYING {
                 if e.flags & revived_proto::ambient_flags::DEAD == 0 && a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) && kill_sent.insert(e.key) {
                     if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
-                        q.push(e.key);
+                        q.push((e.key, 1));
                     }
                     NPC_KILLS_SENT.fetch_add(1, Relaxed);
                 }
                 continue;
+            }
+            // A110: down but alive (knocked out, knocked over, writhing). The host's ped is down: so is the
+            // copy. The copy went down here first (a player's punch, a car): the host is told, once.
+            if e.flags & revived_proto::ambient_flags::DEAD == 0 && unsafe { engine::ped_vehicle(*p) }.is_none() {
+                let hd = Handle(unsafe { engine::script_handle(*p) });
+                let ask = |n: Option<usize>| n.is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(hd), 1).bool() });
+                let down_here = ask(n_writhe) || ask(n_ragdoll);
+                let host_down = ped_act(e).flags & act::DOWN != 0;
+                let ours = ko_at.get(&e.key).copied();
+                if host_down {
+                    if !down_here && ours.is_none_or(|t| t.elapsed() >= Duration::from_secs(4)) && unsafe { ped_has_tasks(*p) } {
+                        if let Some(n) = n_ko {
+                            unsafe { cmd::invoke(n, Args::new().handle(hd).i32(KO_MS).bool(false), 0) };
+                            ko_at.insert(e.key, Instant::now());
+                            NPC_KOS_COPIED.fetch_add(1, Relaxed);
+                        }
+                    }
+                    if unsafe { engine::position(*p) }.distance(at) > 4.0 {
+                        unsafe { engine::set_entity_position(*p, at, true) };
+                    }
+                    continue;
+                }
+                if down_here {
+                    match ours {
+                        // We put it down for the host and the host's ped is up again: get it up.
+                        Some(t) if t.elapsed() >= Duration::from_millis(1500) => {
+                            if let Some(n) = n_clear_now {
+                                unsafe { cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0) };
+                            }
+                            ko_at.insert(e.key, Instant::now() - Duration::from_secs(4));
+                        }
+                        Some(_) => {}
+                        // It went down here: tell the host (once per copy).
+                        None => {
+                            if a.high_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) && down_sent.insert(e.key) {
+                                if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
+                                    q.push((e.key, 2));
+                                }
+                                NPC_DOWNS_SENT.fetch_add(1, Relaxed);
+                            }
+                        }
+                    }
+                    continue;
+                }
             }
             // A driver: the host reported it at its car's spot. Keep it in the driven copy there.
             if let Some((car, _)) = driven_cars.iter().filter(|(_, c)| c.distance(at) < 3.0).min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at))) {
@@ -2469,7 +2547,7 @@ impl World {
             }
             unsafe {
                 if e.flags & revived_proto::ambient_flags::DEAD != 0 {
-                    if engine::death_state(*p) < g::death_state::DYING {
+                    if engine::death_state(*p) < g::death_state::DYING && ped_has_health(*p) {
                         set_health(*p, 0.0);
                     }
                     continue;
@@ -2484,7 +2562,7 @@ impl World {
                 // is put on its spot and given the same scenario type, in place, once; the title plays it.
                 if act_on && act.scenario != 0 {
                     if scn_started.get(&key) != Some(&act.scenario) {
-                        if let Some(n) = n_scn {
+                        if let (Some(n), true) = (n_scn, ped_has_tasks(*p)) {
                             engine::set_entity_position(*p, at, true);
                             engine::set_entity_heading(*p, ped_yaw(e));
                             cmd::invoke(n, Args::new().handle(hd).u32(act.scenario).i32(-1).bool(true).u32(0).f32(-1.0).bool(false), 0);
@@ -2507,6 +2585,10 @@ impl World {
                     engine::set_entity_position(*p, at, true);
                     engine::set_entity_heading(*p, ped_yaw(e));
                     PED_WARPS.fetch_add(1, Relaxed);
+                    if let Ok(mut w) = PED_WARP_LOG.lock() {
+                        let r = w.entry(key).or_insert((0, 0.0, 0.0, 0.0));
+                        *r = (r.0 + 1, err, at.z - cur.z, speed);
+                    }
                     continue;
                 }
                 if speed < 0.25 {
@@ -2537,6 +2619,8 @@ impl World {
         }
         self.amb_ped_scn = scn_started;
         self.amb_ped_kill_sent = kill_sent;
+        self.amb_ped_down_sent = down_sent;
+        self.amb_ped_ko = ko_at;
         self.amb_drivers = seated_now;
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
     }
@@ -2617,6 +2701,9 @@ impl World {
         if in_scn {
             flags |= act::IN_SCENARIO;
         }
+        if yes(self, N_IS_PED_IN_WRITHE, None) || yes(self, N_IS_PED_RAGDOLL, None) {
+            flags |= act::DOWN;
+        }
         let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(0.0, |r| r.f32());
         ped_act_pack(PedAct { scenario, mbr: if mbr.is_finite() { mbr } else { 0.0 }, flags })
     }
@@ -2625,16 +2712,18 @@ impl World {
     /// `ped_task_list`) and the answers of the title's own script queries (scenario in use and its type,
     /// phone task, item interaction, group, conversation, carried entity, gait). One line per ped for the
     /// `n` nearest on foot, then a count of every task type seen within 100 m (on foot and in cars).
-    pub(super) fn ped_scan(&mut self, local: usize, n: usize) -> Vec<String> {
+    pub(super) fn ped_scan(&mut self, local: usize, n: usize, copies: bool) -> Vec<String> {
         let me = unsafe { engine::position(local) };
         let ours: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
         let mut peds: Vec<(f32, usize)> = engine::Pool::Peds
             .live()
             .into_iter()
-            .filter(|p| *p != local && !ours.contains(p) && super::puppet::human_ped(*p))
+            .filter(|p| *p != local && super::puppet::human_ped(*p) && if copies { self.amb_peds.values().any(|(a, _, _, _)| a.ptr == *p) } else { !ours.contains(p) })
             .map(|p| (unsafe { engine::position(p) }.distance(me), p))
             .filter(|(d, _)| *d <= 100.0)
             .collect();
+        // Our copies are listed under the host's key, so a line here pairs with the host's line for that ped.
+        let key_of = |w: &World, p: usize| if copies { w.amb_peds.iter().find(|(_, (a, _, _, _))| a.ptr == p).map_or(0, |(k, _)| *k as u32) } else { (unsafe { engine::entity_id(p) }) & 0xffff };
         peds.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut hist_foot: BTreeMap<u16, u32> = BTreeMap::new();
         let mut hist_car: BTreeMap<u16, u32> = BTreeMap::new();
@@ -2660,7 +2749,7 @@ impl World {
             }
             shown += 1;
             if !unsafe { ped_has_tasks(*ped) } {
-                out.push(format!("ped #{:04x} m={:08x} d={d:.0} no task component: not queried", unsafe { engine::entity_id(*ped) } & 0xffff, unsafe { engine::model_of(*ped) } as u32));
+                out.push(format!("ped #{:04x} m={:08x} d={d:.0} no task component: not queried", key_of(self, *ped), unsafe { engine::model_of(*ped) } as u32));
                 continue;
             }
             let hd = Handle(unsafe { engine::script_handle(*ped) });
@@ -2697,12 +2786,14 @@ impl World {
             let carry = q(self, N_GET_FIRST_ENTITY_PED_IS_CARRYING, None).map_or(0, |r| r.u64());
             let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(-1.0, |r| r.f32());
             let gait: String = [b(self, N_IS_PED_STILL, None), b(self, N_IS_PED_WALKING, None), b(self, N_IS_PED_RUNNING, None)].iter().collect();
+            let down: String = [b(self, N_IS_PED_IN_WRITHE, None), b(self, N_IS_PED_RAGDOLL, None), b(self, N_WAS_PED_KNOCKED_OUT, None), b(self, N_IS_PED_GETTING_UP, None), b(self, N_IS_PED_FATALLY_INJURED, None)].iter().collect();
+            let dstate = unsafe { engine::death_state(*ped) };
             let v = unsafe { engine::velocity(*ped) }.map_or(0.0, |v| v.x.hypot(v.y));
             let at = unsafe { engine::position(*ped) };
             let list: Vec<String> = tasks.iter().map(|(t, tree, lvl, on)| format!("{t}.{tree}.{lvl}{}", if *on { "" } else { "-" })).collect();
             out.push(format!(
-                "ped #{:04x} m={:08x} at=({:.1},{:.1},{:.1}) h={:.2} d={d:.0} v={v:.2} mbr={mbr:.2} still/walk/run={gait} scn={scn} scn_type={scn_type:08x} phone={phone} item={item} item_id=[{:08x},{:08x}] item_state={item_state:08x} grp={grp:x} in_grp={in_grp} conv={conv} carry={carry:x} tasks=[{}]",
-                unsafe { engine::entity_id(*ped) } & 0xffff,
+                "ped #{:04x} m={:08x} at=({:.1},{:.1},{:.1}) h={:.2} d={d:.0} v={v:.2} mbr={mbr:.2} still/walk/run={gait} writhe/ragdoll/was_ko/getting_up/fatal={down} death_state={dstate} scn={scn} scn_type={scn_type:08x} phone={phone} item={item} item_id=[{:08x},{:08x}] item_state={item_state:08x} grp={grp:x} in_grp={in_grp} conv={conv} carry={carry:x} tasks=[{}]",
+                key_of(self, *ped),
                 unsafe { engine::model_of(*ped) } as u32,
                 at.x, at.y, at.z,
                 unsafe { engine::heading(*ped) },
@@ -3256,7 +3347,9 @@ fn declutter(marks: &mut [(u8, Mark)], peers: &[Peer]) {
 /// # Safety
 /// `ped` must be a live `CPed` (not the player); `PED_SET_HEALTH` validated in [`install`].
 unsafe fn set_health(ped: usize, health: f32) {
-    let f = core::mem::transmute::<usize, extern "C" fn(usize, f32, u8)>(viper_rt::link::game_addr(
+    // The flag is read as a whole 32-bit register (`mov ebx, r8d`): passed as u32 so its upper bits are zero
+    // (c93-37: it arrived as 0x501).
+    let f = core::mem::transmute::<usize, extern "C" fn(usize, f32, u32)>(viper_rt::link::game_addr(
         g::PED_SET_HEALTH.rva,
     ));
     f(ped, health, 1);
@@ -3846,6 +3939,8 @@ pub(super) mod act {
     pub const ITEM: u8 = 1 << 1;
     pub const TALKING: u8 = 1 << 2;
     pub const IN_SCENARIO: u8 = 1 << 3;
+    /// On the ground against its will and alive: writhing or ragdoll (knocked out, knocked over).
+    pub const DOWN: u8 = 1 << 4;
 }
 pub(super) fn ped_act(e: &revived_proto::AmbientEntity) -> PedAct {
     let ok = |v: f32| v.is_finite() && (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0;
@@ -3863,6 +3958,19 @@ pub(super) fn ped_act_pack(a: PedAct) -> (f32, f32) {
 pub(super) fn ped_yaw(e: &revived_proto::AmbientEntity) -> f32 {
     quat_heading([0.0, 0.0, e.rot[2], e.rot[3]])
 }
+/// Whether a ped has the health component the title's `CPed::SetHealth` (fn 0x191D9B0) writes. c93-37: that
+/// function looks it up (fn 0x5049640), on a miss asks fn 0x1A61C00 for one and uses the answer unchecked;
+/// for a far, simplified ped that answer was null and the host's game went down. No health is set on a ped
+/// without the component.
+pub(super) unsafe fn ped_has_health(ped: usize) -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let at = viper_rt::link::game_addr(0x0504_9640);
+    let ok = *OK.get_or_init(|| {
+        let mut a = [0u8; 12];
+        super::mem::read_into(at, &mut a) && a == [0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x64, 0x5D, 0xB7, 0x05]
+    });
+    ok && core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped)) != 0
+}
 /// The component of the ped `ped_task_list` was last asked about (0: it has none).
 static PED_TASK_COMP: AtomicU64 = AtomicU64::new(0);
 /// Whether a ped has the component the title's task queries read (its component 0x46). c93-36: the title's
@@ -3875,12 +3983,27 @@ pub(super) unsafe fn ped_has_tasks(ped: usize) -> bool {
 pub(super) static ACT_ON: AtomicBool = AtomicBool::new(false);
 pub(super) static ACT_SCENARIOS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARPS: AtomicU64 = AtomicU64::new(0);
+/// Per copy (host key): warps, and the last one's error, height difference and the host ped's speed.
+pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JACKS_BLOCKED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_KOS_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_KILLS_DROPPED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_KOS_COPIED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_DOWNS_SENT: AtomicU64 = AtomicU64::new(0);
+/// How long the title's knocked-out task is asked to last (ms); re-given while the host's ped stays down.
+pub(super) const KO_MS: i32 = 20_000;
 const N_TASK_START_SCENARIO_IN_PLACE_HASH: u64 = 0xEDD6_EAB0_ADB4_ABC9;
 const N_CLEAR_PED_TASKS: u64 = 0xE950_0D32_1E10_C3ED;
+pub(super) const N_TASK_KNOCKED_OUT: u64 = 0xF5B6_A5D7_06FB_D80F;
+const N_CLEAR_PED_TASKS_IMMEDIATELY: u64 = 0x834C_DF67_555C_B075;
+const N_IS_PED_GETTING_UP: u64 = 0x0D0F_F113_D58B_1E2A;
+const N_WAS_PED_KNOCKED_OUT: u64 = 0x1531_12DE_9E89_808C;
+const N_IS_PED_FATALLY_INJURED: u64 = 0xA912_A57F_27C6_BAF8;
+const N_IS_PED_IN_WRITHE: u64 = 0xD918_29BF_2149_2ADE;
+const N_IS_PED_RAGDOLL: u64 = 0xA7E3_A4AA_B81B_1688;
 const N_GET_VEHICLE_PED_IS_ENTERING: u64 = 0x27C8_5A03_06D9_6E51;
 const N_GET_SEAT_PED_IS_TRYING_TO_ENTER: u64 = 0x29BE_432D_90B3_7A53;
 const N_GET_SEAT_PED_IS_USING: u64 = 0xDDD5_FF1A_B189_34A8;

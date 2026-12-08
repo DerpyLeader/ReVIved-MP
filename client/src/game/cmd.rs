@@ -124,6 +124,7 @@ impl World {
         crumb(&format!("cmd:{line}"));
         let a = words.next();
         let b = words.next();
+        let c = words.next();
         let me = Handle(unsafe { engine::script_handle(local) });
         // `ready NAME [NAME..]`: holds the script until every named player has a dressed body here (so both
         // games' scripts can be written before the games have loaded and start together).
@@ -345,7 +346,7 @@ impl World {
                 "pedscan" => {
                     // pedscan LABEL [N]: what the N nearest NPCs on foot are doing (A109).
                     let n = b.and_then(|v| v.parse::<usize>().ok()).unwrap_or(12);
-                    for l in self.ped_scan(local, n) {
+                    for l in self.ped_scan(local, n, c == Some("copies")) {
                         self.cmd.log.push(format!("pedscan: label={} {l}", a.unwrap_or("-")));
                     }
                     "logged".into()
@@ -356,11 +357,32 @@ impl World {
                     ACT_ON.store(on, Relaxed);
                     format!("ped copies mimic scenarios = {on}")
                 }
+                "ko" | "kocopy" => {
+                    // ko [N]: knock out the N nearest real NPCs (host); kocopy [N]: the N nearest copies (A110).
+                    let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                    let me = engine::position(local);
+                    let copies: Vec<(u16, usize)> = self.amb_peds.iter().map(|(k, (c, _, _, _))| (*k, c.ptr)).collect();
+                    let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(copies.iter().map(|x| x.1)).collect();
+                    let mut near: Vec<(f32, u32, usize)> = if verb == "kocopy" {
+                        copies.iter().map(|(k, p)| (engine::position(*p).distance(me), *k as u32, *p)).collect()
+                    } else {
+                        engine::Pool::Peds.live().into_iter().filter(|p| *p != local && !ours.contains(p) && crate::game::puppet::human_ped(*p)).map(|p| (engine::position(p).distance(me), engine::entity_id(p) & 0xffff, p)).collect()
+                    };
+                    near.retain(|(_, _, p)| engine::ped_vehicle(*p).is_none() && engine::death_state(*p) < g::death_state::DYING && ped_has_tasks(*p));
+                    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    match self.native(N_TASK_KNOCKED_OUT) {
+                        Some(f) => {
+                            let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(*p))).i32(KO_MS).bool(false), 0); format!("#{k:04x}@{d:.0}m") }).collect();
+                            format!("knocked out [{}]", done.join(" "))
+                        }
+                        None => "no knock-out native".into(),
+                    }
+                }
                 "killcopy" => {
                     // killcopy [N]: kill our N nearest copies of the host's peds (A110: the host's must die too).
                     let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
                     let me = engine::position(local);
-                    let mut near: Vec<(f32, u16, usize)> = self.amb_peds.iter().filter(|(_, (c, e, _, _))| c.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && engine::death_state(c.ptr) < g::death_state::DYING && engine::ped_vehicle(c.ptr).is_none()).map(|(k, (c, _, _, _))| (engine::position(c.ptr).distance(me), *k, c.ptr)).collect();
+                    let mut near: Vec<(f32, u16, usize)> = self.amb_peds.iter().filter(|(_, (c, e, _, _))| c.live() && e.flags & revived_proto::ambient_flags::DEAD == 0 && engine::death_state(c.ptr) < g::death_state::DYING && engine::ped_vehicle(c.ptr).is_none() && ped_has_health(c.ptr)).map(|(k, (c, _, _, _))| (engine::position(c.ptr).distance(me), *k, c.ptr)).collect();
                     near.sort_by(|x, y| x.0.total_cmp(&y.0));
                     let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { set_health(*p, 0.0); format!("#{k:04x}@{d:.0}m") }).collect();
                     format!("killed copies [{}]", done.join(" "))
@@ -384,11 +406,32 @@ impl World {
                         }
                     }
                     scn_here += self.amb_ped_scn.len();
+                    let host_down = self.amb_peds.values().filter(|(_, e, _, _)| ped_act(e).flags & act::DOWN != 0).count();
+                    let warp_top = PED_WARP_LOG.lock().map(|w| {
+                        let mut v: Vec<_> = w.iter().map(|(k, r)| (*k, *r)).collect();
+                        v.sort_by(|x, y| y.1.0.cmp(&x.1.0));
+                        v.iter().take(4).map(|(k, (n, e, dz, sp))| format!("#{k:04x}x{n} err={e:.1} dz={dz:.1} v={sp:.1}")).collect::<Vec<_>>().join(" ")
+                    }).unwrap_or_default();
+                    // Clothing: each copy's items read back from the game against the items the host sent for
+                    // that ped (up to 10 copies per call): exact = the same set of [item, variant] pairs.
+                    let sent = crate::game::AMBIENT_OUTFITS_IN.lock().map(|m| m.clone()).unwrap_or_default();
+                    let (mut cmp, mut exact, mut no_host, mut host_items, mut copy_items, mut shared) = (0u32, 0u32, 0u32, 0usize, 0usize, 0usize);
+                    for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(10) {
+                        let Some(want) = sent.get(k) else { no_host += 1; continue };
+                        let have = read_outfit(c.ptr).unwrap_or_default();
+                        cmp += 1;
+                        host_items += want.len();
+                        copy_items += have.len();
+                        let same = want.iter().filter(|i| have.contains(i)).count();
+                        shared += same;
+                        exact += (same == want.len() && have.len() == want.len()) as u32;
+                    }
+                    let outfit_line = format!("outfits[compared={cmp} exact={exact} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host}]");
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
                     let over1 = errs.iter().filter(|e| **e > 1.0).count();
                     self.cmd.log.push(format!(
-                        "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={}",
-                        a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
+                        "npcs: label={} copies={} on_foot={} mean_err={mean:.2} max_err={:.2} over_1m={over1} warps={} dressed={dressed} host_dead={dead_host} dead_here={dead_here} kills_sent={} kills_applied={} downs_sent={} kos_applied={} kos_copied={} kills_waiting={} kills_dropped={} host_down={host_down} warp_top=[{warp_top}] host_in_scenario={in_scn} scenarios_started={} in_scenario_here={scn_here} host_phone={phone} host_talking={talking} act_on={} {outfit_line}",
+                        a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
                     ));
                     "logged".into()
                 }

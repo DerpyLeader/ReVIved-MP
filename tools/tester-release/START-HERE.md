@@ -1,63 +1,82 @@
-# ReVIved 0.0.37: two-PC test 2 (characters, outfits, driving)
+# ReVIved 0.0.53: multi-player test (2 to 16 players)
 
-**New since 0.0.30:** you see each other's real character and outfit (not a copy of your own), the other
-player's car when they drive (they sit in it, it follows them, they get out and the car stays parked), cleaner
-deaths, and smoother name tags. **Both players need this build**: the server refuses older clients with a
-"please update" message.
+**Everyone needs this exact build**, client and server from this ZIP: the server refuses older clients with a
+"please update" message, and an older server can't read what this client sends.
 
-**larp version:** validated on **larp v1.1.6** (Windows NVIDIA Stable, c048b3a). larp v1.2.0 is not tested yet
-(first launch recompiles all shaders); use 1.1.6 for this session if you can.
+**New since 0.0.37:**
+- Guns: the gun the other player holds, their aim (direction and up/down), and their shots land where they aimed.
+- Jumping, climbing and standing on things (a car roof) show on the other screen.
+- Time of day is the same for everyone.
+- Parked cars: the same cars stand in the same places for everyone.
+- **World sync (new, the host chooses it in Host-Server):** one player's game supplies the traffic and
+  pedestrians for everybody, so you all see the same cars and people. That player is the **world host**: the
+  first player to join the server. Pedestrians wear the same clothes on every screen, and one killed on any
+  screen dies on every screen.
+- Fixed: the game froze after about 100 cars had been created by the mod (30 to 60 seconds at a busy road with
+  world sync, sooner or later in any long session). Found in the game's own code and fixed in 0.0.51.
+- Changed for this build, not yet seen by a human: a parked car of another player is left alone (it used to be
+  pushed every frame), and getting into a seat another player sits in sends you to a free seat.
 
-Two players, two PCs, one private VPN (Radmin VPN **or** Hamachi). One player **hosts** (runs the server and plays),
-the other **joins**. Each player needs their own working larp install with the Xbox 1.0.2.1 game, already able to
-reach story-mode free roam with `series-s.cmd`. Nothing from the game is in this ZIP.
+**Known limits (please don't report these as new):** the other player's body does not play the firing animation
+(you see the bullet and the tracer); riding as a passenger in another player's car is not finished; pedestrian
+copies walk where the host's walk but can lag a step behind; motorbikes, boats and planes are untested.
+
+**larp version:** validated on **larp v1.1.6** (Windows NVIDIA Stable, c048b3a).
+
+Two or more players, each on their own PC, all on one private VPN (Radmin VPN **or** Hamachi). One player **hosts**
+(runs the server and plays), the others **join**. Each player needs their own working larp install with the Xbox
+1.0.2.1 game, already able to reach story-mode free roam with `series-s.cmd`. Nothing from the game is in this ZIP.
 
 What's in the ZIP:
 
 | Path | What |
 |---|---|
-| `mods\revived-0.0.37-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `mods\revived-0.0.53-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
 | `server\revived-server.exe` | the session server (host only) |
-| `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab (from the A72 PS5-menu findings) |
+| `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab |
 | `Host-Server.cmd` | host: starts the server on your VPN address |
-| `Join-Larp.cmd` | both players: installs the client and starts larp connected to the host |
+| `Join-Larp.cmd` | every player (the host too): installs the client and starts larp connected to the host |
 | `TESTS.md` | what to test, in order, and how to report |
 | `SHA256SUMS.txt` | checksums |
 
-## 1. The VPN (both players, once)
+## 1. The VPN (every player, once)
 
-Pick **one** of the two and both use the same one.
+Pick **one** of the two; everyone uses the same one.
 
 **Radmin VPN (recommended, simpler):**
 1. Install Radmin VPN from radmin-vpn.com and open it.
-2. Host: **Network → Create network**. Pick a network name and password. Send both to the other player privately.
-3. Joiner: **Network → Join network**, enter the name and password.
-4. Both: you should see each other in the list with a green dot. Your own address is shown at the top (26.x.x.x).
+2. Host: **Network → Create network**. Pick a network name and password. Send both to the other players privately.
+3. Joiners: **Network → Join network**, enter the name and password.
+4. Everyone: you should see each other in the list with a green dot. Your own address is shown at the top (26.x.x.x).
    Right-click the other player → **Ping** should answer.
 
 **Hamachi:**
 1. Install LogMeIn Hamachi and power it on.
 2. Host: **Network → Create a new network** (ID + password), send them privately.
 3. Joiner: **Network → Join an existing network**.
-4. Both: you appear in the network list with a green dot. Your address is the 25.x.x.x shown next to the power button.
+4. Everyone: you appear in the network list with a green dot. Your address is the 25.x.x.x shown next to the power button.
 
-If the ping fails: on both PCs, make sure Windows set the Radmin/Hamachi network to **Private**
+If the ping fails: on every PC, make sure Windows set the Radmin/Hamachi network to **Private**
 (Settings → Network → the VPN adapter → Private).
 
 ## 2. Unzip
 
-Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.37`. Don't run it from inside the ZIP.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.53`. Don't run it from inside the ZIP.
 
 ## 3. Host: start the server
 
 1. Double-click **`Host-Server.cmd`**.
 2. It shows the VPN address it found. Press **Enter** to use it (or type your 26.x / 25.x address).
 3. Optionally type a session password, then Enter.
-4. If Windows Firewall asks about `revived-server.exe`, tick **Private networks** and allow.
-5. Leave this window open. It prints `listening on udp <your VPN address>:7777`, then one `join` line per player.
-6. Send the joiner: **your VPN address** (and the session password if you set one).
+4. **Share traffic and pedestrians between players?** Press Enter for yes (world sync on). Type `n` for the
+   older behaviour: everyone keeps their own traffic and pedestrians and only sees the other players.
+5. If Windows Firewall asks about `revived-server.exe`, tick **Private networks** and allow.
+6. Leave this window open. It prints `listening on udp <your VPN address>:7777`, then one `join` line per player.
+7. Send the joiners: **your VPN address** (and the session password if you set one).
+8. **The host joins first** (section 4), so the host's game is the world host. If the world host leaves, the
+   next player takes over and the traffic and pedestrians are replaced by theirs.
 
-## 4. Both players: join
+## 4. Every player (the host too): join
 
 Close larp first if it's running. Then:
 1. Double-click **`Join-Larp.cmd`**.
@@ -69,7 +88,8 @@ Close larp first if it's running. Then:
    Enter / type `-` to keep your current save. Your current save is copied to `Larp\save-backups\<date-time>` first.
 4. Enter the **host's VPN address** (the host enters their own), a **player name** (unique), and the password (or Enter).
 5. larp starts (Series S). Continue the save so you're in free roam.
-6. When both are in free roam, the server window shows two joins and the game shows `<name> connected | 2/16 players`.
+6. When everyone is in free roam, the server window shows one join per player and the game shows
+   `<name> connected | N/16 players`.
 
 ## 5. Meeting up and the menu
 
@@ -86,7 +106,7 @@ You probably spawn far apart. In free roam:
 
 Follow **`TESTS.md`** in order. When something happens, press F9 in the Diagnostics tab and note the time.
 
-Logs to send after a session (both players):
+Logs to send after a session (every player):
 - `Larp\mods\revived-lan-client.log` (the client log)
 - `Larp\mods\revived-lan-status.json`
 - host only: the newest `server\server-*.log` in this folder
@@ -94,17 +114,21 @@ Logs to send after a session (both players):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.37-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\mods\revived-0.0.53-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
 `Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting
 
 - **Host never sees the join:** wrong address (must be the host's VPN address, not their home IP), the VPN network
   isn't Private, or the firewall blocked `revived-server.exe`. The joiner's client log says `refused` or nothing.
-- **"refused: WrongVersion"**: you're on different builds; both must use this exact ZIP (compare `SHA256SUMS.txt`).
+- **"refused: WrongVersion"**: you're on different builds; everyone must use this exact ZIP (compare `SHA256SUMS.txt`).
 - **"refused: NameTaken"**: someone else in the session already uses that name; pick another. (Restarting after a crash under
   your own name works at once with a 0.0.48 or newer server. With an older server, wait ~10 s or update the server.)
 - **"refused: Password"**: password mismatch.
 - **Joined but no body:** the other player must be in free roam too; bodies only appear once both are in the world.
-  Press F9 in Diagnostics on both PCs and send the logs.
+  Press F9 in Diagnostics on each PC and send the logs.
+- **The game stops responding (frozen picture, then closes after ~30 s):** note the time and send the client log;
+  its last lines say where the game was stuck. This was the 100-car freeze before 0.0.51 and should be gone.
+- **Traffic or pedestrians look wrong for one player only:** that player presses F9 in Diagnostics; send the
+  world host's log too. To play without world sync, the host restarts Host-Server and answers `n`.
 - **PowerShell won't run the .cmd:** right-click the `.cmd` → Properties → tick **Unblock** → OK, then try again.

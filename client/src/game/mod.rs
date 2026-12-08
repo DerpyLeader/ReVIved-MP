@@ -63,9 +63,9 @@ pub static REMOTE_HITS: std::sync::Mutex<Vec<(u8, u16)>> = std::sync::Mutex::new
 /// game; the session sends them as an ambient-outfit event (B111).
 pub static AMBIENT_OUTFITS_OUT: std::sync::Mutex<Vec<(u16, Vec<[u32; 2]>)>> = std::sync::Mutex::new(Vec::new());
 /// A110: copies of the host's ambient peds that died on this client (keys), for the session to report.
-pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());
 /// A110: as host, peds of ours (keys) whose copy died on another client: the game kills them.
-pub static AMBIENT_KILLS_IN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+pub static AMBIENT_KILLS_IN: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());
 /// A80/B111: the host's ambient ped outfits by key, filled by the session; cleared on a host change.
 pub static AMBIENT_OUTFITS_IN: std::sync::Mutex<std::collections::BTreeMap<u16, Vec<[u32; 2]>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());

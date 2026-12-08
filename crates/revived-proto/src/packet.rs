@@ -224,7 +224,8 @@ pub enum Event {
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110, both ways: a player's copy of the ambient host's ped `key` died on their screen. c→s from
     /// anyone but the host; s→c to the host only, whose game kills its ped (and then reports it dead to all).
-    AmbientKill { key: u16 },
+    /// `how`: 1 = died, 2 = went down (knocked out / incapacitated), so the host knocks its ped out instead.
+    AmbientKill { key: u16, how: u8 },
 }
 
 /// Most outfit items an [`Event::Outfit`] carries.
@@ -307,7 +308,10 @@ impl Event {
                 w.u16(*key);
                 encode_items(w, items);
             }
-            Event::AmbientKill { key } => w.u16(*key),
+            Event::AmbientKill { key, how } => {
+                w.u16(*key);
+                w.u8(*how);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -328,7 +332,7 @@ impl Event {
             11 => Event::AmbientOffer { on: r.u8()? != 0 },
             12 => Event::AmbientHost { id: r.u8()? },
             13 => Event::AmbientOutfit { key: r.u16()?, items: decode_items(r)? },
-            14 => Event::AmbientKill { key: r.u16()? },
+            14 => Event::AmbientKill { key: r.u16()?, how: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -493,7 +497,7 @@ mod tests {
             Event::Chat { id: 1, text: "hi 👋".into() },
             Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
             Event::AmbientOutfit { key: 0xBEEF, items: vec![[1, 2], [3, 4], [5, 6]] },
-            Event::AmbientKill { key: 0xBEEF },
+            Event::AmbientKill { key: 0xBEEF, how: 2 },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },
