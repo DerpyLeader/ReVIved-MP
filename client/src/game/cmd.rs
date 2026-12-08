@@ -618,7 +618,7 @@ impl World {
                 }
                 "hurtcopy" => {
                     // hurtcopy N: the nearest copy on foot loses N health as if our shot had hit it (A119 test).
-                    self.test_hurt_copy = a.and_then(|v| v.parse().ok()).unwrap_or(20.0f32).clamp(1.0, 250.0);
+                    self.test_hurt_copy = if a == Some("real") { 999.0 } else { a.and_then(|v| v.parse().ok()).unwrap_or(20.0f32).clamp(1.0, 250.0) };
                     "next pass".into()
                 }
                 "hits" => {

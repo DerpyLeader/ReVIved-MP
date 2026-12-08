@@ -2976,6 +2976,11 @@ impl World {
         let fired_lately = fired_lately || hurt_key.is_some();
         let (n_dmg_by, n_dmg_clear) = (self.native(N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY), self.native(N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY));
         let local_dmg_ok = unsafe { ped_comp(4, engine::local_ped()) };
+        let n_test_bullet = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY);
+        // After a test bullet the next passes count as "we fired".
+        if hurt_test >= 999.0 {
+            self.last_local_shot = Some(Instant::now());
+        }
         self.amb_copy_health.retain(|k, _| self.amb_peds.contains_key(k));
         for (a, e, _, last_nav) in self.amb_peds.values_mut() {
             let ptr = a.ptr;
@@ -3004,7 +3009,25 @@ impl World {
                 // unless the health read saw more.
                 let mut took = 0.0f32;
                 if hurt_test > 0.0 && hurt_key == Some(e.key) {
-                    took = hurt_test;
+                    if hurt_test >= 999.0 {
+                        // Test `hurtcopy real`: a real bullet of ours into the copy from 1 m (as our gun's
+                        // would be): what follows must find it by itself.
+                        if let Some(f) = n_test_bullet {
+                            // SAFETY: live peds; the bullet native as for players' shots (A78).
+                            unsafe {
+                                let at = engine::position(*p);
+                                let d = at.distance(me_pos).max(0.5);
+                                let from = Vec3::new(at.x + (me_pos.x - at.x) / d, at.y + (me_pos.y - at.y) / d, at.z + 0.35);
+                                cmd::invoke(
+                                    f,
+                                    Args::new().vec3(from).vec3(Vec3::new(at.x, at.y, at.z + 0.3)).i32(25).bool(true).u32(0x7f02_43fe).handle(me_handle).bool(true).f32(-1.0).bool(false).handle(me_handle).handle(Handle::NONE),
+                                    0,
+                                );
+                            }
+                        }
+                    } else {
+                        took = hurt_test;
+                    }
                 }
                 if fired_lately {
                     if let (Some(nh), Some(nc), true) = (n_dmg_by, n_dmg_clear, unsafe { ped_comp(4, *p) } && local_dmg_ok) {

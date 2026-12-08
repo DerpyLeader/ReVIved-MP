@@ -1,4 +1,4 @@
-# ReVIved 0.0.65 multi-player tests
+# ReVIved 0.0.68 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -80,6 +80,16 @@ player keeps the pedestrians and cars around him and runs them on his own PC fro
    others' to "<joiner>'s area". Watch the pedestrians around you at that moment: do any vanish, pop, jump
    or change clothes? Machine result: 54 of 60 stayed or were replaced on their spot by an identical copy.
 3. The wanted level ends, or that player drives away: the same again in the other direction.
+
+## T4f. A joiner shoots pedestrians (new in 0.0.68)
+1. The joiner shoots a pedestrian once in the body, the host watches that pedestrian: does it flinch, bleed,
+   run or fall on the host's screen within half a second? (0.0.65: nothing happened there unless it died.)
+2. Shoot one until it dies: about the same number of shots on both screens?
+3. Do it with a pedestrian that is moving, and with one 30 m away.
+4. Two joiners close together shoot different pedestrians: note if a pedestrian turns on the wrong player
+   (the host is not told who fired and takes the nearest armed player).
+Machine result: 4 of 4 and 6 of 6 reported hits were fired into the original; where its health could be
+read it dropped (or it died) in 5 of 6 cases.
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?
