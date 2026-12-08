@@ -196,6 +196,12 @@ impl Server {
                         self.broadcast(Event::AmbientHost { id: host }, None);
                     }
                 }
+                // B111: the host's ped outfits, kept per key and relayed to everyone else.
+                Event::AmbientOutfit { key, items } if self.cfg.ambient => {
+                    if self.ambient.outfit(id, key, &items) {
+                        self.broadcast(Event::AmbientOutfit { key, items }, Some(id));
+                    }
+                }
                 _ => self.dropped_events += 1,
             }
         }
@@ -332,9 +338,6 @@ impl Server {
             conn.send_event(Event::Weather { hash: self.cfg.weather, blend: 1.0 });
         }
         self.queue_outfits(&mut conn, id);
-        if self.ambient.host() != 0 {
-            conn.send_event(Event::AmbientHost { id: self.ambient.host() });
-        }
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
         self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster });
@@ -344,11 +347,21 @@ impl Server {
     }
 
     /// B102: the outfits everyone else has sent so far, queued (reliable) on a new or restarted
-    /// session of player `id`, so they don't wait for the next 10 s resend.
+    /// session of player `id`, so they don't wait for the next 10 s resend. B111: then the ambient host
+    /// (restarted sessions too) and, if `id` isn't it, the host's ped outfits for peds still held.
     fn queue_outfits(&self, conn: &mut Connection, id: u8) {
         for p in self.players.values().filter(|p| p.id != id) {
             if let Some(items) = &p.outfit {
                 conn.send_event(Event::Outfit { id: p.id, items: items.clone() });
+            }
+        }
+        let host = self.ambient.host();
+        if host != 0 {
+            conn.send_event(Event::AmbientHost { id: host });
+            if host != id {
+                for (key, items) in self.ambient.outfits_for_joiner() {
+                    conn.send_event(Event::AmbientOutfit { key, items });
+                }
             }
         }
     }

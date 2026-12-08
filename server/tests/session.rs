@@ -688,6 +688,46 @@ fn ambient_survives_loss_and_a_late_joiner_learns_the_host() {
     assert_eq!(ambient_host_seen(&w.clients[late]), vec![1], "told on join");
 }
 
+fn ambient_outfits(c: &Client) -> Vec<u16> {
+    c.events
+        .iter()
+        .filter_map(|e| match e {
+            LinkEvent::Event(Event::AmbientOutfit { key, .. }) => Some(*key),
+            _ => None,
+        })
+        .collect()
+}
+
+/// B111: the host's ped outfits reach everyone else once; a late joiner gets the ones of peds the server
+/// still holds; a non-host's are dropped; a host change forgets them.
+#[test]
+fn ambient_ped_outfits_reach_others_and_late_joiners() {
+    let mut w = World::new(Config { ambient: true, ..Config::default() });
+    let a = w.add(cfg("host", ""));
+    let b = w.add(cfg("viewer", ""));
+    w.run(10);
+    w.clients[a].link.send_event(Event::AmbientOffer { on: true });
+    w.run(3);
+    host_report(&mut w, a); // keys 0..50 held
+    w.clients[a].link.send_event(Event::AmbientOutfit { key: 3, items: vec![[0xAA, 1]; 50] });
+    w.clients[a].link.send_event(Event::AmbientOutfit { key: 900, items: vec![[0xBB, 0]] }); // not held
+    w.clients[b].link.send_event(Event::AmbientOutfit { key: 4, items: vec![] }); // not the host
+    w.run(5);
+    assert_eq!(ambient_outfits(&w.clients[b]), vec![3, 900]);
+    assert!(ambient_outfits(&w.clients[a]).is_empty(), "not echoed to the host");
+    assert_eq!((w.server.ambient.stats.outfits_in, w.server.ambient.stats.outfits_not_host), (2, 1));
+    let late = w.add(cfg("late", ""));
+    w.run(5);
+    assert_eq!(ambient_outfits(&w.clients[late]), vec![3], "only peds still held");
+    let pos = w.clients[late].events.iter().position(|e| matches!(e, LinkEvent::Event(Event::AmbientOutfit { .. })));
+    let host_pos = w.clients[late].events.iter().position(|e| matches!(e, LinkEvent::Event(Event::AmbientHost { .. })));
+    assert!(host_pos < pos, "AmbientHost first");
+    w.clients[b].link.send_event(Event::AmbientOffer { on: true });
+    w.clients[a].link.send_event(Event::AmbientOffer { on: false });
+    w.run(5);
+    assert_eq!((w.server.ambient.host(), w.server.ambient.outfits_stored()), (2, 0));
+}
+
 /// B118 (Agent A-2's 21:32Z test 1): the host's reports cross on the way. Report 1 (car 1 at x = 10, car 2)
 /// arrives after report 2 (car 1 at x = 20). The viewer must keep car 1 at x = 20, and still get car 2, which
 /// only the older report carried.

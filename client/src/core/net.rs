@@ -142,6 +142,7 @@ pub fn run(
                 Ok(ToNet::Shot { origin, dir, weapon }) => link.send_event(Event::Shot { id: 0, origin, dir, weapon }),
                 Ok(ToNet::Hit { target, damage }) => link.send_event(Event::Hit { id: 0, target, damage }),
                 Ok(ToNet::AmbientOffer(on)) => link.send_event(Event::AmbientOffer { on }),
+                Ok(ToNet::AmbientOutfit { key, items }) => link.send_event(Event::AmbientOutfit { key, items }),
                 Ok(ToNet::Ambient(entities)) => {
                     for p in link.send_ambient(&entities, now()) {
                         send(&sock, &p);

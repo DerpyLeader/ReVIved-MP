@@ -219,10 +219,32 @@ pub enum Event {
     /// B99, s→c: player `id` is now the ambient host; 0 = nobody (ambient sync off on the server, or no
     /// player offered). Sent to everyone on a change and to a new player on join.
     AmbientHost { id: u8 },
+    /// B111, both ways: the outfit of the ambient host's ped `key` (items as in [`Event::Outfit`]). c→s only
+    /// from the host, once per ped; s→c to everyone else, and to joiners for the peds the server still holds.
+    AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
 }
 
 /// Most outfit items an [`Event::Outfit`] carries.
 pub const MAX_OUTFIT: usize = 64;
+
+/// Outfit items: count u8 (at most [`MAX_OUTFIT`], more are cut), then `[hash u32, variant u32]` each.
+fn encode_items(w: &mut Writer, items: &[[u32; 2]]) {
+    let n = items.len().min(MAX_OUTFIT);
+    w.u8(n as u8);
+    for [hash, variant] in &items[..n] {
+        w.u32(*hash);
+        w.u32(*variant);
+    }
+}
+
+fn decode_items(r: &mut Reader) -> Result<Vec<[u32; 2]>> {
+    let n = (r.u8()? as usize).min(MAX_OUTFIT);
+    let mut items = Vec::with_capacity(n);
+    for _ in 0..n {
+        items.push([r.u32()?, r.u32()?]);
+    }
+    Ok(items)
+}
 
 impl Event {
     pub fn type_id(&self) -> u8 {
@@ -239,6 +261,7 @@ impl Event {
             Event::Outfit { .. } => 10,
             Event::AmbientOffer { .. } => 11,
             Event::AmbientHost { .. } => 12,
+            Event::AmbientOutfit { .. } => 13,
         }
     }
 
@@ -274,12 +297,11 @@ impl Event {
             Event::Clock { minutes } => w.u16(*minutes),
             Event::Outfit { id, items } => {
                 w.u8(*id);
-                let n = items.len().min(MAX_OUTFIT);
-                w.u8(n as u8);
-                for [hash, variant] in &items[..n] {
-                    w.u32(*hash);
-                    w.u32(*variant);
-                }
+                encode_items(w, items);
+            }
+            Event::AmbientOutfit { key, items } => {
+                w.u16(*key);
+                encode_items(w, items);
             }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
@@ -297,17 +319,10 @@ impl Event {
             7 => Event::Hit { id: r.u8()?, target: r.u8()?, damage: r.u16()? },
             8 => Event::Weather { hash: r.u32()?, blend: r.f32()? },
             9 => Event::Clock { minutes: r.u16()? },
-            10 => {
-                let id = r.u8()?;
-                let n = (r.u8()? as usize).min(MAX_OUTFIT);
-                let mut items = Vec::with_capacity(n);
-                for _ in 0..n {
-                    items.push([r.u32()?, r.u32()?]);
-                }
-                Event::Outfit { id, items }
-            }
+            10 => Event::Outfit { id: r.u8()?, items: decode_items(r)? },
             11 => Event::AmbientOffer { on: r.u8()? != 0 },
             12 => Event::AmbientHost { id: r.u8()? },
+            13 => Event::AmbientOutfit { key: r.u16()?, items: decode_items(r)? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -471,6 +486,7 @@ mod tests {
             Event::Leave { id: 1 },
             Event::Chat { id: 1, text: "hi 👋".into() },
             Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
+            Event::AmbientOutfit { key: 0xBEEF, items: vec![[1, 2], [3, 4], [5, 6]] },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },

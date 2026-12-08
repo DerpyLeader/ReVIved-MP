@@ -50,6 +50,8 @@ pub enum ToNet {
     AmbientOffer(bool),
     /// B99: our ambient entities, as the host (5 Hz).
     Ambient(Vec<AmbientEntity>),
+    /// B111: the outfit of our ambient ped `key`, as the host (once per ped, from game::AMBIENT_OUTFITS_OUT).
+    AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
@@ -57,7 +59,9 @@ pub const AMBIENT_REPORT_EVERY_US: u64 = 200_000;
 pub const MAX_AMBIENT_REPORT: usize = 48;
 /// B99: relay messages kept for the game between two ticks (36 entities per relay = 3 messages).
 const MAX_AMBIENT_INBOX: usize = 12;
-
+/// B111: ped outfits kept for the game between two ticks, and most taken from the game per tick as host.
+const MAX_AMBIENT_OUTFIT_INBOX: usize = 128;
+const MAX_AMBIENT_OUTFITS_PER_TICK: usize = 8;
 /// B99: ambient sync as the session sees it.
 #[derive(Debug, Default)]
 pub struct AmbientSync {
@@ -69,10 +73,14 @@ pub struct AmbientSync {
     /// The game hasn't heard about the newest host yet.
     host_dirty: bool,
     inbox: Vec<(u64, Vec<AmbientEntity>)>,
+    /// B111: the host's ped outfits, handed to game::AMBIENT_OUTFITS_IN after the game heard of the host.
+    outfit_inbox: Vec<(u16, Vec<[u32; 2]>)>,
     last_report_us: Option<u64>,
     pub reports_sent: u64,
     pub entities_sent: u64,
     pub entities_received: u64,
+    pub outfits_sent: u64,
+    pub outfits_received: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +300,18 @@ impl Session {
                     id => format!("ambient: host is #{id}"),
                 })
             }
+            FromNet::Event(Event::AmbientOutfit { key, items }) => {
+                // B111: same rule as relays. Kept until the tick, so a host change in the same batch (the game
+                // clears its outfits on it) can't wipe them.
+                if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) != self.player_id {
+                    self.ambient.outfits_received += 1;
+                    if self.ambient.outfit_inbox.len() >= MAX_AMBIENT_OUTFIT_INBOX {
+                        self.ambient.outfit_inbox.remove(0);
+                    }
+                    self.ambient.outfit_inbox.push((key, items));
+                }
+                None
+            }
             FromNet::Ambient { server_time_us, entities } => {
                 // Only while someone else hosts; a late relay after a host change is dropped.
                 if self.ambient.on && self.ambient.host != 0 && Some(self.ambient.host) != self.player_id {
@@ -334,6 +354,7 @@ impl Session {
             self.ambient.host = id;
             self.ambient.host_dirty = true;
             self.ambient.inbox.clear();
+            self.ambient.outfit_inbox.clear();
         }
     }
 
@@ -353,8 +374,23 @@ impl Session {
             a.host_dirty = false;
             game.ambient_host(a.host, me);
         }
+        if !a.outfit_inbox.is_empty() {
+            if let Ok(mut m) = crate::game::AMBIENT_OUTFITS_IN.lock() {
+                m.extend(a.outfit_inbox.drain(..));
+            }
+        }
         for (t, entities) in a.inbox.drain(..) {
             game.ambient_apply(t, &entities);
+        }
+        // B111: as host, send the game's captured ped outfits (a few per tick; the rest wait in the queue).
+        if me && self.phase == Phase::Joined {
+            if let Ok(mut q) = crate::game::AMBIENT_OUTFITS_OUT.lock() {
+                let n = q.len().min(MAX_AMBIENT_OUTFITS_PER_TICK);
+                for (key, items) in q.drain(..n) {
+                    a.outfits_sent += 1;
+                    out.push(ToNet::AmbientOutfit { key, items });
+                }
+            }
         }
         if me && self.phase == Phase::Joined && a.last_report_us.is_none_or(|t| now_us.saturating_sub(t) >= AMBIENT_REPORT_EVERY_US) {
             a.last_report_us = Some(now_us);
@@ -515,6 +551,7 @@ impl Session {
         if self.ambient.on {
             let a = &self.ambient;
             let _ = write!(s, ", ambient host #{} (sent {} in {} reports, received {})", a.host, a.entities_sent, a.reports_sent, a.entities_received);
+            let _ = write!(s, ", ped outfits sent {} received {}", a.outfits_sent, a.outfits_received);
         }
         for v in &self.views {
             let _ = write!(
@@ -825,8 +862,40 @@ mod tests {
         AmbientEntity { key, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }
     }
 
+    /// B111: the ambient outfit queues are process-wide statics; tests that touch them take turns.
+    static AMBIENT_STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn ambient_outfits_go_out_as_host_and_reach_the_game_after_a_host_change() {
+        let _turn = AMBIENT_STATICS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::game::AMBIENT_OUTFITS_IN.lock().unwrap().clear();
+        let mut s = Session::new();
+        s.ambient.on = true;
+        let mut g = MockGame::new();
+        s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
+        s.on_net(FromNet::Event(Event::AmbientHost { id: 1 }));
+        crate::game::AMBIENT_OUTFITS_OUT.lock().unwrap().extend((0..10u16).map(|k| (k, vec![[k as u32, 0]])));
+        let sent = |out: &[ToNet]| out.iter().filter(|m| matches!(m, ToNet::AmbientOutfit { .. })).count();
+        assert_eq!(sent(&s.tick(&mut g, 10_000)), MAX_AMBIENT_OUTFITS_PER_TICK, "a few per tick");
+        assert_eq!(sent(&s.tick(&mut g, 20_000)), 2, "then the rest");
+        // #2 takes over, and its first outfits arrive in the same batch as the AmbientHost event.
+        s.on_net(FromNet::Event(Event::AmbientHost { id: 2 }));
+        s.on_net(FromNet::Event(Event::AmbientOutfit { key: 7, items: vec![[1, 2]] }));
+        crate::game::AMBIENT_OUTFITS_IN.lock().unwrap().insert(99, vec![]); // stale, from host #1's time
+        s.tick(&mut g, 30_000);
+        let inn = crate::game::AMBIENT_OUTFITS_IN.lock().unwrap().clone();
+        assert_eq!(inn.get(&7), Some(&vec![[1, 2]]), "{inn:?}");
+        assert!(s.summary().contains("ped outfits sent 10 received 1"), "{}", s.summary());
+        // Not the host: our game's captures aren't sent.
+        crate::game::AMBIENT_OUTFITS_OUT.lock().unwrap().push((3, vec![]));
+        assert_eq!(sent(&s.tick(&mut g, 40_000)), 0);
+        crate::game::AMBIENT_OUTFITS_OUT.lock().unwrap().clear();
+        crate::game::AMBIENT_OUTFITS_IN.lock().unwrap().clear();
+    }
+
     #[test]
     fn ambient_host_offers_once_reports_at_5_hz_and_hears_handover() {
+        let _turn = AMBIENT_STATICS.lock().unwrap_or_else(|e| e.into_inner());
         use crate::core::mock::Call;
         let mut s = Session::new();
         s.ambient.on = true;

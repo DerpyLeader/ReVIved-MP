@@ -6,7 +6,7 @@
 //! Host choice: players say they can host with `AmbientOffer { on }`. The host stays while it offers;
 //! when it stops or leaves, the lowest id still offering takes over, and everyone hears `AmbientHost`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use revived_net::proto::{ambient_flags, AmbientEntity, AMBIENT_RADIUS_M};
 
@@ -24,6 +24,10 @@ pub const MAX_PARKED_PER_PLAYER: usize = 24;
 pub const PARKED_TTL_US: u64 = 5_000_000;
 /// Most entities the server keeps from the host at once.
 pub const MAX_STORED: usize = 512;
+/// B111: most ped outfits kept for the current host (the oldest goes first).
+pub const MAX_OUTFITS_STORED: usize = 256;
+/// B111: most ped outfits a joiner gets at once (only peds the server still holds).
+pub const MAX_OUTFITS_ON_JOIN: usize = 64;
 /// B118: a stored entity whose sample arrived longer ago than this takes any report, even one stamped older by
 /// the host's clock (a host that restarted under its old id starts its clock again).
 pub const REORDER_WINDOW_US: u64 = 250_000;
@@ -42,6 +46,9 @@ pub struct AmbientStats {
     /// Entities sent out, summed over players.
     pub entities_out: u64,
     pub host_changes: u64,
+    /// B111: ped outfits taken from the host, and dropped ones (not from the host, or ambient off).
+    pub outfits_in: u64,
+    pub outfits_not_host: u64,
 }
 
 #[derive(Default)]
@@ -51,6 +58,9 @@ pub struct Ambient {
     /// key -> (server time it arrived, entity, the host's `time_us` of its report).
     entities: HashMap<u16, (u64, AmbientEntity, u64)>,
     last_relay_us: Option<u64>,
+    /// B111: key -> (order it arrived in, outfit items), for the current host.
+    outfits: BTreeMap<u16, (u64, Vec<[u32; 2]>)>,
+    outfit_seq: u64,
     pub stats: AmbientStats,
 }
 
@@ -87,6 +97,7 @@ impl Ambient {
         self.host = next;
         // The old host's entities mean nothing to the new one (its keys are its own).
         self.entities.clear();
+        self.outfits.clear();
         self.stats.host_changes += 1;
         Some(next)
     }
@@ -151,6 +162,34 @@ impl Ambient {
 
     pub fn stored(&self) -> usize {
         self.entities.len()
+    }
+
+    /// B111: the host's outfit for its ped `key`. Returns true if it's from the host (relay it to the others).
+    pub fn outfit(&mut self, from: u8, key: u16, items: &[[u32; 2]]) -> bool {
+        if from == 0 || from != self.host {
+            self.stats.outfits_not_host += 1;
+            return false;
+        }
+        self.stats.outfits_in += 1;
+        self.outfit_seq += 1;
+        self.outfits.insert(key, (self.outfit_seq, items.to_vec()));
+        if self.outfits.len() > MAX_OUTFITS_STORED {
+            if let Some(oldest) = self.outfits.iter().min_by_key(|(_, (n, _))| *n).map(|(k, _)| *k) {
+                self.outfits.remove(&oldest);
+            }
+        }
+        true
+    }
+
+    /// B111: outfits for a joiner: only of entities still held, newest first, at most [`MAX_OUTFITS_ON_JOIN`].
+    pub fn outfits_for_joiner(&self) -> Vec<(u16, Vec<[u32; 2]>)> {
+        let mut v: Vec<_> = self.outfits.iter().filter(|(k, _)| self.entities.contains_key(k)).collect();
+        v.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+        v.into_iter().take(MAX_OUTFITS_ON_JOIN).map(|(k, (_, items))| (*k, items.clone())).collect()
+    }
+
+    pub fn outfits_stored(&self) -> usize {
+        self.outfits.len()
     }
 }
 

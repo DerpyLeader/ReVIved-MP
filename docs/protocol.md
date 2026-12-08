@@ -67,6 +67,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 10 | Outfit | id u8, count u8 (≤ 64), then count × (item hash u32, variant u32) |
 | 11 | AmbientOffer | on u8 (0/1), c→s: this client can host ambient sync (B99) |
 | 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
+| 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -130,6 +131,12 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
 - **Parked cars (B117):** entities with the PARKED flag don't count toward the 36: each player also gets up to 24
   parked cars (nearest first, 2 more messages, ~7 KB/s), and the server keeps a parked car 5 s after its last
   report, so the host may send its parked list round-robin (e.g. 12 per message, ~1 Hz each) instead of every scan.
+- **Ped outfits (B111):** the host sends each reported ped's outfit once as a reliable AmbientOutfit (the game
+  captures at most 4 per scan into `game::AMBIENT_OUTFITS_OUT`; the session sends up to 8 per tick). The server
+  keeps the newest 256 per key for the current host, relays each to everyone else, and gives a joiner (or a
+  restarted session) AmbientHost first, then the outfits of up to 64 peds it still holds. A host change forgets
+  them. Receivers get them in `game::AMBIENT_OUTFITS_IN` (key -> items), filled after the game has heard of the
+  host, so a host change in the same batch can't wipe them.
 - **Client:** relays older than one already passed on are dropped (UDP reorder). The game side goes through
   `GameApi::ambient_host / ambient_report / ambient_apply` (all default to nothing, so a game without A80's
   code ignores ambient sync).
