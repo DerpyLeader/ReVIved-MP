@@ -16,7 +16,9 @@
 //! a real game can't spawn). `--ambient-swap-every S` makes key 0 a different car every S seconds: the next model
 //! in the list, on the opposite side of its ring, as when the host's game reuses a handle (A106).
 //! `--weapon HEX` (B103/A78): holds that weapon (PlayerState.weapon); `--shoot-every S`: fires a shot along
-//! its heading every S seconds (Event::Shot from head height, slightly downward).
+//! its heading every S seconds (Event::Shot from head height, slightly downward). B112: it aims (flags::AIMING, the
+//! body turned to the aim, PlayerState::aim) from 0.5 s before each shot to 0.5 s after, and sets FIRING on the
+//! shot's tick. `--shoot-at NAME_OR_ID` aims and shoots at that player's last snapshot position instead.
 //! `--hit-target NAME_OR_ID` (B108/A79): reports a hit on that player every `--hit-every S` seconds (default 1)
 //! for `--hit-damage N` (default 25, the game's health units; a full bar is ~200), as a shooter's client does.
 //! A number is a player id, anything else a name looked up in the roster. The bot logs hits reported on it.
@@ -52,7 +54,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S [--shoot-at NAME_OR_ID]] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -73,6 +75,8 @@ struct Args {
     outfit: Vec<[u32; 2]>,
     weapon: u32,
     shoot_every: Option<f64>,
+    /// B112: aim and shoot at this player (name or id).
+    shoot_at: Option<String>,
     /// B108: (target name or id, every s, damage).
     hit: Option<(String, f64, u16)>,
     colours: Option<[u8; 4]>,
@@ -144,7 +148,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let (mut die_at, mut respawn_after, mut model) = (None, None, 0u32);
     let (mut speed, mut veh, mut drive_from, mut drive_to) = (1.5f64, None, 0.0f64, f64::MAX);
     let mut outfit: Vec<[u32; 2]> = Vec::new();
-    let (mut weapon, mut shoot_every) = (0u32, None);
+    let (mut weapon, mut shoot_every, mut shoot_at) = (0u32, None, None);
     let (mut hit_target, mut hit_every, mut hit_damage) = (None, 1.0f64, 25u16);
     let mut colours = None;
     let mut ambient_host = 0u16;
@@ -183,6 +187,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--weapon" => weapon = u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("--weapon: {v:?} is not hex"))?,
             "--shoot-every" => shoot_every = Some(v.parse::<f64>().map_err(|_| format!("--shoot-every: {v:?} is not a number"))?.max(0.1)),
+            "--shoot-at" => shoot_at = Some(v),
             "--hit-target" => hit_target = Some(v),
             "--hit-every" => hit_every = v.parse::<f64>().map_err(|_| format!("--hit-every: {v:?} is not a number"))?.max(0.05),
             "--hit-damage" => hit_damage = v.parse().map_err(|_| format!("--hit-damage: {v:?} is not 0-65535"))?,
@@ -235,7 +240,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every })
 }
 
 /// B99 `--ambient-host N`: N cars on rings 20-140 m around `centre`, driving round at 8-15 m/s. B118: models
@@ -449,6 +454,10 @@ fn main() -> ExitCode {
     let mut next_status = 5_000_000u64;
     let mut next_outfit = 0u64;
     let (mut next_shot, mut shots) = (0u64, 0u64);
+    // B112: aiming lasts until this time; each peer's last position (for --shoot-at).
+    let mut aim_until = 0u64;
+    let mut peer_pos: std::collections::HashMap<u8, [f64; 3]> = std::collections::HashMap::new();
+    let mut shoot_at_missing_logged = false;
     // B108: the roster (id -> name) to find --hit-target, hits sent and hits taken (count, damage).
     let mut roster: std::collections::HashMap<u8, String> = std::collections::HashMap::new();
     let (mut next_hit, mut hits_sent, mut hits_taken, mut damage_taken) = (0u64, 0u64, 0u64, 0u64);
@@ -537,6 +546,7 @@ fn main() -> ExitCode {
                             log(line);
                         }
                         seen.insert(p.id, t);
+                        peer_pos.insert(p.id, p.state.vehicle.as_ref().map_or(p.state.pos, |v| v.pos));
                         worst_age_ms = worst_age_ms.max(p.age_ms);
                     }
                 }
@@ -556,6 +566,7 @@ fn main() -> ExitCode {
                         }
                         Event::Leave { id } => {
                             roster.remove(id);
+                            peer_pos.remove(id);
                         }
                         _ => {}
                     }
@@ -580,11 +591,24 @@ fn main() -> ExitCode {
                 state.model = args.model;
                 state.weapon = args.weapon;
                 if let Some(every) = args.shoot_every {
+                    let origin = [state.pos[0], state.pos[1], state.pos[2] + 1.4];
+                    // B112: at the --shoot-at player's chest (1 m above its position), else along our heading.
+                    let target = args.shoot_at.as_deref().and_then(|n| hit_target(n, &roster, link.player_id())).and_then(|id| peer_pos.get(&id).copied());
+                    if args.shoot_at.is_some() && target.is_none() && !shoot_at_missing_logged {
+                        shoot_at_missing_logged = true;
+                        log(format!("--shoot-at {:?}: no position for it yet, shooting along the heading", args.shoot_at.as_deref().unwrap_or("")));
+                    }
+                    let (yaw, pitch, dir) = aim_at(origin, target.map(|p| [p[0], p[1], p[2] + 1.0]), state.heading);
+                    let aiming = t + 500_000 >= next_shot || t < aim_until;
+                    if aiming {
+                        state.set(revived_net::proto::flags::AIMING, true);
+                        state.heading = yaw;
+                        state.aim = Some([yaw, pitch]);
+                    }
                     if t >= next_shot {
                         next_shot = t + (every * 1e6) as u64;
-                        let h = state.heading;
-                        let origin = [state.pos[0], state.pos[1], state.pos[2] + 1.4];
-                        let dir = [-h.sin() * 0.995, h.cos() * 0.995, -0.1];
+                        aim_until = t + 500_000;
+                        state.set(revived_net::proto::flags::FIRING, true);
                         link.send_event(Event::Shot { id: 0, origin, dir, weapon: args.weapon });
                         shots += 1;
                     }
@@ -679,6 +703,26 @@ fn peer_changes(id: u8, prev: Option<(u32, u16)>, now: (u32, u16)) -> Vec<String
         }
     }
     out
+}
+
+/// B112: yaw (as `heading`), pitch and unit direction from `origin` to `target`; with no target (or one on top
+/// of us), along `heading` slightly downward, as before B112.
+fn aim_at(origin: [f64; 3], target: Option<[f64; 3]>, heading: f32) -> (f32, f32, [f32; 3]) {
+    let (yaw, pitch) = match target {
+        Some(p) => {
+            let d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+            let flat = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            if flat < 0.1 {
+                (heading, -0.1)
+            } else {
+                ((-d[0]).atan2(d[1]) as f32, d[2].atan2(flat) as f32)
+            }
+        }
+        None => (heading, -0.1),
+    };
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    (yaw, pitch, [-sy * cp, cy * cp, sp])
 }
 
 fn hit_target(target: &str, roster: &std::collections::HashMap<u8, String>, me: Option<u8>) -> Option<u8> {
@@ -812,5 +856,20 @@ mod tests {
         assert!(d > 30.0, "and somewhere else on its ring: {d}");
         assert_eq!(b[1].model, 0xB, "other keys keep theirs");
         assert!(fake_traffic([0.0; 3], 2, 5.0, &[], None).iter().all(|e| e.model == 0));
+    }
+
+    #[test]
+    fn aim_at_points_at_the_target_or_along_the_heading() {
+        // Target due west (-x), 10 m away and 1 m lower: heading +90 degrees, pitch slightly down.
+        let (yaw, pitch, dir) = aim_at([0.0, 0.0, 1.4], Some([-10.0, 0.0, 0.4]), 0.0);
+        assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "{yaw}");
+        assert!((pitch - (-1.0f32).atan2(10.0)).abs() < 1e-5);
+        assert!((dir[0] + pitch.cos()).abs() < 1e-5 && dir[1].abs() < 1e-5 && dir[2] < 0.0, "{dir:?}");
+        // No target: the old shot (heading, slightly down).
+        let (yaw, pitch, dir) = aim_at([0.0; 3], None, 1.0);
+        assert_eq!((yaw, pitch), (1.0, -0.1));
+        let n = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+        assert!((n - 1.0).abs() < 1e-5);
+        assert_eq!(aim_at([0.0; 3], Some([0.0, 0.0, 5.0]), 2.0).0, 2.0, "straight above us: keep the heading");
     }
 }
