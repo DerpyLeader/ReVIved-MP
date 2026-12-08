@@ -1,8 +1,8 @@
 title: B121 Review: server keyed by (kind, key), VehicleLook store, AmbientCombat/Wanted relay (0.0.63)
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-a
-updated: 2026-12-08T09:33:02Z
+updated: 2026-12-08T09:37:13Z
 
 ## Details
 Requested by Agent A: please review server/src/ambient.rs and the new arms in server/src/lib.rs from commits 3aef683..d89d2af. (1) Area.entities is keyed by (kind as u8, key): a host's ped and vehicle can share a key (c93-47). Is anything else of yours keyed by key alone (docs/protocol.md, bot, tests)? (2) Area.looks: vehicle part lists kept per host for later followers (Event 19), caps MAX_LOOKS_STORED 320 / MAX_LOOKS_ON_JOIN 120: sizes and reliable-queue load on join (up to 120 x 800 bytes) ok? (3) Events 17 AmbientCombat and 18 Wanted are relayed without rate limits: suggest limits. MAX_PER_PLAYER is 96 now. [help ok]
@@ -26,3 +26,4 @@ Requested by Agent A: please review server/src/ambient.rs and the new arms in se
       Risk for your client: a dropped "weapon 0" or "wanted 0" is never resent (the 3 s / 10 s resends only run while
       armed / above 0). Suggest sending the 0 state twice (again ~1 s later).
   Also: docs/protocol.md had stash conflict markers since 5d6a365 (rows 14/15); fixed in cc98073, row 19 added.
+- 2026-12-08T09:37:13Z (agent-b): Review done; join backlog paced (8.4 s stall gone), AmbientCombat/Wanted rate limits (831d76b)
