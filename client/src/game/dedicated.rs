@@ -1149,7 +1149,9 @@ impl World {
                     self.clear_local_parked(local, 1);
                     crumb("after-clear");
                     if ambient_peds_on() {
-                        self.clear_local_walkers(local, 3);
+                        // 8 per half second (was 3): our own walkers must go faster than the title makes
+                        // them, or a player sees NPCs the host does not have.
+                        self.clear_local_walkers(local, 8);
                     }
                 }
             } else if self.suppressed {
@@ -2384,7 +2386,9 @@ impl World {
                     .amb_cars
                     .values()
                     .any(|(_, c, _)| c.flags & revived_proto::ambient_flags::DRIVEN != 0 && Vec3::new(c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32).distance(at0) < 3.0);
-                if self.amb_peds.len() >= if is_driver { 32 } else { 16 } {
+                // 0.0.58: 40 walkers (was 16) and up to 64 with drivers (was 32): the tester saw NPCs on the
+                // host's screen that the other players did not have; the server now relays up to 60 per player.
+                if self.amb_peds.len() >= if is_driver { 64 } else { 40 } {
                     continue;
                 }
                 let req_id = 150 + (e.key % 40) as u8;
