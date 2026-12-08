@@ -510,3 +510,19 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   game 2's wanted level arrived) came right before that; its effect was not seen.
 - After the arrest game 2 took the area over with the police in it and read 8 armed officers of its own.
 - Both games ran to the end.
+
+## c93-52 (0.0.64 c975, 2026-12-08 06:50 local): a wanted follower, and the host firing at police
+
+- **A follower with wanted level 3 for 90 s: no police anywhere.** Its own game made none (0 peds of its own
+  within 60 m, its population is switched off while it follows) and the host's game has no reason to send
+  any. This is the tester's "police don't target the client". The host only hears the level.
+- Host wanted 2: 4 officers arrived, 3 armed (item 5875b5dc), target the host, flags combat + aiming + police;
+  game 2's copies held the same item, 42-84 aim tasks.
+- The host's test shots (3 x 6, fixed direction) did not make them fire: shots seen 0. The host was arrested
+  about 90 s after the wanted level, standing still. NPC shot playback remains unmeasured.
+- The host's order to its officers to go for game 2's body (8 sent) changed nothing visible: their target
+  stayed the host.
+- After the host's arrest game 2 hosted the area, with the officers in it as its own, and was arrested by
+  them (its level 3 was still there: `CLEAR_PLAYER_WANTED_LEVEL` does not clear it). So police do act on a
+  player when that player's game hosts. c976 builds on that: a wanted player hosts its area.
+- The runner had stopped at 02:30 local (no heartbeat, no window); started again through the desktop link.
