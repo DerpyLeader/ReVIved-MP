@@ -57,8 +57,8 @@ pub enum ToNet {
 }
 
 /// B99: how often the host reports its ambient entities, and the most per report.
-pub const AMBIENT_REPORT_EVERY_US: u64 = 200_000;
-pub const MAX_AMBIENT_REPORT: usize = 48;
+pub const AMBIENT_REPORT_EVERY_US: u64 = 100_000;
+pub const MAX_AMBIENT_REPORT: usize = 96;
 /// B99: relay messages kept for the game between two ticks (36 entities per relay = 3 messages).
 const MAX_AMBIENT_INBOX: usize = 12;
 /// B111: ped outfits kept for the game between two ticks, and most taken from the game per tick as host.
@@ -916,13 +916,13 @@ mod tests {
     }
 
     #[test]
-    fn ambient_host_offers_once_reports_at_5_hz_and_hears_handover() {
+    fn ambient_host_offers_once_reports_at_10_hz_and_hears_handover() {
         let _turn = AMBIENT_STATICS.lock().unwrap_or_else(|e| e.into_inner());
         use crate::core::mock::Call;
         let mut s = Session::new();
         s.ambient.on = true;
         let mut g = MockGame::new();
-        g.ambient = (0..60).map(car).collect();
+        g.ambient = (0..120).map(car).collect();
         assert!(!s.tick(&mut g, 0).iter().any(|m| matches!(m, ToNet::AmbientOffer(_))), "not joined yet");
         s.on_net(FromNet::Joined { player_id: 1, players: vec![] });
         let out = s.tick(&mut g, 10_000);
@@ -939,7 +939,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(reports, 5, "5 Hz over 1 s");
+        assert_eq!(reports, 9, "every 100 ms, on a 16 ms tick: 9 in 1 s");
         assert!(g.calls.contains(&Call::AmbientHost { host: 1, is_me: true }));
         // Handover to #2: we stop reporting and pass #2's relays to the game.
         s.on_net(FromNet::Event(Event::AmbientHost { id: 2 }));

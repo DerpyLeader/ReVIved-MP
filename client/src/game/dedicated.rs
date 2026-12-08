@@ -980,6 +980,22 @@ impl World {
                 }
                 // Their velocity, plus a correction that closes the gap over ~0.5 s.
                 let base = if v.vel.iter().any(|c| c.abs() > 0.01) { v.vel } else { vel_hint };
+                // A111: their car stands and ours stands on its spot: leave it to the game. A velocity and a
+                // spin forced on a standing car every tick made it an unyielding object that shoved a player
+                // who walked into it, climbed on it or opened its door.
+                {
+                    let their_speed = (base[0] * base[0] + base[1] * base[1] + base[2] * base[2]).sqrt();
+                    let mut h = heading - engine::heading(car.ptr);
+                    while h > std::f32::consts::PI { h -= std::f32::consts::TAU; }
+                    while h < -std::f32::consts::PI { h += std::f32::consts::TAU; }
+                    if their_speed < 0.3 && err < 0.5 && h.abs() < 0.12 {
+                        car.last_heading = Some((heading, Instant::now()));
+                        CAR_REST_TICKS.fetch_add(1, Relaxed);
+                        self.car_err_max = err_max;
+                        car.params_cleanup();
+                        return;
+                    }
+                }
                 let vel = Vec3::new(
                     base[0] + (at.x - now.x) * 2.0,
                     base[1] + (at.y - now.y) * 2.0,
@@ -1043,6 +1059,9 @@ impl World {
             // SAFETY: a live human ped (checked above); both sites validated in install.
             let (h, max) = unsafe { engine::health_and_max(local) };
             let dead = unsafe { engine::death_state(local) } >= g::death_state::DYING || h <= 0.0;
+            if !dead && car_guard_on() {
+                self.car_guard(local);
+            }
             // A70 diagnostics: the three nearest vehicles (model low 32 bits, position), every 5 s.
             if self.near_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 self.near_read = Some(Instant::now());
@@ -2522,8 +2541,56 @@ impl World {
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
     }
 
+    /// A111: the local player goes for a seat another player's body sits in (the game would pull the body
+    /// out, we put it back every tick, and both get thrown about): the attempt is stopped, and the player
+    /// is sent to the front passenger seat when that one is free.
+    fn car_guard(&mut self, local: usize) {
+        if self.cars.is_empty() {
+            return;
+        }
+        let me = Handle(unsafe { engine::script_handle(local) });
+        let (Some(n_entering), Some(n_seat_try), Some(n_seat_of), Some(n_clear)) = (
+            self.native(N_GET_VEHICLE_PED_IS_ENTERING),
+            self.native(N_GET_SEAT_PED_IS_TRYING_TO_ENTER),
+            self.native(N_GET_SEAT_PED_IS_USING),
+            self.native(N_CLEAR_PED_TASKS),
+        ) else {
+            return;
+        };
+        let target = unsafe { cmd::invoke(n_entering, Args::new().handle(me).bool(false), 2).handle() };
+        if target.is_none() {
+            return;
+        }
+        let Some((id, car)) = self.cars.iter().find(|(_, c)| c.live() && unsafe { engine::script_handle(c.ptr) }[0] == target.0[0]).map(|(id, c)| (*id, c.ptr)) else {
+            return;
+        };
+        let Some(body) = self.actors.get(&id).map(|a| a.ptr) else { return };
+        if unsafe { engine::ped_vehicle(body) } != Some(car) {
+            return;
+        }
+        unsafe {
+            let want = cmd::invoke(n_seat_try, Args::new().handle(me), 1).i32();
+            let theirs = cmd::invoke(n_seat_of, Args::new().handle(Handle(engine::script_handle(body))), 1).i32();
+            if want != theirs {
+                return;
+            }
+            cmd::invoke(n_clear, Args::new().handle(me).bool(false).bool(false), 0);
+            JACKS_BLOCKED.fetch_add(1, Relaxed);
+            if let (Some(n_free), Some(n_enter)) = (self.native(N_IS_VEHICLE_SEAT_FREE), self.native(N_TASK_ENTER_VEHICLE)) {
+                let h = Handle(engine::script_handle(car));
+                // The first free seat that is not theirs (front passenger first).
+                if let Some(seat) = [0, 1, 2, -1].into_iter().filter(|s| *s != theirs).find(|s| cmd::invoke(n_free, Args::new().handle(h).i32(*s), 1).bool()) {
+                    cmd::invoke(n_enter, Args::new().handle(me).handle(h).i32(-1).i32(seat).f32(1.0).i32(1), 0);
+                }
+            }
+        }
+    }
+
     /// A109 (host): the activity word for one of our real peds (scenario type, gait, phone/item/talking).
     fn ped_act_of(&mut self, ped: usize) -> (f32, f32) {
+        if !unsafe { ped_has_tasks(ped) } {
+            return (0.0, 0.0);
+        }
         let hd = Handle(unsafe { engine::script_handle(ped) });
         let q = |w: &mut World, hash: u64, extra: Option<bool>| -> Option<viper_rt::command::Results> {
             let f = w.native(hash)?;
@@ -2592,6 +2659,10 @@ impl World {
                 continue;
             }
             shown += 1;
+            if !unsafe { ped_has_tasks(*ped) } {
+                out.push(format!("ped #{:04x} m={:08x} d={d:.0} no task component: not queried", unsafe { engine::entity_id(*ped) } & 0xffff, unsafe { engine::model_of(*ped) } as u32));
+                continue;
+            }
             let hd = Handle(unsafe { engine::script_handle(*ped) });
             let q = |w: &mut World, hash: u64, extra: Option<bool>| -> Option<viper_rt::command::Results> {
                 let f = w.native(hash)?;
@@ -2616,8 +2687,10 @@ impl World {
             let scn_type = q(self, N_GET_SCENARIO_POINT_TYPE_PED_IS_USING, None).map_or(0, |r| r.u32());
             let phone: String = [b(self, N_IS_PED_RUNNING_MOBILE_PHONE_TASK, Some(false)), b(self, N_IS_PED_RUNNING_MOBILE_PHONE_TASK, Some(true))].iter().collect();
             let item: String = [b(self, N_IS_PED_RUNNING_TASK_ITEM_INTERACTION, Some(false)), b(self, N_IS_PED_RUNNING_TASK_ITEM_INTERACTION, Some(true))].iter().collect();
-            let item_id = [q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(false)).map_or(0, |r| r.u32()), q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(true)).map_or(0, |r| r.u32())];
-            let item_state = q(self, N_GET_ITEM_INTERACTION_STATE, None).map_or(0, |r| r.u32());
+            // Only for a ped the title says runs an item interaction (the state query has no null check).
+            let has_item = item.contains('1');
+            let item_id = if has_item { [q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(false)).map_or(0, |r| r.u32()), q(self, N_GET_ITEM_INTERACTION_ITEM_ID, Some(true)).map_or(0, |r| r.u32())] } else { [0, 0] };
+            let item_state = if has_item { q(self, N_GET_ITEM_INTERACTION_STATE, None).map_or(0, |r| r.u32()) } else { 0 };
             let grp = q(self, N_GET_PED_GROUP_INDEX, None).map_or(0, |r| r.u64());
             let in_grp: String = [b(self, N_IS_PED_IN_GROUP, Some(false)), b(self, N_IS_PED_IN_GROUP, Some(true))].iter().collect();
             let conv: String = [b(self, N_IS_PED_IN_ANY_CONVERSATION, Some(false)), b(self, N_IS_PED_IN_ANY_CONVERSATION, Some(true))].iter().collect();
@@ -3632,6 +3705,11 @@ unsafe fn release_and_delete(veh: usize) {
     }
 }
 
+/// A111: the jack guard (`REVIVED_CAR_GUARD=0` turns it off).
+fn car_guard_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_CAR_GUARD").map_or(true, |v| v != "0"))
+}
 fn body_fire() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("REVIVED_BODY_FIRE").is_ok_and(|v| v == "1"))
@@ -3785,13 +3863,29 @@ pub(super) fn ped_act_pack(a: PedAct) -> (f32, f32) {
 pub(super) fn ped_yaw(e: &revived_proto::AmbientEntity) -> f32 {
     quat_heading([0.0, 0.0, e.rot[2], e.rot[3]])
 }
+/// The component of the ped `ped_task_list` was last asked about (0: it has none).
+static PED_TASK_COMP: AtomicU64 = AtomicU64::new(0);
+/// Whether a ped has the component the title's task queries read (its component 0x46). c93-36: the title's
+/// GET_ITEM_INTERACTION_STATE (fn 0x44BEF20 → 0x44F5BC0) reads `[component + 0x658]` without checking the
+/// lookup's result and took the host's game down on a ped that has none. No task query is made for such a ped.
+pub(super) unsafe fn ped_has_tasks(ped: usize) -> bool {
+    ped_task_list(ped);
+    PED_TASK_COMP.load(Relaxed) != 0
+}
 pub(super) static ACT_ON: AtomicBool = AtomicBool::new(false);
 pub(super) static ACT_SCENARIOS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARPS: AtomicU64 = AtomicU64::new(0);
+pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static JACKS_BLOCKED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_KILLS_APPLIED: AtomicU64 = AtomicU64::new(0);
 const N_TASK_START_SCENARIO_IN_PLACE_HASH: u64 = 0xEDD6_EAB0_ADB4_ABC9;
 const N_CLEAR_PED_TASKS: u64 = 0xE950_0D32_1E10_C3ED;
+const N_GET_VEHICLE_PED_IS_ENTERING: u64 = 0x27C8_5A03_06D9_6E51;
+const N_GET_SEAT_PED_IS_TRYING_TO_ENTER: u64 = 0x29BE_432D_90B3_7A53;
+const N_GET_SEAT_PED_IS_USING: u64 = 0xDDD5_FF1A_B189_34A8;
+const N_IS_VEHICLE_SEAT_FREE: u64 = 0x355B_131B_1FAD_3E4E;
+const N_TASK_ENTER_VEHICLE: u64 = 0xB92F_6357_3DF1_AF55;
 
 /// A ped's task list, read from the title (1.0.2.1): the title's GET_IS_TASK_ACTIVE (fn 0x44BEC30) looks
 /// the ped's component 0x46 up by entity id (fn 0x4DA10F0) and searches the task summary at component
@@ -3812,6 +3906,7 @@ pub(super) unsafe fn ped_task_list(ped: usize) -> Vec<(u16, u8, u8, bool)> {
         return Vec::new();
     }
     let comp = core::mem::transmute::<usize, extern "C" fn(u32) -> usize>(at)(engine::entity_id(ped));
+    PED_TASK_COMP.store(if super::mem::ptr_ok(comp) { comp as u64 } else { 0 }, Relaxed);
     if !super::mem::ptr_ok(comp) {
         return Vec::new();
     }

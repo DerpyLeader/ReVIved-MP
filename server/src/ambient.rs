@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use revived_net::proto::{ambient_flags, AmbientEntity, AMBIENT_RADIUS_M};
 
 /// Relay rate to the other players (5 Hz).
-pub const RELAY_EVERY_US: u64 = 200_000;
+pub const RELAY_EVERY_US: u64 = 100_000;
 /// An entity not reported for this long is gone (the receivers drop it when it stops arriving).
 pub const ENTITY_TTL_US: u64 = 1_000_000;
 /// Most entities a player gets per relay (3 messages of 12, ~11 KB/s at 5 Hz).
-pub const MAX_PER_PLAYER: usize = 36;
+pub const MAX_PER_PLAYER: usize = 60;
 /// B117: parked cars (`ambient_flags::PARKED`) a player gets per relay on top of [`MAX_PER_PLAYER`], so they
 /// never push moving traffic out (2 more messages, ~7 KB/s at 5 Hz).
 pub const MAX_PARKED_PER_PLAYER: usize = 24;
@@ -234,14 +234,14 @@ mod tests {
     }
 
     #[test]
-    fn relays_at_5_hz_drops_stale_and_picks_the_nearest_in_range() {
+    fn relays_at_10_hz_drops_stale_and_picks_the_nearest_in_range() {
         let mut a = Ambient::default();
         a.offer(1, true);
         // 50 cars 10 m apart along x, plus one far away.
         let cars: Vec<_> = (0..50).map(|i| car(i, i as f64 * 10.0)).chain([car(999, 5000.0)]).collect();
         a.report(1, &cars, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));
-        assert!(!a.relay_due(1_100_000), "100 ms later: not yet");
+        assert!(!a.relay_due(1_050_000), "50 ms later: not yet");
         let near = a.near([0.0, 0.0, 0.0]);
         assert_eq!(near.len(), 16, "0..150 m: 16 cars, under the cap");
         assert_eq!(near[0].key, 0);
@@ -263,8 +263,8 @@ mod tests {
         let mut a = Ambient::default();
         a.offer(1, true);
         let parked = |key: u16, x: f64| AmbientEntity { flags: ambient_flags::PARKED, ..car(key, x) };
-        // 40 moving cars and 40 parked ones, the parked ones nearer.
-        let mut all: Vec<_> = (0..40).map(|i| car(i, 50.0 + i as f64)).collect();
+        // 70 moving cars and 40 parked ones, the parked ones nearer.
+        let mut all: Vec<_> = (0..70).map(|i| car(i, 50.0 + i as f64)).collect();
         all.extend((0..40).map(|i| parked(100 + i, i as f64)));
         a.report(1, &all, 1_000_000, 1_000_000);
         assert!(a.relay_due(1_000_000));

@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.52 (AmbientKill and the ped activity slots, A109/A110). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -69,6 +69,8 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
 | 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
 
+| 14 | AmbientKill | key u16: a player's copy of the ambient host's ped `key` died on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped and then reports it dead (A110, 0.0.52+) |
+
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
 ## PlayerState (53 bytes on foot, 129 in a vehicle, 133 with vehicle colours; +4 with aim)
@@ -111,7 +113,10 @@ key       u16    the host's handle, stable while the entity exists
 kind      u8     0 vehicle, 1 ped
 model     u32    model hash (low 32 bits)
 pos       f64×3  world metres
-rot       f32×4  quaternion (peds: yaw only)
+rot       f32×4  quaternion. Peds (A109, 0.0.52+): slots 2 and 3 are the yaw (z, w); slot 0 = scenario type
+                 hash, low 24 bits; slot 1 = move blend ratio × 50 (8 bits) | activity flags << 8 (bit0 phone
+                 task, bit1 item interaction, bit2 in a conversation, bit3 in a scenario) | scenario hash top
+                 8 bits << 16; both whole numbers below 2^24 stored as f32 (finite, exact)
 vel       f32×3  m/s
 flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 police,
                  bit6 parked (B116/A101: no driver, standing; the receiver matches its own parked car)
@@ -119,13 +124,13 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
 - **Host choice:** a client with `ambient = true` (revived.toml / `REVIVED_AMBIENT=1`) sends AmbientOffer{on}
   once per join. The host keeps the role while it offers; when it stops or leaves, the lowest id still
   offering takes over. The server sends AmbientHost to everyone on every change and to joiners.
-- **Host → server:** the host's client reports its entities near any player at 5 Hz (at most 48 per report,
+- **Host → server:** the host's client reports its entities near any player at 10 Hz (5 Hz before 0.0.52; at most 96 per report, 48 before,
   nearest first, in messages of 12). Reports from anyone else are dropped; non-finite entities too. The server
   orders samples **per entity** by the report's `time` (B118): a report that arrives after a newer one doesn't
   move an entity back, but its other entities still count. After 250 ms without a newer sample any report wins
   (a host that restarted its clock). Messages of one scan share a `time`, so they all count.
-- **Server → others:** at 5 Hz each other player gets the host's entities within **150 m** of their own
-  position, nearest first, at most 36 (3 messages of 12, about 11 KB/s). An entity not reported for 1 s is
+- **Server → others:** at 10 Hz (5 Hz before 0.0.52) each other player gets the host's entities within **150 m**
+  of their own position, nearest first, at most 60 (5 messages of 12, about 36 KB/s; 36 before 0.0.52). An entity not reported for 1 s is
   dropped from the relay; receivers treat an entity missing from the relays for ~1 s as gone. A host change
   clears everything (keys are per host).
 - **Parked cars (B117):** entities with the PARKED flag don't count toward the 36: each player also gets up to 24
