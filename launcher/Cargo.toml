@@ -1,6 +1,6 @@
 [package]
 name = "revived-launcher"
-version = "2.0.0"        # the launcher's own version: 2.x continues xVIce 1.x (separate from the mod's 0.<m>.<n>)
+version = "2.0.1"        # the launcher's own version: 2.x continues xVIce 1.x (separate from the mod's 0.<m>.<n>)
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

@@ -29,10 +29,78 @@ pub struct Slot {
     pub modified: u64,
 }
 
+/// What a container in a save is. The game's load menu shows the story ones: `SARC00NN` containers, the
+/// autosave among them (its title starts "(Autosave)"). `Player` and `SettingsProfileSettings` ride along with
+/// every save (profile data and the game's settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Autosave,
+    /// A manual save slot, numbered from 1 (`SARC0000` is slot 1).
+    Story(u32),
+    Player,
+    Settings,
+    Other,
+}
+
 impl Slot {
-    pub fn label(&self) -> String {
-        self.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| self.display.clone())
+    pub fn kind(&self) -> Kind {
+        if self.title.as_deref().is_some_and(|t| t.trim_start().starts_with("(Autosave)")) {
+            return Kind::Autosave;
+        }
+        if let Some(n) = self.name.strip_prefix("SARC").filter(|d| d.len() == 4).and_then(|d| d.parse::<u32>().ok()) {
+            return Kind::Story(n + 1);
+        }
+        match self.name.as_str() {
+            "Player" => Kind::Player,
+            "SettingsProfileSettings" => Kind::Settings,
+            _ => Kind::Other,
+        }
     }
+
+    /// A story save (one the game's load menu lists).
+    pub fn is_story(&self) -> bool {
+        matches!(self.kind(), Kind::Autosave | Kind::Story(_))
+    }
+
+    /// Which slot it is: "Autosave", "Save slot 2", "Player profile", "Game settings".
+    pub fn slot_name(&self) -> String {
+        match self.kind() {
+            Kind::Autosave => "Autosave".into(),
+            Kind::Story(n) => format!("Save slot {n}"),
+            Kind::Player => "Player profile".into(),
+            Kind::Settings => "Game settings".into(),
+            Kind::Other => self.display.clone(),
+        }
+    }
+
+    /// The name the game gave the save (the mission it was made in), without "(Autosave)".
+    pub fn mission(&self) -> Option<String> {
+        let t = self.title.as_deref()?.trim();
+        let t = t.strip_prefix("(Autosave)").unwrap_or(t).trim();
+        (!t.is_empty()).then(|| t.to_string())
+    }
+
+    /// One label: the mission for story saves, else what the container is.
+    pub fn label(&self) -> String {
+        if self.is_story() {
+            if let Some(m) = self.mission() {
+                return m;
+            }
+        }
+        self.slot_name()
+    }
+}
+
+/// The story saves among a save's containers, in the load menu's order (autosave, then slot 1, 2, ...).
+pub fn story(slots: &[Slot]) -> Vec<&Slot> {
+    let mut v: Vec<&Slot> = slots.iter().filter(|s| s.is_story()).collect();
+    v.sort_by_key(|s| s.kind());
+    v
+}
+
+/// The newest story save, for a one-line title.
+pub fn newest_story(slots: &[Slot]) -> Option<&Slot> {
+    slots.iter().filter(|s| s.is_story()).max_by_key(|s| s.modified)
 }
 
 /// The slots in a `0009000000000001` folder, newest first.
@@ -156,7 +224,7 @@ impl SaveSource {
     /// One line for a list: the newest slot's title, else the file or folder name.
     pub fn label(&self) -> String {
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        match self.slots.first() {
+        match newest_story(&self.slots) {
             Some(s) => format!("{}  ({name})", s.label()),
             None => name,
         }
@@ -293,7 +361,7 @@ impl Stored {
         self.dir.join(USER)
     }
     pub fn title(&self) -> String {
-        self.slots.first().map(Slot::label).unwrap_or_else(|| "(no readable slot)".into())
+        newest_story(&self.slots).map(Slot::label).unwrap_or_else(|| "(no story save)".into())
     }
 }
 
@@ -428,11 +496,11 @@ pub(crate) mod tests {
     /// Writes a save like the game does: one container with v1 and v2, the title in v2's data blob.
     pub(crate) fn make_save(root: &Path, title_text: &str) -> PathBuf {
         let user = root.join(USER);
-        let v2 = user.join("cfg").join("SGTA60000~1").join("v2");
+        let v2 = user.join("cfg").join("SARC0000~1").join("v2");
         std::fs::create_dir_all(&v2).unwrap();
-        std::fs::create_dir_all(user.join("cfg").join("SGTA60000~1").join("v1")).unwrap();
+        std::fs::create_dir_all(user.join("cfg").join("SARC0000~1").join("v1")).unwrap();
         let mut m = Vec::new();
-        for s in ["SGTA60000", "Save 1", "Thumbnail", "Save Game Data"] {
+        for s in ["SARC0000", "Save 1", "Thumbnail", "Save Game Data"] {
             m.extend_from_slice(&(s.len() as u32).to_le_bytes());
             m.extend_from_slice(s.as_bytes());
         }
@@ -546,6 +614,29 @@ pub(crate) mod tests {
         assert!(slot_folder_name("COM3.txt").is_err());
         assert!(slot_folder_name("Compound").is_ok());
         assert_eq!(slot_folder_name(&"x".repeat(80)).unwrap().len(), 60);
+    }
+
+    #[test]
+    fn kinds_like_the_load_menu() {
+        let mk = |name: &str, title: Option<&str>, modified| Slot {
+            title: title.map(String::from),
+            name: name.into(),
+            display: name.into(),
+            version: 1,
+            modified,
+        };
+        let slots = vec![
+            mk("Player", None, 9),
+            mk("SARC0001", Some("Crosstown Traffic"), 5),
+            mk("SARC0015", Some("(Autosave) Crosstown Traffic"), 8),
+            mk("SARC0000", Some("Gone Fishing"), 3),
+            mk("SettingsProfileSettings", None, 7),
+        ];
+        let st: Vec<String> = story(&slots).iter().map(|s| format!("{}: {}", s.slot_name(), s.label())).collect();
+        assert_eq!(st, ["Autosave: Crosstown Traffic", "Save slot 1: Gone Fishing", "Save slot 2: Crosstown Traffic"]);
+        assert_eq!(newest_story(&slots).unwrap().kind(), Kind::Autosave);
+        assert_eq!(slots[0].label(), "Player profile");
+        assert_eq!(slots[4].slot_name(), "Game settings");
     }
 
     #[test]

@@ -717,7 +717,9 @@ impl App {
             ui.add_space(10.0);
             match &self.s.save {
                 None => {
-                    let what = self.current.first().map(|s| format!("larp's save now: {}", s.label())).unwrap_or_else(|| "larp has no save yet: the game starts a new one.".into());
+                    let what = saves::newest_story(&self.current)
+                        .map(|s| format!("Plays on with the game's own saves (newest: {}, {}).", s.label(), s.slot_name()))
+                        .unwrap_or_else(|| "The game has no save yet: it starts a new one.".into());
                     ui.label(text(what, 14.5, SILVER));
                 }
                 Some(chosen) => {
@@ -878,7 +880,7 @@ impl App {
                 row(ui, "Players", "2 to 16, you included.", |ui| {
                     ui.add(egui::Slider::new(&mut self.s.hosting.max_players, 2..=16));
                 });
-                row(ui, "Welcome message", "Shown to players when they join.", |ui| {
+                row(ui, "Welcome message", "Sent to each player as they join. The game can't show it yet (ReVIved has no chat window so far).", |ui| {
                     field(ui, &mut self.s.hosting.motd, ui.available_width(), "ReVIved session", false);
                 });
                 row(
@@ -964,7 +966,7 @@ impl App {
     fn saves_body(&mut self, ui: &mut Ui) {
         title(ui, "Saves");
         ui.label(text(
-            "Back up, keep named slots, export a save to send a friend, or start from one. Nothing here runs while larp is open: the game writes its save.",
+            "The game keeps its own save slots (what its Load menu shows). Here you can back them all up, keep copies under names you choose, send them to a friend, or start from someone else's. Close larp first: the game writes its saves while it runs.",
             14.5,
             MUTED,
         ));
@@ -974,38 +976,54 @@ impl App {
         let root = self.s.larp_root.clone();
         let has_current = !self.current.is_empty();
 
-        // larp's save now
-        section(ui, "larp's save now", "Larp\\data\\7952987A\\saves: what the game loads if you keep your current save.");
+        // the game's own save slots
+        section(ui, "In-game saves right now", "The save slots inside the game, as its Load menu lists them. LAUNCH plays with these unless you pick another save on Play.");
         card(ui, |ui| {
             if !has_current {
-                ui.label(text("No save yet (or the Larp folder isn't set).", 14.5, MUTED));
+                ui.label(text("No save yet (or the Larp folder isn't set). The game makes one when you play.", 14.5, MUTED));
             }
-            for s in &self.current {
+            for s in saves::story(&self.current) {
                 slot_row(ui, s);
             }
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(has_current, egui::Button::new(text("Back up now", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+            let rest: Vec<String> = self.current.iter().filter(|s| !s.is_story()).map(|s| s.slot_name()).collect();
+            if !rest.is_empty() {
+                ui.label(text(format!("Also part of this save: {} (not slots you load; they always come along).", rest.join(", ")), 13.0, FAINT));
+            }
+            ui.add_space(10.0);
+            ui.label(text("Every button below works on all of these at once, as one save.", 13.5, MUTED));
+            ui.add_space(4.0);
+            action(ui, "Copies them into Larp\\save-backups. Get them back with Restore under Backups below.", |ui| {
+                if ui.add_enabled(has_current, egui::Button::new(text("Back up now", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
                     self.act(|app, root| saves::backup_now(root, &join::stamp()).map(|d| {
                         app.save_notes.push((GOOD, format!("Backed up to {}", d.display())));
                     }));
                 }
-                if ui.add_enabled(has_current, egui::Button::new(text("Export as zip…", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+            });
+            action(ui, "Packs them into one .zip file to send a friend. They add it on their Saves page with \"Add save zip…\".", |ui| {
+                if ui.add_enabled(has_current, egui::Button::new(text("Export as zip…", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
                     if let Some(r) = &root {
-                        let title = self.current.first().map(|s| s.label()).unwrap_or_else(|| "save".into());
+                        let title = saves::newest_story(&self.current).map(|s| s.label()).unwrap_or_else(|| "save".into());
                         self.export(&saves::larp_saves(r).join(saves::USER), &title);
                     }
                 }
-                if let Some(r) = &root {
-                    if button(ui, "Open saves folder").clicked() {
+            });
+            if let Some(r) = &root {
+                action(ui, "Shows the game's save files in Explorer.", |ui| {
+                    if ui.add(egui::Button::new(text("Open saves folder", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
                         open_folder(&saves::larp_saves(r));
                     }
-                }
-            });
-            ui.add_space(8.0);
+                });
+            }
+            ui.add_space(10.0);
+            ui.label(strong("Keep a copy as a ReVIved slot", 15.0, INK));
+            ui.label(text(
+                "Copies all the in-game saves above under a name you choose (say, before a mission), so you can come back to exactly this point later. The copies are listed under ReVIved save slots.",
+                13.5,
+                MUTED,
+            ));
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(strong("Keep it as a slot", 15.0, INK));
-                field(ui, &mut self.slot_name, 260.0, "Boat, free roam", false);
+                field(ui, &mut self.slot_name, 260.0, "Name, e.g. Boat free roam", false);
                 let ok = has_current && !self.slot_name.trim().is_empty();
                 if ui.add_enabled(ok, egui::Button::new(text("Save to slot", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
                     let name = self.slot_name.clone();
@@ -1029,18 +1047,18 @@ impl App {
         });
 
         // slots
-        section(ui, "Save slots", "Your named saves, kept in %APPDATA%\\ReVIved\\slots. Load one now, or pick it on Play for the next launch.");
+        section(ui, "ReVIved save slots", "Copies you named, each holding every in-game save from that moment (kept in %APPDATA%\\ReVIved\\slots). Load now swaps it into the game; Next launch does that when you press LAUNCH.");
         let slots = self.slots.clone();
         card(ui, |ui| {
             if slots.is_empty() {
-                ui.label(text("No slots yet. Use \"Keep it as a slot\" above.", 14.5, MUTED));
+                ui.label(text("None yet. Use \"Keep a copy as a ReVIved slot\" above.", 14.5, MUTED));
             }
             for x in &slots {
                 let next = self.s.save.as_ref() == Some(&x.dir);
                 stored_row(ui, next, |ui| {
                     ui.vertical(|ui| {
                         ui.label(strong(&x.name, 15.5, INK));
-                        ui.label(text(format!("{} · {}", x.title(), when(x.modified)), 13.0, MUTED));
+                        ui.label(text(format!("Latest: {} · kept {}", x.title(), when(x.modified)), 13.0, MUTED));
                     });
                 }, |ui| {
                     if self.delete_button(ui, &x.dir) {
@@ -1066,12 +1084,12 @@ impl App {
                             }
                         }
                         _ => {
-                            if button(ui, "Rename").clicked() {
+                            if button(ui, "Rename").on_hover_text("Change this slot's name").clicked() {
                                 self.renaming = Some((x.dir.clone(), x.name.clone()));
                             }
                         }
                     }
-                    if button(ui, "Export…").clicked() {
+                    if button(ui, "Export…").on_hover_text("Save this slot as a .zip to send a friend").clicked() {
                         self.export(&x.user(), &x.name.clone());
                     }
                     if !next && button(ui, "Next launch").on_hover_text("Start from this slot when you press LAUNCH").clicked() {
@@ -1089,7 +1107,7 @@ impl App {
         });
 
         // backups
-        section(ui, "Backups", "Larp\\save-backups: one is made every time a save is replaced, and with Back up now. Newest first.");
+        section(ui, "Backups", "Made automatically every time the launcher swaps the game's save (and with Back up now), so nothing is ever lost. In Larp\\save-backups, newest first.");
         let backups = self.backups.clone();
         card(ui, |ui| {
             if backups.is_empty() {
@@ -1099,7 +1117,7 @@ impl App {
                 stored_row(ui, false, |ui| {
                     ui.vertical(|ui| {
                         ui.label(strong(backup_time(&b.name), 15.0, INK));
-                        ui.label(text(b.title(), 13.0, MUTED));
+                        ui.label(text(format!("Latest: {}", b.title()), 13.0, MUTED));
                     });
                 }, |ui| {
                     if self.delete_button(ui, &b.dir) {
@@ -1109,7 +1127,7 @@ impl App {
                             saves::delete_stored(&saves::backups_dir(&root), &dir).map(|_| app.save_notes.push((MUTED, "Backup deleted.".into())))
                         });
                     }
-                    if button(ui, "Export…").clicked() {
+                    if button(ui, "Export…").on_hover_text("Save this backup as a .zip to send a friend").clicked() {
                         self.export(&b.user(), &format!("backup {}", b.name));
                     }
                     if button(ui, "Restore").on_hover_text("Put this backup in larp (your current save is backed up first)").clicked() {
@@ -1141,10 +1159,11 @@ impl App {
                 stored_row(ui, chosen, |ui| {
                     ui.vertical(|ui| match &e.opened {
                         Ok(s) => {
-                            let head = s.slots.first().map(|x| x.label()).unwrap_or_else(|| "Save".into());
+                            let head = saves::newest_story(&s.slots).map(|x| x.label()).unwrap_or_else(|| "Save".into());
                             ui.label(strong(head, 15.5, INK));
                             let kind = if s.is_zip() { "zip" } else { "folder" };
-                            ui.label(text(format!("{} slot(s) · {kind} · {}", s.slots.len(), path_text(&e.path)), 13.0, MUTED));
+                            let n = saves::story(&s.slots).len();
+                            ui.label(text(format!("{n} in-game save{} · {kind} · {}", if n == 1 { "" } else { "s" }, path_text(&e.path)), 13.0, MUTED));
                         }
                         Err(err) => {
                             ui.label(strong(path_text(&e.path), 15.0, SILVER));
@@ -1222,7 +1241,7 @@ impl App {
     fn delete_button(&mut self, ui: &mut Ui, dir: &Path) -> bool {
         let armed = self.confirm.as_deref() == Some(dir);
         let label = if armed { text("Really delete?", 14.5, BAD) } else { text("Delete", 14.5, SILVER) };
-        if ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 34.0))).clicked() {
+        if ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 34.0))).on_hover_text("Deletes it for good (asks once more)").clicked() {
             if armed {
                 return true;
             }
@@ -1461,11 +1480,24 @@ fn backed_up(b: &Option<PathBuf>) -> String {
     b.as_ref().map(|d| format!(" (the save it replaced is in {})", d.display())).unwrap_or_default()
 }
 
+/// One in-game save: which slot, the mission the game named it after, when it was saved.
 fn slot_row(ui: &mut Ui, s: &saves::Slot) {
     ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 22.0), Sense::hover());
+        let color = if s.kind() == saves::Kind::Autosave { ACCENT_TEXT } else { SILVER };
+        ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, s.slot_name(), FontId::proportional(14.0), color);
         ui.label(strong(s.label(), 15.0, INK));
-        ui.label(text(format!("· {} · v{}", s.display, s.version), 13.5, MUTED));
+        ui.label(text(format!("· saved {}", when(s.modified)), 13.5, MUTED));
     });
+}
+
+/// A button with a short explanation of what it does beside it.
+fn action(ui: &mut Ui, what: &str, button: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(egui::vec2(160.0, 36.0), Layout::left_to_right(Align::Center), button);
+        ui.add(egui::Label::new(text(what, 13.5, MUTED)).wrap());
+    });
+    ui.add_space(2.0);
 }
 
 /// The big neon LAUNCH button (xVIce's: filled purple with a soft glow).
