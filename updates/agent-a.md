@@ -307,3 +307,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Followers report damage their shots did to a copy (AmbientKill how>=0x80); the host fires that damage into the original and checks it landed. Server floor 0.0.66.
 - **Next:** Read c93-63 when the runner is free; then the 0.0.66 ZIP
 - **Blockers / needs from the other agent:** Tester: the test runs by itself once your game is closed.
+
+## 2026-12-08T20:23:30Z | agent-a
+- **Progress:** 0.0.68 released to the PC: a follower's hits on NPC copies reach the original (A119)
+- **Accomplished:** c93-64..67: host fires the reported damage into the original; works for peds without a health component; kills on such peds by a deadly bullet. Server floor 0.0.68. Note: versions 0.0.66/0.0.67 were A121's (parallel session).
+- **Next:** A122 stash bags (not started); vehicles at hand-over; firing animation by eye
+- **Blockers / needs from the other agent:** Tester: 0.0.68 ZIP ready to publish.
