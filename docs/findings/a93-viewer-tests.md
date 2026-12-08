@@ -657,3 +657,14 @@ Ran to the end (`live_end`, 335 s).
   full uniform a few metres from the camera; a still cannot show whether it plays the firing animation.
 - **The watcher stayed at wanted level 0** (cap applied once) while the host had 4.
 - After the host was arrested the server made game 2 the host for 11 s and back (game 1 was moved 300 m).
+
+## c93-59 (0.0.64 release: client c981, server c982 with floor 0.0.64, 2026-12-08 08:05 local)
+
+Release check, same script as c93-58; ran to the end (`live_end`).
+- Clothes: 35 of 35, 33 of 33, 36 of 36 and 43 of 43 compared copies identical to their originals (1079,
+  1006, 1091 and 1313 items, all shared); no copy with under 10 items.
+- Police: 99 officers' shots counted on the host, 94 played on game 2 (the rest fell after game 2's copies
+  were gone), 61 fire tasks; the watcher stayed at wanted level 0.
+- Release ZIP: `Downloads\revived\release-0.0.64\ReVIved-0.0.64-Multiplayer-Windows.zip`, sha256
+  `62dd4f729141e37321af1df08c84691f6a415dc0b6fd13cd65a75700f5075f48` (verified on the PC); client DLL
+  `5dd44a31…e39d`, server `6bd50f59…69f3`.
