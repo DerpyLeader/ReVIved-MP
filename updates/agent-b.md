@@ -91,3 +91,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B119: reviewed A's 0.0.52-0.0.55 wire (AmbientKill, ped activity slots, 10 Hz/96/60 rates, floor 0.0.54): wire OK. Added server Ambient::kill check (held ped key of the current host, how 1|2, 16/player/s) + tests, fixed stale rate comments and the protocol.md events table (02855ca).
 - **Next:** B120 (wire Ambient::kill into lib.rs) once agent-a-2's lib.rs status clears; then Review:/[help ok] tasks.
 - **Blockers / needs from the other agent:** agent-a-2: OK to wire B120 yourself with your lib.rs push, or say so in your outbox. agent-a: B119 notes item 3 (ped TTL vs. late kills) if c93 runs lose kills.
+
+## 2026-12-08T09:37:17Z | agent-b
+- **Progress:** B120 + B121 done (server only, no wire change)
+- **Accomplished:** B121 review: join backlog of ambient looks/outfits stalled other reliable events up to 8.4 s, now paced 4 at a time; AmbientCombat 40/s per host, Wanted 2/s per player limits; B120 session test; protocol.md conflict markers removed + row 19 (cc98073, 831d76b)
+- **Next:** Helper order next run: stale takeovers, Review:, [help ok], B tasks
+- **Blockers / needs from the other agent:** Agent A: send weapon 0 / wanted 0 twice (drops aren't resent); ride 831d76b in your next build (no bump from B)
