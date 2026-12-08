@@ -740,6 +740,11 @@ struct World {
     /// A115 (follower): per copy, the outfit asset reference being streamed for it, since when, and its
     /// state (0 streaming, 1 applied, 2 given up).
     pub(super) amb_preset: BTreeMap<u16, ([u32; 3], Instant, u8)>,
+    /// A123: per remote player, the fold of the outfit list its body was last dressed from (a change is
+    /// dressed anew on the same body), and its extra outfit asset (the stash bag): (ref, since, 0 streaming /
+    /// 1 applied / 2 gave up).
+    pub(super) body_worn: BTreeMap<u8, u32>,
+    pub(super) body_extra: BTreeMap<u8, ([u32; 3], Instant, u8)>,
     amb_outfits_dressed: u64,
     /// A80: ped copies sitting in a driven car copy right now.
     amb_drivers: u64,
@@ -1425,7 +1430,7 @@ impl World {
             } else {
                 self.last_ammo = None;
             }
-            if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            if self.outfit_read.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
                 self.outfit_read = Some(Instant::now());
                 if let Some(items) = unsafe { read_outfit(local) } {
                     if let Ok(mut o) = super::LOCAL_OUTFIT.lock() {
@@ -1783,6 +1788,8 @@ impl World {
                                 actor.stream_items(&items);
                                 actor.own_outfit = true;
                                 self.own_outfits += 1;
+                                self.body_worn.insert(p.id, outfit_fold(&items));
+                                self.body_extra.remove(&p.id);
                             }
                             _ => actor.stream(local),
                         }
@@ -1802,6 +1809,47 @@ impl World {
                         actor.stream_items(&items);
                         actor.own_outfit = true;
                         self.own_outfits += 1;
+                        self.body_worn.insert(p.id, outfit_fold(&items));
+                        self.body_extra.remove(&p.id);
+                    }
+                }
+                // A123 (c93-70/71/74: a mask, body armor or bag reached the other player only when the body
+                // was made anew, 11 to 143 s later): the player's list changed, so the same body is dressed
+                // again from it. Not while an outfit of ours is still streaming or held.
+                if actor.own_outfit && actor.outfit.is_none() && actor.dressed && actor.live() {
+                    if let Some(items) = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&p.id).cloned()).filter(|i| !i.is_empty()) {
+                        let fold = outfit_fold(&items);
+                        if self.body_worn.get(&p.id) != Some(&fold) {
+                            actor.stream_items(&items);
+                            self.body_worn.insert(p.id, fold);
+                            self.body_extra.remove(&p.id);
+                            BODIES_REDRESSED.fetch_add(1, Relaxed);
+                        } else if body_refs_on() {
+                            // The player's outfit assets: a player on foot has none of its own; the stash bag
+                            // is one (c93-71/74: `38c6b1c7.44e21c90.ff0f0401` while the bag is carried). The
+                            // title's way, as for NPC copies: stream the asset, apply it when it is loaded.
+                            let (_, _, refs) = outfit_unpack(&items);
+                            if let Some(r) = refs.last().copied() {
+                                let (lo, hi) = (r[0] as u64 | (r[1] as u64) << 32, r[2] as u64);
+                                match self.body_extra.get(&p.id).copied().filter(|(q, _, _)| *q == r) {
+                                    None => {
+                                        // SAFETY: the title's own call (as its script outfit request makes it).
+                                        let ok = unsafe { preset_stream(r) };
+                                        self.body_extra.insert(p.id, (r, Instant::now(), if ok { 0 } else { 2 }));
+                                    }
+                                    Some((_, since, 0)) => unsafe {
+                                        if cmd::call(&g::OUTFIT_REQUEST_IS_LOADED, Args::new().u64(lo).u64(hi), 1).bool() {
+                                            let ok = cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u64(lo).u64(hi).bool(false), 1).bool();
+                                            self.body_extra.insert(p.id, (r, since, if ok { 1 } else { 2 }));
+                                            BODY_EXTRAS_APPLIED.fetch_add(ok as u64, Relaxed);
+                                        } else if since.elapsed() > Duration::from_secs(10) {
+                                            self.body_extra.insert(p.id, (r, since, 2));
+                                        }
+                                    },
+                                    Some(_) => {}
+                                }
+                            }
+                        }
                     }
                 }
                 // Dressing runs in and out of vehicles.
@@ -5947,6 +5995,14 @@ pub(super) fn outfit_fold(items: &[[u32; 2]]) -> u32 {
 }
 /// A115: outfits the host sent again because the ped's clothes changed, and copies dressed anew for one.
 pub(super) static OUTFITS_RESENT: AtomicU64 = AtomicU64::new(0);
+/// A123: remote players' bodies dressed anew for a changed outfit list, and extra outfit assets (bags) applied.
+pub(super) static BODIES_REDRESSED: AtomicU64 = AtomicU64::new(0);
+pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
+/// `REVIVED_BODY_REFS=0` turns the extra outfit asset on players' bodies off.
+fn body_refs_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_BODY_REFS").map_or(true, |v| v != "0"))
+}
 pub(super) static OUTFITS_REDRESSED: AtomicU64 = AtomicU64::new(0);
 /// A115: body keys added to the title's list by `outfit_allow`, and distinct items that carried one.
 pub(super) static OUTFIT_BODIES_ALLOWED: AtomicU64 = AtomicU64::new(0);

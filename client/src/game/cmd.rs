@@ -6,6 +6,7 @@
 //!   wait SECONDS              no further command for that long
 //!   leave_car [FLAGS|warp]    TASK_LEAVE_VEHICLE (flags, default 16 = warp out); `warp` moves the ped beside the car
 //!   goto X Y Z                long teleport of the local player (waits for the ground there, 10 s at most)
+//!   wear [-]HASH[:VARIANT]..  A123: the local outfit with those items added (or removed), applied to ourselves
 //!   enter_car                 into the driver's seat of the nearest vehicle (SET_PED_INTO_VEHICLE)
 //!   drive SPEED SECONDS       forward speed on our vehicle for that long
 //!   walk METRES               walk that far straight ahead (the nav task bodies use)
@@ -55,6 +56,8 @@ pub(super) struct Cmd {
     wait_until: Option<Instant>,
     /// `goto`: a pending long teleport (destination, since), stepped every tick like the menu's.
     travel: Option<(Vec3, Instant)>,
+    /// `wear`: an outfit of ours being streamed for the local player (handle, since).
+    wearing: Option<(u32, Instant)>,
     /// `align`: time zero for `until`.
     zero: Option<Instant>,
 }
@@ -89,6 +92,20 @@ impl World {
         self.record_tick(local, peers);
         unsafe {
             // Things that span ticks.
+            if let Some((h, since)) = self.cmd.wearing {
+                let req = cmd::call(&g::OUTFIT_REQUEST_ID, Args::new().u32(h), 2);
+                let (lo, hi) = (req.0[0], req.0[1] & 0xffff_ffff);
+                if cmd::call(&g::OUTFIT_REQUEST_IS_LOADED, Args::new().u64(lo).u64(hi), 1).bool() {
+                    let ok = cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(local))).u64(lo).u64(hi).bool(false), 1).bool();
+                    self.cmd.log.push(format!("cmd: wear applied={ok} after {:.1} s", since.elapsed().as_secs_f32()));
+                    cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
+                    self.cmd.wearing = None;
+                } else if since.elapsed() > Duration::from_secs(10) {
+                    self.cmd.log.push("cmd: wear: not loaded in 10 s".to_string());
+                    cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
+                    self.cmd.wearing = None;
+                }
+            }
             if let Some((to, since)) = self.cmd.travel {
                 engine::request_collision_at(to);
                 let ground = engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0);
@@ -223,6 +240,41 @@ impl World {
                         format!("long teleport to ({:.1},{:.1},{:.1}) pending", v[0], v[1], v[2])
                     } else {
                         "usage: goto X Y Z".into()
+                    }
+                }
+                // A123 test: the local player's own outfit plus (or, with a leading `-`, minus) the given items,
+                // applied the title's way: what putting a mask or body armor on does to the list.
+                "wear" => {
+                    let cur = read_outfit(local).unwrap_or_default();
+                    let (items, _, _) = outfit_unpack(&cur);
+                    let mut items = items.to_vec();
+                    let before = items.len();
+                    for w in line.split_whitespace().skip(1) {
+                        let (minus, w) = w.strip_prefix('-').map_or((false, w), |r| (true, r));
+                        let (h, v) = w.split_once(':').unwrap_or((w, "44e21c90"));
+                        let (Ok(h), Ok(v)) = (u32::from_str_radix(h, 16), u32::from_str_radix(v, 16)) else { continue };
+                        items.retain(|[a, _]| *a != h);
+                        if !minus {
+                            items.push([h, v]);
+                        }
+                    }
+                    let h = cmd::call(&g::OUTFIT_CREATE, &Args::new(), 1).u32();
+                    if h & 0xffff == 0xffff {
+                        "no outfit handle".to_string()
+                    } else {
+                        let mut refused = 0;
+                        if !outfit_fill(h, &items) {
+                            for [hash, variant] in &items {
+                                refused += !cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1).bool() as u32;
+                            }
+                        }
+                        if engine::outfit_request(h) {
+                            self.cmd.wearing = Some((h, Instant::now()));
+                            format!("{before} -> {} items ({refused} refused), streaming", items.len())
+                        } else {
+                            cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
+                            format!("request refused ({refused} items refused)")
+                        }
                     }
                 }
                 "enter_car" => {
