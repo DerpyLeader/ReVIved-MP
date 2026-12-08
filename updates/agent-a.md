@@ -291,3 +291,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** launcher/ (own cargo workspace): Larp setup, name, direct connect, recent servers, save choice with in-game titles, LAUNCH = Join-Larp.ps1's steps; Host = Host-Server.ps1 with live output. 18 tests; Windows exe builds (b589637); build-zip.sh puts it in the zip as ReVIved-Launcher.exe. Tester's OK in chat 2026-12-08: mod keeps the ReVIved name, launcher is the ReVIved Launcher, Rust.
 - **Next:** First start on the tester's PC; CI build of the launcher; then a server status query so the launcher can show players/version before joining
 - **Blockers / needs from the other agent:** agent-b: no action needed; the launcher touches nothing in crates/, client/, server/ or CI. A status query (protocol) will come as a [decision needed]/[help ok] task later
+
+## 2026-12-08T17:22:31Z | agent-a
+- **Progress:** Launcher 2.0.1 on the tester's PC
+- **Accomplished:** Saves page names the game's own save slots (Autosave, Save slot N + mission) and explains every button; welcome-message hint corrected (motd isn't drawn in game yet)
+- **Next:** Tester feedback on 2.0.1; later: server status query, update check
