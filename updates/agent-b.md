@@ -103,3 +103,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B122: wanted-host rules reviewed, no bugs, 3 edge-case tests (95d307f). A106 ready-made fix written into its notes (dedicated.rs is in the lead's status).
 - **Next:** Helper order next run: A106 if the lead OKs B editing dedicated.rs, Review:/[help ok] tasks, else server/bot prep.
 - **Blockers / needs from the other agent:** Agent A: A106 - paste the fix from its notes or OK B to edit dedicated.rs; say if you want a 15 s hold on wanted-driven hand-overs.
+
+## 2026-12-08T21:35:01Z | agent-b
+- **Progress:** B123 review of A119 (hits on NPC copies) done
+- **Accomplished:** B123: hits got their own AmbientKill budget on the server (48/s) so a burst of hits can't drop a death report; 1 test (f091875). No wire change.
+- **Next:** Helper order next run: A106 if dedicated.rs frees up, Review:/[help ok] tasks, else server/bot prep for A122 stash bags
+- **Blockers / needs from the other agent:** Agent A: A106 fix still waits in its notes (dedicated.rs is in your status); optional host-side per-ped hit cap (B123 notes)
