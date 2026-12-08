@@ -83,6 +83,7 @@ impl Cmd {
 impl World {
     pub(super) fn run_commands(&mut self, local: usize, peers: &[Peer]) {
         let Some(path) = path() else { return };
+        self.record_tick(local, peers);
         unsafe {
             // Things that span ticks.
             if let Some((speed, until)) = self.cmd.driving {
@@ -616,6 +617,11 @@ impl World {
                     }
                     format!("{n} lines")
                 }
+                "record" => {
+                    // record on|off: the A123 recorder (record.rs); F4 in the game window writes a marker.
+                    self.rec.on = a != Some("off");
+                    format!("recorder {}", if self.rec.on { "on" } else { "off" })
+                }
                 "hurtcopy" => {
                     // hurtcopy N: the nearest copy on foot loses N health as if our shot had hit it (A119 test).
                     self.test_hurt_copy = if a == Some("real") { 999.0 } else { a.and_then(|v| v.parse().ok()).unwrap_or(20.0f32).clamp(1.0, 250.0) };
@@ -903,7 +909,7 @@ impl World {
 
     /// Us, then every other player as this client has them: what the network said (`net_*`) and what the
     /// body in this game is actually doing (`body_*`).
-    unsafe fn state_line(&mut self, local: usize, peers: &[Peer]) -> String {
+    pub(super) unsafe fn state_line(&mut self, local: usize, peers: &[Peer]) -> String {
         let me = Handle(engine::script_handle(local));
         let at = engine::position(local);
         let veh = engine::ped_vehicle(local);

@@ -1,0 +1,236 @@
+//! A123: a recorder for sessions the tester plays by hand, to find out what the title changes when a player
+//! does something (hat, glasses, mask up or down, crouch, smash a counter, take what is in it, a stash bag).
+//! `record on` (test command) starts it; it writes `rec:` lines to the command log, only when something
+//! changes, each with the wall clock the log adds. **F4** in the game window is the tester's marker: every
+//! press writes `rec: MARK n` and a `state: label=mN` line (the runner takes a screenshot of both games on
+//! those). What is read, four times a second:
+//! - the player's outfit (items added and removed, asset references), once a second;
+//! - stance and hands: ducking, aiming, in a vehicle, the item in hand, wanted level, health;
+//! - objects within 14 m: appearing and disappearing (model, place), and per object whether the title calls
+//!   it broken, its fragment health, whether it is fully looted, who is looting it;
+//! - vehicles within 30 m whose alarm is on;
+//! - the remote players' bodies' outfits as this game shows them (so the other game's log says what arrived).
+//! Words, hashes and numbers only.
+
+use super::*;
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn GetAsyncKeyState(key: i32) -> i16;
+}
+
+const N_HAS_OBJECT_BEEN_BROKEN: u64 = 0xB633_BC1D_7540_48F3;
+const N_GET_OBJECT_FRAGMENT_DAMAGE_HEALTH: u64 = 0x6472_FA69_4904_02F8;
+const N_IS_ENTITY_FULLY_LOOTED: u64 = 0xFD17_A8A9_721B_E166;
+const N_FIND_ENTITY_LOOTING_PED: u64 = 0x3197_B0F7_10D2_6128;
+const N_IS_VEHICLE_ALARM_ACTIVATED: u64 = 0xBADB_A0A6_2170_658B;
+const N_DOES_PICKUP_OBJECT_EXIST: u64 = 0x0825_515C_2610_4924;
+
+#[derive(Clone, PartialEq)]
+struct Obj {
+    model: u32,
+    at: [i32; 3],
+    broken: bool,
+    frag: i32,
+    looted: bool,
+    looter: bool,
+    pickup: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Recorder {
+    pub on: bool,
+    last: Option<Instant>,
+    outfit_at: Option<Instant>,
+    outfit: Vec<[u32; 2]>,
+    flags: String,
+    objs: BTreeMap<(usize, u32), Obj>,
+    alarms: BTreeSet<usize>,
+    bodies: BTreeMap<u8, Vec<[u32; 2]>>,
+    marks: u32,
+    key_down: bool,
+}
+
+fn diff(old: &[[u32; 2]], new: &[[u32; 2]]) -> String {
+    let (o, _, or) = outfit_unpack(old);
+    let (n, _, nr) = outfit_unpack(new);
+    let f = |l: Vec<&[u32; 2]>| l.iter().map(|[h, v]| format!("{h:08x}:{v:08x}")).collect::<Vec<_>>().join(",");
+    format!(
+        "items {}->{} added=[{}] removed=[{}] refs=[{}]{}",
+        o.len(),
+        n.len(),
+        f(n.iter().filter(|i| !o.contains(i)).collect()),
+        f(o.iter().filter(|i| !n.contains(i)).collect()),
+        nr.iter().map(|r| format!("{:08x}.{:08x}.{:08x}", r[0], r[1], r[2])).collect::<Vec<_>>().join(" "),
+        if or != nr { " refs_changed" } else { "" }
+    )
+}
+
+impl World {
+    /// One pass of the recorder (see the module text). `local` is the live local ped.
+    pub(super) fn record_tick(&mut self, local: usize, peers: &[Peer]) {
+        if !self.rec.on {
+            return;
+        }
+        // The marker key (F4), read every tick so a short press is not missed.
+        #[cfg(windows)]
+        {
+            let down = unsafe { GetAsyncKeyState(0x73) } < 0;
+            if down && !self.rec.key_down {
+                self.rec.marks += 1;
+                let n = self.rec.marks;
+                // SAFETY: `local` is the live local ped.
+                let s = unsafe { self.state_line(local, peers) };
+                self.cmd.log.push(format!("rec: MARK {n}"));
+                self.cmd.log.push(format!("state: label=m{n} {s}"));
+                self.menu.log = Some(format!("mark {n}"));
+            }
+            self.rec.key_down = down;
+        }
+        if self.rec.last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        self.rec.last = Some(Instant::now());
+        let mut out: Vec<String> = Vec::new();
+        // SAFETY (whole pass): live pool entities only; every native used here checks what it reads (audited
+        // against the exe: no component read without a test).
+        unsafe {
+            let me = engine::position(local);
+            let hl = Handle(engine::script_handle(local));
+            // Outfit, once a second.
+            if self.rec.outfit_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                self.rec.outfit_at = Some(Instant::now());
+                let now = read_outfit(local).unwrap_or_default();
+                if now != self.rec.outfit {
+                    out.push(format!("rec: outfit {}", diff(&self.rec.outfit, &now)));
+                    self.rec.outfit = now;
+                }
+                for (id, a) in self.actors.iter().filter(|(_, a)| a.live()) {
+                    let now = read_outfit(a.ptr).unwrap_or_default();
+                    if self.rec.bodies.get(id) != Some(&now) {
+                        out.push(format!("rec: body#{id} outfit {}", diff(self.rec.bodies.get(id).map_or(&[][..], |v| v), &now)));
+                        self.rec.bodies.insert(*id, now);
+                    }
+                }
+            }
+            // Stance and hands.
+            let ask = |w: &mut Self, n: u64| w.native(n).is_some_and(|n| cmd::invoke(n, Args::new().handle(hl), 1).bool());
+            let (h, _) = engine::health_and_max(local);
+            let flags = format!(
+                "ducking={} aiming={} in_vehicle={} item={:08x} wanted={} health={:.0} cloth={:?}",
+                ask(self, N_IS_PED_DUCKING),
+                super::super::LOCAL_AIM.load(Relaxed) != 0,
+                engine::ped_vehicle(local).is_some(),
+                held_item(local),
+                LOCAL_WANTED.load(Relaxed),
+                (h / 10.0).round() * 10.0,
+                ped_cloth(local),
+            );
+            if flags != self.rec.flags {
+                out.push(format!("rec: me {flags} at=({:.1},{:.1},{:.1})", me.x, me.y, me.z));
+                self.rec.flags = flags;
+            }
+            // Objects near.
+            let (n_broken, n_frag, n_looted, n_looter, n_pick) = (
+                self.native(N_HAS_OBJECT_BEEN_BROKEN),
+                self.native(N_GET_OBJECT_FRAGMENT_DAMAGE_HEALTH),
+                self.native(N_IS_ENTITY_FULLY_LOOTED),
+                self.native(N_FIND_ENTITY_LOOTING_PED),
+                self.native(N_DOES_PICKUP_OBJECT_EXIST),
+            );
+            let mut seen: BTreeMap<(usize, u32), Obj> = BTreeMap::new();
+            for p in engine::Pool::Objects.live() {
+                if seen.len() >= 200 {
+                    break;
+                }
+                let at = engine::position(p);
+                if at.distance(me) > 14.0 {
+                    continue;
+                }
+                let Some(generation) = engine::Pool::Objects.slot_of(p) else { continue };
+                let ho = Handle(engine::script_handle(p));
+                let b = |n: Option<usize>| n.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).bool());
+                let o = Obj {
+                    model: engine::model_of(p) as u32,
+                    at: [(at.x * 2.0) as i32, (at.y * 2.0) as i32, (at.z * 2.0) as i32],
+                    broken: n_broken.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho).bool(false), 1).bool()),
+                    frag: n_frag.map_or(-1, |n| (cmd::invoke(n, Args::new().handle(ho).bool(true).bool(false), 1).f32() * 100.0) as i32),
+                    looted: b(n_looted),
+                    looter: n_looter.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).u32() != 0),
+                    pickup: b(n_pick),
+                };
+                seen.insert((p, generation), o);
+            }
+            let line = |tag: &str, k: &(usize, u32), o: &Obj| {
+                format!(
+                    "rec: obj {tag} #{:05x}.{} model={:08x} at=({:.1},{:.1},{:.1}) d={:.1} broken={} frag={} looted={} looter={} pickup={}",
+                    engine::entity_id(k.0) & 0x1ffff,
+                    k.1,
+                    o.model,
+                    o.at[0] as f32 / 2.0,
+                    o.at[1] as f32 / 2.0,
+                    o.at[2] as f32 / 2.0,
+                    engine::position(k.0).distance(me),
+                    o.broken,
+                    o.frag,
+                    o.looted,
+                    o.looter,
+                    o.pickup
+                )
+            };
+            let first = self.rec.objs.is_empty();
+            let (mut new, mut changed) = (0, 0);
+            for (k, o) in &seen {
+                match self.rec.objs.get(k) {
+                    None => {
+                        new += 1;
+                        // The first pass and walking into a room list too many: only the nearest are named.
+                        if !first && new <= 12 {
+                            out.push(line("new", k, o));
+                        }
+                    }
+                    Some(old) if old != o => {
+                        changed += 1;
+                        if changed <= 20 {
+                            let moved = old.at != o.at;
+                            let same_but_place = Obj { at: old.at, ..o.clone() } == *old;
+                            // An object that only moves (carried, falling) is named once a second at most.
+                            if !same_but_place || !moved || self.rec.outfit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(260)) {
+                                out.push(line(if same_but_place { "moved" } else { "changed" }, k, o));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let gone: Vec<String> = self
+                .rec
+                .objs
+                .iter()
+                .filter(|(k, _)| !seen.contains_key(k) && engine::Pool::Objects.slot_of(k.0) != Some(k.1))
+                .take(12)
+                .map(|(k, o)| format!("rec: obj gone .{} model={:08x} at=({:.1},{:.1},{:.1}) broken={} looted={}", k.1, o.model, o.at[0] as f32 / 2.0, o.at[1] as f32 / 2.0, o.at[2] as f32 / 2.0, o.broken, o.looted))
+                .collect();
+            out.extend(gone);
+            if first || new > 12 {
+                out.push(format!("rec: objs within_14m={} new={new} (not all named)", seen.len()));
+            }
+            self.rec.objs = seen;
+            // Vehicle alarms.
+            if let Some(n) = self.native(N_IS_VEHICLE_ALARM_ACTIVATED) {
+                let mut on: BTreeSet<usize> = BTreeSet::new();
+                for v in engine::Pool::Vehicles.live() {
+                    if engine::position(v).distance(me) < 30.0 && cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(v))), 1).bool() {
+                        on.insert(v);
+                    }
+                }
+                if on != self.rec.alarms {
+                    out.push(format!("rec: vehicle_alarms_on={} (was {})", on.len(), self.rec.alarms.len()));
+                    self.rec.alarms = on;
+                }
+            }
+        }
+        self.cmd.log.extend(out);
+    }
+}

@@ -15,6 +15,8 @@ mod grey;
 mod cmd_file;
 #[path = "stall.rs"]
 mod stall;
+#[path = "record.rs"]
+mod record;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -670,6 +672,8 @@ struct World {
     /// A119 (host): hits applied and to be checked: key, health before, damage, when.
     amb_hit_check: Vec<(u16, f32, f32, Instant)>,
     amb_kill_shot: BTreeMap<u16, Instant>,
+    /// A123: the hand-played session recorder.
+    pub(super) rec: record::Recorder,
     /// A119 (follower): per copy, its health as last read, and damage we did not yet report (with since when).
     amb_copy_health: BTreeMap<u16, f32>,
     amb_copy_hurt: BTreeMap<u16, (f32, Instant)>,
