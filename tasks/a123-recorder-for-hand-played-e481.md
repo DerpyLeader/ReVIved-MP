@@ -19,3 +19,6 @@ Requested by the tester 2026-12-08 14:34: he plays, the mod records what the tit
   _IS_ENTITY_FULLY_LOOTED -> BREAK_ENTITY_GLASS / _SET_ENTITY_FULLY_LOOTED on the follower's same object by
   model + position); 3 dead/knocked-out NPCs stay down; 4 stash bag (A122); 5 stance (concealed weapon, cover,
   crouch) and one-shot animations.
+- 2026-12-08 0.0.69 (c993): player outfit changes now re-dress the same body (c93-77-dry: 0.6-1.7 s, no strip;
+  by item lists, not by eye). `goto X Y Z` and `wear` test commands. Bag reference path (`body_extra`) written,
+  not exercised. Next: object broken/looted relay; dead NPCs staying down; crouch state; holstered weapon.

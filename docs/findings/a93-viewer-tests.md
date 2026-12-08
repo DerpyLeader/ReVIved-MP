@@ -771,3 +771,14 @@ own description; the numbers are from the two command logs.
   - m9: body armor on the host (item aa9decef at 16:16:41) not on the client.
   - m10: the client's bag (its own cloth bodies 1 -> 2 at 16:14:58) is not shown on the host.
   - m14: host crouching, client does not show it.
+- Cause of the late player outfit (code): a remote player's body got that player's list once, when the body
+  was made (`own_outfit`); a later list was stored and never applied. 0.0.69 (client c993): a changed list is
+  streamed and applied on the same body; the local outfit is read every 1 s (was 5).
+- c93-75-dry: the `wear` test command refused (direct outfit fill is off by default) -> add-item path.
+  c93-76-dry: game 2's command log has a 35 s gap over the mask steps (not explained); body armor item
+  aa9decef on the client's body 4.5 s after the host, 41 -> 42, no strip.
+- c93-77-dry (c993; `wear` on game 1, the title's capture of game 2's body of it read every 250 ms):
+  mask on (4 items) 41 -> 45 after 1.7 s; mask off 45 -> 41 after 0.6 s; body armor 41 -> 42 after 0.8 s;
+  mask on again 42 -> 46 after 0.8 s. Never 0 items in between. Both players sat in the car in the
+  screenshots, so this is by the item lists only, not by eye. Not exercised: the stash bag's asset reference
+  (`body_extra`), a real mask put on from the game's own menu.
