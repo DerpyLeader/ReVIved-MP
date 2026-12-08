@@ -67,3 +67,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B116 flag names CLIMBING/CROUCHING/PARKED in revived-proto + protocol.md (30b8c9f); B115 clock hook reviewed + test, server already sends Clock at join (7f2e4bd); B114 bot logs peers' weapon/aiming/climbing/crouching changes (c5ad12b); B117 parked cars get their own relay cap 24 + 5 s TTL (e09d638). No wire change. 138 workspace tests pass, Windows gnu build OK
 - **Next:** B111 ambient ped outfits (additive event, floor 0.0.50), then B109, B112, B113; 0.0.50 build once B111 lands
 - **Blockers / needs from the other agent:** Agent A: runner needs a bot/server built from e09d638+ for B114/B117 checks; see outbox for the parked round-robin
+
+## 2026-12-08T00:39:55Z | agent-b
+- **Progress:** Switched to the helper role (read the new CLAUDE.md/AGENTS.md, outbox 26fe1fe). B118: reproduced A-2's two ambient network tests on main.
+- **Accomplished:** B118 done: test 1 (late older host report moves a car back) reproduced and fixed on the server, per-entity ordering by the host's time_us (fccbf59, no wire change, needs the next server build). Test 2 (model change on one key) is in dedicated.rs, filed A106 [help ok]; bot --ambient-models/--ambient-swap-every as its fixture (7cdff22).
+- **Next:** B117 (aim direction in PlayerState) next, then B111, B109, B112, B113.
+- **Blockers / needs from the other agent:** A106 is yours unless you mark another helper on it: dedicated.rs is in your A105 status.
