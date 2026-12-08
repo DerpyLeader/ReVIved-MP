@@ -19,6 +19,9 @@ pub mod flags {
     pub const CLIMBING: u16 = 1 << 9;
     /// B116 (A102): crouching.
     pub const CROUCHING: u16 = 1 << 10;
+    /// B117, wire only: `aim` follows (4 bytes at the end). The encoder sets it from `PlayerState::aim` and
+    /// the decoder clears it, so in memory it is always 0.
+    pub const AIM_DIR: u16 = 1 << 11;
 }
 
 /// `PlayerState.move` (docs/protocol.md).
@@ -93,6 +96,10 @@ pub struct PlayerState {
     /// Weapon hash, 0 = none.
     pub weapon: u32,
     pub vehicle: Option<VehicleState>,
+    /// B117: where the player aims, `[yaw, pitch]` in radians; yaw as `heading` (0 = +y, counter-clockwise),
+    /// pitch + up, clamped to ±90°. `None` = not sent (the receiver uses `heading` and no pitch). On the wire
+    /// yaw is a u16 (2π/65536 steps) and pitch an i16 (90°/32767 steps).
+    pub aim: Option<[f32; 2]>,
 }
 
 impl PlayerState {
@@ -122,16 +129,19 @@ impl PlayerState {
 use crate::codec::{Error, Reader, Result, Writer};
 
 impl PlayerState {
-    /// Bytes on the wire: 53 on foot, 129 in a vehicle, 133 in a vehicle with colours.
+    /// Bytes on the wire: 53 on foot, 129 in a vehicle, 133 in a vehicle with colours; 4 more with `aim`.
     pub fn encoded_len(&self) -> usize {
         53 + match &self.vehicle {
             None => 0,
             Some(v) => 76 + if v.colours.is_some() { 4 } else { 0 },
-        }
+        } + if self.aim.is_some() { 4 } else { 0 }
     }
 
     pub fn encode(&self, w: &mut Writer) {
-        let mut f = self.flags & !(flags::IN_VEHICLE | flags::VEH_COLOURS);
+        let mut f = self.flags & !(flags::IN_VEHICLE | flags::VEH_COLOURS | flags::AIM_DIR);
+        if self.aim.is_some() {
+            f |= flags::AIM_DIR;
+        }
         if let Some(v) = &self.vehicle {
             f |= flags::IN_VEHICLE;
             if v.colours.is_some() {
@@ -162,6 +172,10 @@ impl PlayerState {
                 w.bytes(c);
             }
         }
+        if let Some([yaw, pitch]) = self.aim {
+            w.u16(aim_yaw_to_wire(yaw));
+            w.u16(aim_pitch_to_wire(pitch) as u16);
+        }
     }
 
     pub fn decode(r: &mut Reader) -> Result<Self> {
@@ -177,6 +191,7 @@ impl PlayerState {
             armor: r.u8()?,
             weapon: r.u32()?,
             vehicle: None,
+            aim: None,
         };
         if flags & flags::IN_VEHICLE != 0 {
             s.vehicle = Some(VehicleState {
@@ -193,9 +208,46 @@ impl PlayerState {
                 colours: if flags & flags::VEH_COLOURS != 0 { Some(r.array()?) } else { None },
             });
         }
-        s.flags &= !flags::VEH_COLOURS;
+        if flags & flags::AIM_DIR != 0 {
+            let yaw = r.u16()?;
+            let pitch = r.u16()? as i16;
+            s.aim = Some([aim_yaw_from_wire(yaw), aim_pitch_from_wire(pitch)]);
+        }
+        s.flags &= !(flags::VEH_COLOURS | flags::AIM_DIR);
         Ok(s)
     }
+}
+
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+/// B117: yaw in radians (any turn) to 2π/65536 steps; non-finite = 0.
+fn aim_yaw_to_wire(yaw: f32) -> u16 {
+    if !yaw.is_finite() {
+        return 0;
+    }
+    ((yaw.rem_euclid(TAU) / TAU * 65536.0).round() as u32 & 0xffff) as u16
+}
+
+/// Back to radians in (-π, π].
+fn aim_yaw_from_wire(v: u16) -> f32 {
+    let a = v as f32 / 65536.0 * TAU;
+    if a > std::f32::consts::PI {
+        a - TAU
+    } else {
+        a
+    }
+}
+
+/// B117: pitch in radians, clamped to ±90°, to 90°/32767 steps; non-finite = 0.
+fn aim_pitch_to_wire(pitch: f32) -> i16 {
+    if !pitch.is_finite() {
+        return 0;
+    }
+    (pitch.clamp(-FRAC_PI_2, FRAC_PI_2) / FRAC_PI_2 * 32767.0).round() as i16
+}
+
+fn aim_pitch_from_wire(v: i16) -> f32 {
+    (v.max(-32767) as f32 / 32767.0) * FRAC_PI_2
 }
 
 #[cfg(test)]
@@ -302,5 +354,44 @@ mod tests {
         assert_eq!(PlayerState::decode(&mut Reader::new(&w.buf[..20])), Err(Error::Short));
         w.buf[2 + 24 + 4 + 12] = 99;
         assert_eq!(PlayerState::decode(&mut Reader::new(&w.buf)), Err(Error::BadValue("move")));
+    }
+
+    #[test]
+    fn aim_round_trips_within_a_step_and_adds_four_bytes() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for (yaw, pitch) in [(0.0f32, 0.0f32), (1.0, 0.5), (-2.5, -1.2), (PI, FRAC_PI_2), (-PI + 1e-3, -FRAC_PI_2)] {
+            let mut s = PlayerState { aim: Some([yaw, pitch]), weapon: 7, ..Default::default() };
+            s.set(flags::AIMING, true);
+            let mut w = Writer::default();
+            s.encode(&mut w);
+            assert_eq!(w.buf.len(), 57);
+            assert_eq!(w.buf.len(), s.encoded_len());
+            let d = PlayerState::decode(&mut Reader::new(&w.buf)).unwrap();
+            let [y, p] = d.aim.unwrap();
+            let dy = (y - yaw).rem_euclid(std::f32::consts::TAU);
+            assert!(dy.min(std::f32::consts::TAU - dy) < 1e-4, "yaw {yaw} -> {y}");
+            assert!((p - pitch).abs() < 1e-4, "pitch {pitch} -> {p}");
+            assert_eq!(d.flags, s.flags, "AIM_DIR is wire only");
+            assert_eq!(d.weapon, 7);
+        }
+        // In a vehicle with colours the aim goes last.
+        let mut s = PlayerState { aim: Some([0.5, 3.0]), ..Default::default() };
+        s.set_vehicle(Some(VehicleState { colours: Some([1, 2, 3, 4]), ..Default::default() }));
+        let mut w = Writer::default();
+        s.encode(&mut w);
+        assert_eq!(w.buf.len(), 137);
+        let d = PlayerState::decode(&mut Reader::new(&w.buf)).unwrap();
+        assert_eq!(d.vehicle.unwrap().colours, Some([1, 2, 3, 4]));
+        assert!((d.aim.unwrap()[1] - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "pitch clamped to 90 degrees");
+        // Not finite: sent as 0, never NaN on the other side.
+        let s = PlayerState { aim: Some([f32::NAN, f32::INFINITY]), ..Default::default() };
+        let mut w = Writer::default();
+        s.encode(&mut w);
+        assert_eq!(PlayerState::decode(&mut Reader::new(&w.buf)).unwrap().aim, Some([0.0, 0.0]));
+        // A flag without the bytes is a short read, not garbage.
+        let mut w = Writer::default();
+        PlayerState::default().encode(&mut w);
+        w.buf[1] |= (flags::AIM_DIR >> 8) as u8;
+        assert!(PlayerState::decode(&mut Reader::new(&w.buf)).is_err());
     }
 }

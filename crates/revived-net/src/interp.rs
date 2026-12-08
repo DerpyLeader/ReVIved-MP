@@ -160,6 +160,10 @@ fn lerp_state(a: &PlayerState, b: &PlayerState, t: f64) -> PlayerState {
     s.pos = lerp3_f64(a.pos, b.pos, t);
     s.heading = lerp_angle(a.heading, b.heading, t);
     s.vel = lerp3_f32(a.vel, b.vel, t);
+    // B117: the aim direction blends only if both sides have one (yaw the short way).
+    if let (Some([ya, pa]), Some([yb, pb])) = (a.aim, b.aim) {
+        s.aim = Some([lerp_angle(ya, yb, t), pa + (pb - pa) * t as f32]);
+    }
     if let (Some(va), Some(vb)) = (&a.vehicle, &b.vehicle) {
         s.vehicle = Some(VehicleState {
             pos: lerp3_f64(va.pos, vb.pos, t),
@@ -286,5 +290,16 @@ mod tests {
         let n: f32 = q.iter().map(|x| x * x).sum();
         assert!((n - 1.0).abs() < 1e-5);
         assert!(q[3] > 0.0, "took the short way (hemisphere flip)");
+    }
+
+    #[test]
+    fn aim_blends_the_short_way_only_when_both_have_it() {
+        let a = PlayerState { aim: Some([3.0, 0.0]), ..Default::default() };
+        let b = PlayerState { aim: Some([-3.0, 0.4]), ..Default::default() };
+        let m = lerp_state(&a, &b, 0.5).aim.unwrap();
+        assert!((m[0].abs() - std::f32::consts::PI).abs() < 0.01, "through ±π, not 0: {m:?}");
+        assert!((m[1] - 0.2).abs() < 1e-6);
+        let none = PlayerState::default();
+        assert_eq!(lerp_state(&a, &none, 0.5).aim, a.aim, "from the older one");
     }
 }

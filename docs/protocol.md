@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -70,11 +70,12 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
-## PlayerState (53 bytes on foot, 129 in a vehicle, 133 with vehicle colours)
+## PlayerState (53 bytes on foot, 129 in a vehicle, 133 with vehicle colours; +4 with aim)
 ```
 flags     u16  bit0 in_vehicle, bit1 paused/menu, bit2 aiming, bit3 firing, bit4 dead,
                bit5 jumping, bit6 ragdoll, bit7 in_interior, bit8 veh_colours (wire only, B102),
-               bit9 climbing/vaulting, bit10 crouching (B116; older builds pass them through)
+               bit9 climbing/vaulting, bit10 crouching (B116; older builds pass them through),
+               bit11 aim_dir (wire only, B117)
 pos       f64×3  world metres (x + 32·sx, y + 32·sy, z)
 heading   f32    radians, 0 = facing +y (north), counter-clockwise seen from above (+90° = facing -x,
                  west): heading = atan2(-forward.x, forward.y) of the ped's forward row (A66, B95)
@@ -90,9 +91,16 @@ steer f32, throttle u8, brake u8
 -- if in_vehicle and veh_colours (0.0.47+) --
 colours   u8×4   the game's paint indices: primary, secondary, pearlescent, wheel. Absent = unknown,
                  the receiver keeps the car's own colours. bit8 without in_vehicle is ignored.
+-- if aim_dir (0.0.50+), always last --
+aim_yaw   u16    where the player aims, same convention as heading, in 2π/65536 steps (0.0055°)
+aim_pitch i16    + up, ±32767 = ±90° (clamped)
 ```
+**Aim (B117):** `PlayerState::aim = Some([yaw, pitch])` (radians) replaces A105's stopgap of the camera yaw in
+`heading` and the pitch in `armor` while AIMING. Send it whenever the player aims (AIMING or FIRING), `None`
+otherwise; `heading` stays the body's facing. Receivers interpolate it (yaw the short way) only between two
+samples that both have it.
 The `in_vehicle` flag decides whether the vehicle part follows. A full Snapshot (8 players, all in
-vehicles with colours) is 1 117 bytes, under the 1200 limit. At 20 Hz that is about 22 KB/s down per client.
+vehicles with colours and aim) is 1 149 bytes, under the 1200 limit. At 20 Hz that is about 22 KB/s down per client.
 
 ## Ambient sync (B99, the plumbing for A80; off unless the server has `ambient = true`)
 Host-authoritative traffic and pedestrians, as the tester approved for A80 (20:35Z 2026-12-06).
