@@ -5,6 +5,7 @@
 //! Lines (one command each; the file is re-read whole, lines already run are skipped by count):
 //!   wait SECONDS              no further command for that long
 //!   leave_car [FLAGS|warp]    TASK_LEAVE_VEHICLE (flags, default 16 = warp out); `warp` moves the ped beside the car
+//!   goto X Y Z                long teleport of the local player (waits for the ground there, 10 s at most)
 //!   enter_car                 into the driver's seat of the nearest vehicle (SET_PED_INTO_VEHICLE)
 //!   drive SPEED SECONDS       forward speed on our vehicle for that long
 //!   walk METRES               walk that far straight ahead (the nav task bodies use)
@@ -52,6 +53,8 @@ pub(super) struct Cmd {
     driving: Option<(f32, Instant)>,
     /// `wait`: no command is read before this.
     wait_until: Option<Instant>,
+    /// `goto`: a pending long teleport (destination, since), stepped every tick like the menu's.
+    travel: Option<(Vec3, Instant)>,
     /// `align`: time zero for `until`.
     zero: Option<Instant>,
 }
@@ -86,6 +89,19 @@ impl World {
         self.record_tick(local, peers);
         unsafe {
             // Things that span ticks.
+            if let Some((to, since)) = self.cmd.travel {
+                engine::request_collision_at(to);
+                let ground = engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0);
+                let waited = since.elapsed().as_secs_f32();
+                if let Some(z) = ground {
+                    engine::set_ped_position(local, Vec3::new(to.x, to.y, z + 0.2), true);
+                    self.cmd.travel = None;
+                    self.cmd.log.push(format!("cmd: goto landed at ({:.1},{:.1},{:.1}) after {waited:.1} s", to.x, to.y, z));
+                } else if waited >= 10.0 {
+                    self.cmd.travel = None;
+                    self.cmd.log.push("cmd: goto: no ground in 10 s, stayed".to_string());
+                }
+            }
             if let Some((speed, until)) = self.cmd.driving {
                 match engine::ped_vehicle(local) {
                     Some(veh) if Instant::now() < until => {
@@ -195,6 +211,20 @@ impl World {
                         },
                     },
                 },
+                // Tester 2026-12-08: put him at the jewellery store instead of a 4 minute drive.
+                "goto" => {
+                    let v: Vec<f32> = line.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+                    if v.len() == 3 {
+                        if let Some(veh) = engine::ped_vehicle(local) {
+                            let at = engine::position(veh);
+                            engine::set_ped_position(local, Vec3::new(at.x, at.y, at.z + 2.0), true);
+                        }
+                        self.cmd.travel = Some((Vec3::new(v[0], v[1], v[2]), Instant::now()));
+                        format!("long teleport to ({:.1},{:.1},{:.1}) pending", v[0], v[1], v[2])
+                    } else {
+                        "usage: goto X Y Z".into()
+                    }
+                }
                 "enter_car" => {
                     let here = engine::position(local);
                     // `enter_car other`: the nearest empty car that is neither ours nor a player's (a world car).
