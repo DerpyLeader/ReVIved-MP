@@ -8,3 +8,14 @@ updated: 2026-12-08T20:37:49Z
 Requested by the tester 2026-12-08 14:34: he plays, the mod records what the title changes, to find how to sync masks/hats/glasses, crouch, smash-and-grab counters, stash bags, alarms.
 
 ## Notes
+
+- 2026-12-08: recorder built (client c990, record.rs, F4 marker, runner 0.4.8). Four takes: c93-68/69/70/71-play.
+  Written up with the tester's description of every marker in docs/findings/a93-viewer-tests.md
+  ("c93-68..71-play"). What does not reach the other player, from c93-70/71: player outfit changes (mask: 4
+  items, 143 s late), concealed-weapon stance, cover/peek/crouch, broken glass + looted state of objects
+  (host 49 broken / 25 looted, client 3 / 0), register, loot/melee/disarm animations, the stash bag dropped on
+  death (A122), NPCs the host killed standing up again on the follower.
+- Order of work (lead): 1 player outfit send path; 2 object broken/looted relay (HAS_OBJECT_BEEN_BROKEN /
+  _IS_ENTITY_FULLY_LOOTED -> BREAK_ENTITY_GLASS / _SET_ENTITY_FULLY_LOOTED on the follower's same object by
+  model + position); 3 dead/knocked-out NPCs stay down; 4 stash bag (A122); 5 stance (concealed weapon, cover,
+  crouch) and one-shot animations.

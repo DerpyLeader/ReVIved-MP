@@ -715,3 +715,42 @@ The tester: a client shoots an NPC it sees; on the host that NPC stands a little
 - Versions: 0.0.66 and 0.0.67 were used by A121 (split screen) in a parallel session; this is 0.0.68.
   ZIP `Downloads\revived\release-0.0.68\`, sha256 `da76d3ad564c7986eab80b88a53b321dc09a9804cfcbedaf14f7a020d4fe7a8b`
   (with the launcher).
+
+## c93-68..71-play: hand-played recording sessions (A123, 2026-12-08)
+
+Client c990 (0.0.68 + recorder, `client/src/game/record.rs`), runner 0.4.8. The tester plays game 1 and presses
+F4 (marker: `rec: MARK n` + a screenshot of both games); game 2 watches. What each marker was is the tester's
+own description; the numbers are from the two command logs.
+
+- c93-68-play: tester took too long, discarded. c93-69-play: game 2 froze (larp watchdog, image+0x2215C35, as
+  c93-45) and runner 0.4.7 blocked on its window, so only marker 1 of 13 was photographed -> runner 0.4.8.
+- c93-70-play (5 markers). m1 mask on, m2 mask off, m3 taking cover, m4 peeking from cover: none reached the
+  client. Host log: mask = 4 items added at once (9920ad2a, f83fdfcf, ef7bc63e, dd88de40; 41 -> 45); a further
+  single item f41cffd6 swapped for 3bfc95ae (same count). On the client's body#1 only the first two changes
+  arrived (5 s and 21 s late, each with the body stripped to 0 items for 1-2 s), nothing after. Cover and
+  peeking: the recorder logged nothing (no cover state is read), `ducking` (N_IS_PED_DUCKING) never true.
+- c93-71-play (27 markers, 15:30:10-15:34:26 local, jewellery store robbery around (-920,-1043,7.6), death,
+  respawn at (-718.8,-811.2,3.2)). Host log: 49 `obj changed ... broken=true`, 25 `looted=true`; most frequent
+  models 9614e598 (12), ed86c391 (10), bee30465 (4). Client log: 3 broken, 0 looted. `pickup=true` never.
+  Tester's descriptions:
+  - m1-3: his character holds the gun hidden behind the back (so the guard is not alerted); the client shows
+    him holding it out in front. (Log: item=362c337e in hand, aiming=false.)
+  - m4: breaks glass, picks up jewellery. Log: second outfit asset ref on the player 1.2 s before
+    (`refs=[38c6b1c7.44e21c90.ff0f0401]`, cloth bodies 1 -> 2, items 45 -> 46) = the stash bag appearing;
+    wanted 3 two seconds later.
+  - m5-6: guard killed/incapacitated on the host, alive on the client.
+  - m5-8: jewels seen and picked up. m9-10: the client sees the host but not the glass breaking or the
+    grabbing animation. m11-12: more glass and jewels; the client was teleported into the store next door
+    (the watch teleport has a wide radius and the host was not visible).
+  - m13: register popped open; m14-16: one bill taken per marker; m17: wall glass display broken; m18-19:
+    jewels taken from it. None of it on the client.
+  - m20: host dies (health 0 at 15:32:09; bag ref gone at 15:32:09.6, wanted 0 at 15:32:13). The title drops
+    the stash bag on death; the client sees no bag on the floor to take.
+  - m21-23: melee attacks: the client sees no animation.
+  - m24: an NPC tries to take the host's gun: not played on the client. m25: host kills/incapacitates the NPC,
+    the client sees it. m26: that NPC gets up and walks around on the client. m27: on the host it is on the
+    ground.
+  - The mask's 4 items (on at 15:29:55) reached the client's body#1 at 15:32:18, 143 s late, after the respawn.
+- Open, in the tester's order of mention: concealed-weapon stance; object break + loot state; kills/knock-outs
+  of NPCs by the host staying down on followers (m5-6, m26); loot/grab/melee/disarm animations of the remote
+  player; register; dropped stash bag (A122); late player outfit; cover/peek/crouch; watch teleport radius.
