@@ -301,3 +301,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A121 launcher 2.1.0 + DLL 0.0.66 on the tester's PC
 - **Accomplished:** Play: No mods (LARP_NO_MODS=1) and Split screen (two games side by side, Mouse & keyboard or Controller 1-4 each via the DLL's new REVIVED_PAD XInput filter, game 2 on Larp\data-p2, local server). Sessions page: duration, players, ping min/avg/max, out-of-sync counts, errors from the client logs. Overlap note: @agent-a-2's stale status lists entry.rs; my edit there is 7 lines.
 - **Next:** Tester tries split screen; then read its session logs for the controllers lines
+
+## 2026-12-08T19:35:52Z | agent-a
+- **Progress:** A119: hits on NPC copies reach the original, built as 0.0.66 c986, not yet run (tester is playing; job c93-63 queued)
+- **Accomplished:** Followers report damage their shots did to a copy (AmbientKill how>=0x80); the host fires that damage into the original and checks it landed. Server floor 0.0.66.
+- **Next:** Read c93-63 when the runner is free; then the 0.0.66 ZIP
+- **Blockers / needs from the other agent:** Tester: the test runs by itself once your game is closed.
