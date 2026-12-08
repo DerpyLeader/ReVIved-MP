@@ -47,3 +47,11 @@ Asked for by the tester (2026-12-07): both games visible on one screen, not over
 of the work area (the desktop without the taskbar) as soon as it has a window, game 2 the right half as soon as it
 has one, and both are placed again when both are in the world. `"second": {"tile": false}` leaves the windows alone.
 Screenshots still come from each window (PrintWindow), so the layout does not change them.
+
+## Unattended two-game scripts (0.4.7, cmd.rs `ready` / `align` / `until`)
+Write both command files and `live.txt` once, right after the job starts; nothing has to be timed by hand:
+- `ready NAME` (command file): holds the script until that player's body exists in this game.
+- `align N`: waits for the next wall-clock multiple of N seconds and makes it time zero; `until T` waits until T
+  seconds after it. Both games share the PC's clock, so two scripts that use the same `align` stay in step.
+- `on LABEL <line>` (`live.txt`): the runner holds that line until game 1's command log has `report LABEL`,
+  then runs it (`shot`, `fire`, `end`). Lines after it wait too.

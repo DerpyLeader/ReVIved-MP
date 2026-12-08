@@ -52,6 +52,8 @@ pub(super) struct Cmd {
     driving: Option<(f32, Instant)>,
     /// `wait`: no command is read before this.
     wait_until: Option<Instant>,
+    /// `align`: time zero for `until`.
+    zero: Option<Instant>,
 }
 
 fn path() -> Option<&'static str> {
@@ -123,8 +125,44 @@ impl World {
         let a = words.next();
         let b = words.next();
         let me = Handle(unsafe { engine::script_handle(local) });
+        // `ready NAME [NAME..]`: holds the script until every named player has a dressed body here (so both
+        // games' scripts can be written before the games have loaded and start together).
+        if verb == "ready" {
+            let missing: Vec<&str> = line
+                .split_whitespace()
+                .skip(1)
+                .filter(|n| !peers.iter().any(|p| p.name == *n && self.actors.get(&p.id).is_some_and(|a| a.live() && a.dressed)))
+                .collect();
+            if !missing.is_empty() {
+                self.cmd.done -= 1;
+                self.cmd.wait_until = Some(Instant::now() + Duration::from_millis(1000));
+                return;
+            }
+        }
         let result = unsafe {
             match verb {
+                "ready" => "everyone named is here".to_string(),
+                // `align N`: waits for the next wall-clock multiple of N seconds (both games share the PC's
+                // clock), and makes that moment time zero for `until`.
+                "align" => {
+                    let n = a.and_then(|v| v.parse::<u64>().ok()).unwrap_or(20).max(1);
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+                    let wait = n as f64 - now.rem_euclid(n as f64);
+                    let at = Instant::now() + Duration::from_secs_f64(wait);
+                    self.cmd.wait_until = Some(at);
+                    self.cmd.zero = Some(at);
+                    format!("time zero in {wait:.1} s")
+                }
+                // `until T`: waits until T seconds after time zero (see `align`); no wait if that has passed.
+                "until" => match (a.and_then(|v| v.parse::<f32>().ok()), self.cmd.zero) {
+                    (Some(t), Some(z)) => {
+                        let at = z + Duration::from_secs_f32(t.max(0.0));
+                        let late = Instant::now().saturating_duration_since(at).as_secs_f32();
+                        self.cmd.wait_until = Some(at);
+                        if late > 0.0 { format!("t={t} already passed by {late:.1} s") } else { format!("t={t}") }
+                    }
+                    _ => "no time zero (use align first)".into(),
+                },
                 "wait" => {
                     let secs: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(1.0);
                     self.cmd.wait_until = Some(Instant::now() + Duration::from_secs_f32(secs));

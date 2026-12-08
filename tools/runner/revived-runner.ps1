@@ -298,7 +298,7 @@ function Run-Job($jobFile) {
     # 0.4.5 (A93): the client's command file (client/src/game/cmd.rs) and the job's live control file.
     Set-Content -LiteralPath (Join-Path $out 'cmd.txt') -Value '# commands for game 1' -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $out 'cmd-2.txt') -Value '# commands for game 2' -Encoding ASCII
-    Set-Content -LiteralPath (Join-Path $out 'live.txt') -Value '# shot NAME | fire NAME N [second] | end' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $out 'live.txt') -Value '# shot NAME | fire NAME N [second] | on LABEL <line> | end' -Encoding ASCII
     $liveDone = 0
     if ($job.env) { foreach ($p in $job.env.PSObject.Properties) {
         if ($p.Name -notmatch '^(LARP|REVIVED)_[A-Z0-9_]+$') { throw "env $($p.Name): only LARP_* and REVIVED_*" }
@@ -433,6 +433,18 @@ function Run-Job($jobFile) {
             $live = @(Get-Content -LiteralPath (Join-Path $out 'live.txt') -ErrorAction SilentlyContinue | Where-Object { $_ -and $_.Trim() -and -not $_.StartsWith('#') })
             while ($liveDone -lt $live.Count) {
                 $ll = ([string]$live[$liveDone]).Trim(); $liveDone++
+                # 0.4.7: "on LABEL <line>" holds this line (and the ones after it) until game 1's command log has
+                # a "report LABEL", so screenshots and clicks can be written up front and happen at the right step.
+                if ($ll -match '^on\s+([A-Za-z0-9._-]+)\s+(.+)$') {
+                    $onLabel = $Matches[1]; $onRest = ([string]$Matches[2]).Trim()
+                    $onHit = $false
+                    try {
+                        $onLog = Join-Path $out 'cmd.txt.log'
+                        if (Test-Path -LiteralPath $onLog) { $onHit = [bool](Select-String -LiteralPath $onLog -SimpleMatch "label=$onLabel " -Quiet) }
+                    } catch {}
+                    if (-not $onHit) { $liveDone--; break }
+                    $ll = $onRest
+                }
                 if ($ll -eq 'end') { $reason = 'live_end' }
                 elseif ($ll -match '^shot\s+([A-Za-z0-9._-]+)$') {
                     $sn = $Matches[1]
