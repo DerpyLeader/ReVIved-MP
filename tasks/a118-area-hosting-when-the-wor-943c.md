@@ -21,3 +21,18 @@ Requested by the tester (ChoccyMilk, chat 2026-12-07): 'after host goes away fro
   Test command: `world LABEL` prints an `area:` line. Job c93-46: host leaves at t=40, comes back at t=100
   (`watch on` on game 1 with REVIVED_TEST_WATCH_OFF=1), game 2 leaves at t=180.
   Not known yet: whether peds made by us accept the wander/drive tasks, and what the title does with them later.
+
+- 2026-12-07 (Agent A), c93-46: works. Host left: game 2 took over 31 walkers, 3 drivers, 6 in scenario, 42
+  cars; 39 of 40 peds alive 54 s later with the title's wander tasks. Follower leaving and merging also seen.
+  Details: docs/findings/a93-viewer-tests.md "c93-46". Released to the tester as 0.0.62 (ZIP sha256
+  ae2726c277757b7d73636b57861e7af5ce41f451910460a32c63eb7457c0ad7f).
+
+HANDOFF (Agent A, 2026-12-07)
+- Done: server areas, client adoption, tests, protocol doc, job c93-46, tester ZIP 0.0.62.
+- Left: (1) measure "host returns to a place another player kept" (game 1 comes back, must follow game 2;
+  the c93-46 attempt was spoilt by a teleport of game 2 at the same moment); (2) a third player in the area
+  during a host change: its copies are dropped and remade (visible pop); carrying copies over needs a key map
+  from the old host's keys to the new host's entities; (3) join/leave distances (100/160 m) are constants in
+  server/src/ambient.rs, not in revived-server.toml; (4) taken-over cars and peds are removed by us at 250 m,
+  not by the title.
+- Next step: job like c93-46 but with game 2's menu keys left alone and `watch on` only on game 1.
