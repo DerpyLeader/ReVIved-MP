@@ -621,6 +621,9 @@ struct World {
     amb_ped_scn: BTreeMap<u16, u32>,
     /// A110: copies whose death here was reported to the host.
     amb_ped_kill_sent: BTreeSet<u16>,
+    /// A116: shots played this tick (body, where), and the NPCs sent running (entity id, when).
+    scares: Vec<(usize, Vec3)>,
+    scared: BTreeMap<u32, Instant>,
     /// A113: when the title's weather was last read.
     weather_read: Option<Instant>,
     /// A111: the local player's last position (jolt meter) and the last jolt counted.
@@ -1073,6 +1076,7 @@ impl World {
                 self.car_guard(local);
             }
             self.weather_sync();
+            self.scare_npcs(local);
             // A111: is the local player thrown about? On foot, a jump of more than 1.5 m between two ticks or
             // a speed no walker has (over 9 m/s flat, over 6 m/s up) counts as a jolt, with what was nearest.
             if !dead && unsafe { engine::ped_vehicle(local) }.is_none() {
@@ -1098,9 +1102,22 @@ impl World {
                     let car = near(&mut self.amb_cars.values().map(|(c, _, _)| c.ptr).chain(self.amb_parked.values().map(|(c, _, _)| c.ptr)).chain(self.cars.values().map(|c| c.ptr)));
                     let ped = near(&mut self.amb_peds.values().map(|(a, _, _, _)| a.ptr).chain(self.actors.values().map(|a| a.ptr)));
                     MOVE_TICKS.fetch_add(1, Relaxed);
-                    if ped < 1.3 { MOVE_BY_PED.fetch_add(1, Relaxed); } else if car < 3.5 { MOVE_BY_CAR.fetch_add(1, Relaxed); } else if let Ok(mut n) = MOVE_NOTE.lock() {
-                        *n = format!("speed={:.1} nearest_car_copy={car:.1}m nearest_ped_copy={ped:.1}m", v.x.hypot(v.y));
+                    // Nearest of every ped and vehicle in the game, ours or the title's own, with what it is.
+                    let kind_ped = |w: &World, p: usize| if w.amb_peds.values().any(|(a, _, _, _)| a.ptr == p) { "copy" } else if w.actors.values().any(|a| a.ptr == p) { "player-body" } else { "own-npc" };
+                    let kind_car = |w: &World, c: usize| if w.amb_cars.values().any(|(k, _, _)| k.ptr == c) { "traffic-copy" } else if w.amb_parked.values().any(|(k, _, _)| k.ptr == c) { "parked-copy" } else if w.cars.values().any(|k| k.ptr == c) { "player-car" } else { "own-car" };
+                    let np = engine::Pool::Peds.live().into_iter().filter(|p| *p != local).map(|p| (unsafe { engine::position(p) }.distance(here), p)).min_by(|a, b| a.0.total_cmp(&b.0));
+                    let nc = engine::Pool::Vehicles.live().into_iter().map(|c| (unsafe { engine::position(c) }.distance(here), c)).min_by(|a, b| a.0.total_cmp(&b.0));
+                    let (pd, pk) = np.map_or((f32::INFINITY, "-"), |(d, p)| (d, kind_ped(self, p)));
+                    let (cd, ck, cv) = nc.map_or((f32::INFINITY, "-", 0.0), |(d, c)| (d, kind_car(self, c), unsafe { engine::velocity(c) }.map_or(0.0, |v| v.x.hypot(v.y))));
+                    if pd < 1.3 { MOVE_BY_PED.fetch_add(1, Relaxed); } else if cd < 3.5 { MOVE_BY_CAR.fetch_add(1, Relaxed); }
+                    if let Ok(mut m) = MOVE_KINDS.lock() {
+                        let key = if pd < 1.3 { format!("ped:{pk}") } else if cd < 3.5 { format!("car:{ck}") } else { "nothing-near".to_string() };
+                        *m.entry(key).or_insert(0) += 1;
                     }
+                    if let Ok(mut n) = MOVE_NOTE.lock() {
+                        *n = format!("speed={:.1} nearest_ped={pd:.1}m({pk}) nearest_car={cd:.1}m({ck},{cv:.0}mps) copies_within_1.3m={}", v.x.hypot(v.y), if ped < 1.3 { "yes" } else { "no" });
+                    }
+                    let _ = car;
                 }
                 self.jolt_last = Some((here, Instant::now()));
             } else {
@@ -1523,6 +1540,8 @@ impl World {
                 }
             }
             self.shots_played += 1;
+            // A116: a remote player's shot; on the world host the NPCs near it are made to run (below).
+            self.scares.push((actor.ptr, unsafe { engine::position(actor.ptr) }));
             // Proof the game fired: the body's own ammo drops (checked against the last read).
             if let Some(n) = unsafe { ammo_of(actor.ptr, actor.weapon_shown) } {
                 if let Some(before) = actor.ammo_seen {
@@ -2474,6 +2493,22 @@ impl World {
                 self.amb_outfits_dressed += 1;
             }
         }
+        // A115: a created ped comes without clothes and its outfit takes a moment to stream. Until it is
+        // dressed (or 4 s have passed) the copy is not drawn, so nobody sees an undressed NPC appear.
+        if let Some(n) = self.native(N_SET_ENTITY_VISIBLE) {
+            for (a, _, _, _) in self.amb_peds.values_mut() {
+                let young = a.high_since.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+                let hide = !a.dressed && young;
+                if hide != a.pinned {
+                    // `pinned` is unused on ped copies: here it records "hidden".
+                    a.pinned = hide;
+                    unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(a.ptr))).bool(!hide), 0) };
+                    if hide {
+                        HIDDEN_UNDRESSED.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
         // Diagnostic every 5 s: outfit items on our copies vs on real peds nearby (is a created ped dressed?).
         if self.amb_outfit_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) && !self.amb_peds.is_empty() {
             self.amb_outfit_last = Some(Instant::now());
@@ -2528,6 +2563,9 @@ impl World {
             // A111: a copy follows the host's ped and does not walk around the local player the way the
             // original walks around that player's body on the host; it shoved a standing player along
             // (c93-42). Within 3 m of the local player a copy does not collide with him this frame.
+            if unsafe { engine::position(*p) }.distance(me_pos) < 3.0 {
+                NO_COLLIDE_NEAR.fetch_add(1, Relaxed);
+            }
             if let Some(n) = n_no_collide {
                 if unsafe { engine::position(*p) }.distance(me_pos) < 3.0 {
                     unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(*p))).handle(me_handle).bool(true), 0) };
@@ -2750,6 +2788,54 @@ impl World {
                 // The first free seat that is not theirs (front passenger first).
                 if let Some(seat) = [0, 1, 2, -1].into_iter().filter(|s| *s != theirs).find(|s| cmd::invoke(n_free, Args::new().handle(h).i32(*s), 1).bool()) {
                     cmd::invoke(n_enter, Args::new().handle(me).handle(h).i32(-1).i32(seat).f32(1.0).i32(1), 0);
+                }
+            }
+        }
+    }
+
+    /// A116 (world host only): NPCs do not react to another player's gunfire, because on this game that
+    /// player is a ped we made and its shots are ownerless bullets; the title's AI gets none of the events
+    /// its own player raises. So the NPCs on foot within 30 m of a shot we played are given the title's
+    /// flee task away from that player's body (up to 12 per shot, each at most once in 15 s). The other
+    /// players see it through the copies. `REVIVED_NPC_SCARE=0` turns it off.
+    fn scare_npcs(&mut self, local: usize) {
+        let scares = std::mem::take(&mut self.scares);
+        static ON: OnceLock<bool> = OnceLock::new();
+        if scares.is_empty() || AMBIENT_HOST.load(Relaxed) & 0x100 == 0 || !*ON.get_or_init(|| std::env::var("REVIVED_NPC_SCARE").map_or(true, |v| v != "0")) {
+            return;
+        }
+        let Some(n_flee) = self.native(N_TASK_FLEE_PED) else { return };
+        let bodies: Vec<usize> = self.actors.values().filter(|a| a.live()).map(|a| a.ptr).collect();
+        self.scared.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+        let mut seen: Vec<usize> = Vec::new();
+        for (body, at) in scares {
+            if seen.contains(&body) || !bodies.contains(&body) {
+                continue;
+            }
+            seen.push(body);
+            let from = Handle(unsafe { engine::script_handle(body) });
+            let mut n = 0;
+            for ped in engine::Pool::Peds.live() {
+                if n >= 12 {
+                    break;
+                }
+                if ped == local || bodies.contains(&ped) || !super::puppet::human_ped(ped) {
+                    continue;
+                }
+                unsafe {
+                    if engine::ped_vehicle(ped).is_some() || engine::position(ped).distance(at) > 30.0 || engine::death_state(ped) != g::death_state::ALIVE || !ped_has_tasks(ped) {
+                        continue;
+                    }
+                    let id = engine::entity_id(ped);
+                    if self.scared.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+                        continue;
+                    }
+                    // TASK_FLEE_PED(ped, from, int, flags): handler 0x44C5260 → fn 0x44E8D00; the two numbers are
+                    // a value set on the task and a flag word (fn 0x5B4DBC0 tests its bits), both left at 0.
+                    cmd::invoke(n_flee, Args::new().handle(Handle(engine::script_handle(ped))).handle(from).i32(0).i32(0), 0);
+                    self.scared.insert(id, Instant::now());
+                    NPC_SCARED.fetch_add(1, Relaxed);
+                    n += 1;
                 }
             }
         }
@@ -4175,10 +4261,16 @@ pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
 pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_SCARED: AtomicU64 = AtomicU64::new(0);
+const N_TASK_FLEE_PED: u64 = 0x9202_8316_02BA_E8A5;
+const N_SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
+pub(super) static HIDDEN_UNDRESSED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NO_COLLIDE_NEAR: AtomicU64 = AtomicU64::new(0);
 pub(super) static MOVE_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static MOVE_BY_PED: AtomicU64 = AtomicU64::new(0);
 pub(super) static MOVE_BY_CAR: AtomicU64 = AtomicU64::new(0);
 pub(super) static MOVE_NOTE: Mutex<String> = Mutex::new(String::new());
+pub(super) static MOVE_KINDS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 pub(super) static NO_COLLIDE_TICKS: AtomicU64 = AtomicU64::new(0);
 const N_SET_ENTITY_NO_COLLISION_ENTITY: u64 = 0x7DDC_3C72_1FC8_40F9;
 pub(super) static WEATHER_SETS: AtomicU64 = AtomicU64::new(0);

@@ -417,6 +417,8 @@ impl World {
                     // that ped (up to 10 copies per call): exact = the same set of [item, variant] pairs.
                     let sent = crate::game::AMBIENT_OUTFITS_IN.lock().map(|m| m.clone()).unwrap_or_default();
                     let (mut cmp, mut exact, mut no_host, mut host_items, mut copy_items, mut shared) = (0u32, 0u32, 0u32, 0usize, 0usize, 0usize);
+                    let mut missing: BTreeMap<u32, u32> = BTreeMap::new();
+                    let mut undressed = 0u32;
                     for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(10) {
                         let Some(want) = sent.get(k) else { no_host += 1; continue };
                         let have = read_outfit(c.ptr).unwrap_or_default();
@@ -424,10 +426,16 @@ impl World {
                         host_items += want.len();
                         copy_items += have.len();
                         let same = want.iter().filter(|i| have.contains(i)).count();
+                        for i in want.iter().filter(|i| !have.contains(i)) {
+                            *missing.entry(i[0]).or_insert(0u32) += 1;
+                        }
+                        if !c.dressed { undressed += 1; }
                         shared += same;
                         exact += (same == want.len() && have.len() == want.len()) as u32;
                     }
-                    let outfit_line = format!("outfits[compared={cmp} exact={exact} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host}]");
+                    let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
+                    top.sort_by(|x, y| y.1.cmp(&x.1));
+                    let outfit_line = format!("outfits[compared={cmp} exact={exact} not_yet_dressed={undressed} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host} missing_top=[{}]]", top.iter().take(6).map(|(h, n)| format!("{h:08x}x{n}")).collect::<Vec<_>>().join(" "));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
                     let over1 = errs.iter().filter(|e| **e > 1.0).count();
                     self.cmd.log.push(format!(
@@ -435,8 +443,8 @@ impl World {
                         a.unwrap_or("-"), self.amb_peds.len(), errs.len(), errs.iter().copied().fold(0.0f32, f32::max), PED_WARPS.load(Relaxed), PED_UNSEATED.load(Relaxed), NPC_KILLS_SENT.load(Relaxed), NPC_KILLS_APPLIED.load(Relaxed), NPC_DOWNS_SENT.load(Relaxed), NPC_KOS_APPLIED.load(Relaxed), NPC_KOS_COPIED.load(Relaxed), self.amb_kill_wait.len(), NPC_KILLS_DROPPED.load(Relaxed), NPC_FORCED_DEATHS.load(Relaxed), ACT_SCENARIOS.load(Relaxed), ACT_ON.load(Relaxed)
                     ));
                     self.cmd.log.push(format!(
-                        "jolts: label={} total={} near_a_car_copy={} near_a_ped_copy={} last=[{}] car_rest_ticks={} jacks_blocked={} traffic_yield_ticks={} moving_ticks={} with_ped_copy_touching={} with_car_copy_near={} other=[{}] no_collide_ticks={}",
-                        a.unwrap_or("-"), JOLTS.load(Relaxed), JOLTS_BY_CAR.load(Relaxed), JOLTS_BY_PED.load(Relaxed), JOLT_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), CAR_REST_TICKS.load(Relaxed), JACKS_BLOCKED.load(Relaxed), AMB_YIELDS.load(Relaxed), MOVE_TICKS.load(Relaxed), MOVE_BY_PED.load(Relaxed), MOVE_BY_CAR.load(Relaxed), MOVE_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), NO_COLLIDE_TICKS.load(Relaxed)
+                        "jolts: label={} total={} near_a_car_copy={} near_a_ped_copy={} last=[{}] car_rest_ticks={} jacks_blocked={} traffic_yield_ticks={} moving_ticks={} with_ped_copy_touching={} with_car_copy_near={} last=[{}] by_kind=[{}] no_collide_ticks={} copies_seen_within_3m={} npcs_scared={} hidden_until_dressed={}",
+                        a.unwrap_or("-"), JOLTS.load(Relaxed), JOLTS_BY_CAR.load(Relaxed), JOLTS_BY_PED.load(Relaxed), JOLT_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), CAR_REST_TICKS.load(Relaxed), JACKS_BLOCKED.load(Relaxed), AMB_YIELDS.load(Relaxed), MOVE_TICKS.load(Relaxed), MOVE_BY_PED.load(Relaxed), MOVE_BY_CAR.load(Relaxed), MOVE_NOTE.lock().map(|n| n.clone()).unwrap_or_default(), MOVE_KINDS.lock().map(|m| m.iter().map(|(k, v)| format!("{k}x{v}")).collect::<Vec<_>>().join(" ")).unwrap_or_default(), NO_COLLIDE_TICKS.load(Relaxed), NO_COLLIDE_NEAR.load(Relaxed), NPC_SCARED.load(Relaxed), HIDDEN_UNDRESSED.load(Relaxed)
                     ));
                     "logged".into()
                 }
