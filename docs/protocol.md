@@ -68,8 +68,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 11 | AmbientOffer | on u8 (0/1), c→s: this client can host ambient sync (B99) |
 | 12 | AmbientHost | id u8, s→c: who hosts ambient sync now, 0 = nobody (B99) |
 | 13 | AmbientOutfit | key u16, count u8 (≤ 64), then count × (item hash u32, variant u32): an ambient ped's outfit, c→s only from the host, s→c to the others (B111, 0.0.50+) |
-
-| 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54) |
+| 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54). The server's `Ambient::kill` (B119) passes it on only for a key it holds as a ped of the current host, `how` 1 or 2, at most 16 per player per second |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 
@@ -133,8 +132,8 @@ flags     u8     bit0 driven (vehicle has a driver), bit1 dead/wrecked, bit2 pol
   of their own position, nearest first, at most 60 (5 messages of 12, about 36 KB/s; 36 before 0.0.52). An entity not reported for 1 s is
   dropped from the relay; receivers treat an entity missing from the relays for ~1 s as gone. A host change
   clears everything (keys are per host).
-- **Parked cars (B117):** entities with the PARKED flag don't count toward the 36: each player also gets up to 24
-  parked cars (nearest first, 2 more messages, ~7 KB/s), and the server keeps a parked car 5 s after its last
+- **Parked cars (B117):** entities with the PARKED flag don't count toward the 60: each player also gets up to 24
+  parked cars (nearest first, 2 more messages, ~14 KB/s at 10 Hz), and the server keeps a parked car 5 s after its last
   report, so the host may send its parked list round-robin (e.g. 12 per message, ~1 Hz each) instead of every scan.
 - **Ped outfits (B111):** the host sends each reported ped's outfit once as a reliable AmbientOutfit (the game
   captures at most 4 per scan into `game::AMBIENT_OUTFITS_OUT`; the session sends up to 8 per tick). The server

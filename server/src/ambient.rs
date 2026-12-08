@@ -8,16 +8,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use revived_net::proto::{ambient_flags, AmbientEntity, AMBIENT_RADIUS_M};
+use revived_net::proto::{ambient_flags, AmbientEntity, AmbientKind, AMBIENT_RADIUS_M};
 
-/// Relay rate to the other players (5 Hz).
+/// Relay rate to the other players (10 Hz since 0.0.52; 5 Hz before).
 pub const RELAY_EVERY_US: u64 = 100_000;
 /// An entity not reported for this long is gone (the receivers drop it when it stops arriving).
 pub const ENTITY_TTL_US: u64 = 1_000_000;
-/// Most entities a player gets per relay (3 messages of 12, ~11 KB/s at 5 Hz).
+/// Most entities a player gets per relay (5 messages of 12, ~36 KB/s at 10 Hz; 36 before 0.0.52).
 pub const MAX_PER_PLAYER: usize = 60;
 /// B117: parked cars (`ambient_flags::PARKED`) a player gets per relay on top of [`MAX_PER_PLAYER`], so they
-/// never push moving traffic out (2 more messages, ~7 KB/s at 5 Hz).
+/// never push moving traffic out (2 more messages, ~14 KB/s at 10 Hz).
 pub const MAX_PARKED_PER_PLAYER: usize = 24;
 /// B117: a parked car lives this long without a report, so the host can send its parked list round-robin at
 /// a low rate instead of every scan.
@@ -31,6 +31,9 @@ pub const MAX_OUTFITS_ON_JOIN: usize = 64;
 /// B118: a stored entity whose sample arrived longer ago than this takes any report, even one stamped older by
 /// the host's clock (a host that restarted under its old id starts its clock again).
 pub const REORDER_WINDOW_US: u64 = 250_000;
+/// B119: most AmbientKill events the server passes on from one player per second (a ped dies once; a burst
+/// from one grenade stays well under this, a looping client doesn't flood the host's reliable queue).
+pub const MAX_KILLS_PER_SEC: u32 = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbientStats {
@@ -49,6 +52,10 @@ pub struct AmbientStats {
     /// B111: ped outfits taken from the host, and dropped ones (not from the host, or ambient off).
     pub outfits_in: u64,
     pub outfits_not_host: u64,
+    /// B119: AmbientKill events passed on to the host, and dropped ones (no host, from the host, unknown or
+    /// non-ped key, bad `how`, over [`MAX_KILLS_PER_SEC`]).
+    pub kills_in: u64,
+    pub kills_dropped: u64,
 }
 
 #[derive(Default)]
@@ -61,6 +68,8 @@ pub struct Ambient {
     /// B111: key -> (order it arrived in, outfit items), for the current host.
     outfits: BTreeMap<u16, (u64, Vec<[u32; 2]>)>,
     outfit_seq: u64,
+    /// B119: per player, (start of the current 1 s window, kills passed on in it).
+    kill_rate: HashMap<u8, (u64, u32)>,
     pub stats: AmbientStats,
 }
 
@@ -83,6 +92,7 @@ impl Ambient {
     /// Player `id` left. Returns the new host if it changed.
     pub fn remove(&mut self, id: u8) -> Option<u8> {
         self.offers.remove(&id);
+        self.kill_rate.remove(&id);
         self.elect()
     }
 
@@ -191,6 +201,29 @@ impl Ambient {
     pub fn outfits_stored(&self) -> usize {
         self.outfits.len()
     }
+
+    /// B119/A110: an AmbientKill from player `from` about the host's ped `key`. Returns the host to pass it to,
+    /// or None to drop it: no host, sent by the host itself, `how` not 1 (died) or 2 (went down), a key the
+    /// server doesn't hold as a ped of the current host (a kill aimed at the previous host's keys after a
+    /// handover, or made up), or more than [`MAX_KILLS_PER_SEC`] from that player.
+    pub fn kill(&mut self, from: u8, key: u16, how: u8, now_us: u64) -> Option<u8> {
+        let ok = self.host != 0
+            && from != 0
+            && from != self.host
+            && matches!(how, 1 | 2)
+            && self.entities.get(&key).is_some_and(|(_, e, _)| e.kind == AmbientKind::Ped);
+        let rate = self.kill_rate.entry(from).or_insert((now_us, 0));
+        if now_us.saturating_sub(rate.0) >= 1_000_000 {
+            *rate = (now_us, 0);
+        }
+        if !ok || rate.1 >= MAX_KILLS_PER_SEC {
+            self.stats.kills_dropped += 1;
+            return None;
+        }
+        rate.1 += 1;
+        self.stats.kills_in += 1;
+        Some(self.host)
+    }
 }
 
 fn is_parked(e: &AmbientEntity) -> bool {
@@ -203,6 +236,46 @@ mod tests {
 
     fn car(key: u16, x: f64) -> AmbientEntity {
         AmbientEntity { key, model: 1, pos: [x, 0.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }
+    }
+
+    fn ped(key: u16, x: f64) -> AmbientEntity {
+        AmbientEntity { kind: AmbientKind::Ped, ..car(key, x) }
+    }
+
+    #[test]
+    fn kills_go_to_the_host_only_for_its_peds() {
+        let mut a = Ambient::default();
+        assert_eq!(a.kill(2, 7, 1, 0), None, "no host yet");
+        a.offer(1, true);
+        a.offer(2, true);
+        a.report(1, &[ped(7, 0.0), car(8, 5.0)], 0, 0);
+        assert_eq!(a.kill(2, 7, 1, 0), Some(1));
+        assert_eq!(a.kill(2, 7, 2, 0), Some(1), "went down");
+        assert_eq!(a.kill(1, 7, 1, 0), None, "the host doesn't tell itself");
+        assert_eq!(a.kill(2, 8, 1, 0), None, "a car isn't killed this way");
+        assert_eq!(a.kill(2, 9, 1, 0), None, "key not held");
+        assert_eq!(a.kill(2, 7, 0, 0), None, "bad how");
+        assert_eq!(a.kill(2, 7, 3, 0), None, "bad how");
+        assert_eq!((a.stats.kills_in, a.stats.kills_dropped), (2, 6));
+        // Handover: the old host's keys mean nothing to the new one.
+        a.remove(1);
+        assert_eq!(a.host(), 2);
+        a.offer(3, true);
+        assert_eq!(a.kill(3, 7, 1, 0), None, "key 7 was the old host's");
+    }
+
+    #[test]
+    fn kills_are_rate_limited_per_player() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        let peds: Vec<_> = (0..40).map(|k| ped(k, 0.0)).collect();
+        a.report(1, &peds, 0, 0);
+        let passed = (0..40).filter(|&k| a.kill(2, k, 1, 500_000).is_some()).count();
+        assert_eq!(passed, MAX_KILLS_PER_SEC as usize);
+        assert!(a.kill(3, 0, 1, 500_000).is_some(), "another player has its own budget");
+        assert!(a.kill(2, 39, 1, 1_600_000).is_some(), "a new second");
+        a.remove(2);
+        assert_eq!(a.kill_rate.len(), 1, "a leaver's budget goes with it");
     }
 
     #[test]
