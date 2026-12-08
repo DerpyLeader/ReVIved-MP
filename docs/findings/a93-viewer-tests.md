@@ -391,6 +391,11 @@ Two real games each time, the hospital road after the host's respawn. Details in
 | c93-39 | 0.0.55 | 310 s | downed state (4) as the flag, forced death for downed NPCs (4 of 4 applied); copies out of cars when the original walks (ped warps 1353 → 82); with the test's repositioning off player 2 still moved 21 m and 17 m in single 10 s spans |
 | c93-40 | 0.0.56 | 300 s | traffic copies hold for the local player: player 2 moved 0.0 m in 21 of 26 spans, largest 6.9 m (the yield counter read 0, so the cause is not proven); player 2 died once after a kill round |
 | c93-41 | 0.0.57 | 310 s | weather: the host's state (types and blend) on game 2 within one 10 s sample, three changes; player 2 0.0-0.1 m in 21 of 26 spans, largest 7.3 m; scenario mimic on by default, 20 started; pending sets 0, 159 vehicles finished |
+| c93-42 | 0.0.58 | 310 s | up to 40 walker copies (was 16): the host had 81-85 peds on foot within 100 m, game 2 held 40-42 copies at 0.6-0.9 m mean; player 2 slid 8-11 m in four 10 s spans with no jolt counted |
+| c93-43 | 0.0.59 | 310 s | 40-51 copies; player 2 moved 1.8, 1.3 and 3.1 m in three spans, 0.0-0.1 m in the other 23. The per-tick count: 94 ticks moving, a ped copy within 1.3 m in 11, a car copy within 3.5 m in 18, neither in 65. The no-collision call never ran (`no_collide_ticks=0`: the native was not found in the running game's index), so the calmer run is not explained by it |
+
+Open after these runs: what moves a standing player (not proven), parked cars differing between screens (the
+tester, 22:05; last measured 52 of 60 within 90 m in c93-30, not re-measured since), clothing (below).
 
 Clothing through these runs: copies wear 65-90 % of the original's items at any moment, 0-8 of 10 complete
 (item-by-item streaming; see task A115 for the preset route).
