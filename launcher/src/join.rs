@@ -215,10 +215,10 @@ pub fn plan(req: &JoinRequest) -> Result<(Plan, Vec<Problem>), Vec<Problem>> {
     let (host, port) = addr.unwrap();
     let dll = dll.unwrap();
     let dll_name = dll.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let mut steps = vec![format!("Put {dll_name} in Larp\\mods (other ReVIved DLLs move to mods-off)")];
+    let mut steps = vec![format!("Put {dll_name} in Larp\\mods (older ReVIved DLLs go to mods-off)")];
     match &req.save {
         Some(s) => steps.push(format!(
-            "Start from the save in {} (your current save is moved to Larp\\save-backups first)",
+            "Start from the save \"{}\" (larp's current save is backed up first)",
             s.file_name().unwrap_or_default().to_string_lossy()
         )),
         None => steps.push("Keep the save larp has now".into()),

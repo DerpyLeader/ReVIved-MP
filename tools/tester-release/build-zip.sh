@@ -14,6 +14,9 @@ cp tools/tester-release/locations.tsv "$dir/presets/"
 for f in Host-Server.cmd Host-Server.ps1 Join-Larp.cmd Join-Larp.ps1 START-HERE.md TESTS.md; do
   sed "s/0\.0\.55/$ver/g" "tools/tester-release/$f" > "$dir/$f"
 done
-(cd "$dir" && sha256sum mods/*.dll server/*.exe presets/* *.cmd *.ps1 *.md > SHA256SUMS.txt)
+# The ReVIved Launcher (A120), when built: cargo build --release --target x86_64-pc-windows-gnu --manifest-path launcher/Cargo.toml
+launcher=launcher/target/x86_64-pc-windows-gnu/release/revived-launcher.exe
+if [ -f "$launcher" ]; then cp "$launcher" "$dir/ReVIved-Launcher.exe"; else echo "note: no launcher build, zip without it" >&2; fi
+(cd "$dir" && sha256sum mods/*.dll server/*.exe presets/* *.cmd *.ps1 *.md $(ls *.exe 2>/dev/null) > SHA256SUMS.txt)
 (cd "$out" && rm -f "ReVIved-$ver-Multiplayer-Windows.zip" && zip -qr "ReVIved-$ver-Multiplayer-Windows.zip" "ReVIved-$ver")
 sha256sum "$out/ReVIved-$ver-Multiplayer-Windows.zip"
