@@ -54,6 +54,8 @@ pub enum ToNet {
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110: our copy of the host's ambient ped `key` died here (from game::AMBIENT_KILLS_OUT).
     AmbientKill { key: u16, how: u8 },
+    /// A114: a vehicle's parts changed: key 0 = the car we sit in, else our ambient vehicle `key` (host).
+    VehicleStatus { key: u16, bits: [u8; 4] },
     /// A113: the title's weather here (every 5 s; the server uses the authority's).
     WorldWeather { prev: u32, next: u32, blend: f32 },
 }
@@ -341,6 +343,15 @@ impl Session {
                 }
                 None
             }
+            FromNet::Event(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows }) => {
+                // A114: for the game side to apply to that player's car or to the host's vehicle copy.
+                if let Ok(mut q) = crate::game::VEHICLE_STATUS_IN.lock() {
+                    if q.len() < 256 {
+                        q.push((id, key, [doors_open, doors_broken, tyres, windows]));
+                    }
+                }
+                None
+            }
             FromNet::Event(Event::WorldWeather { prev, next, blend }) => {
                 // A113: the authority's weather, for the game side to set.
                 if let Ok(mut w) = crate::game::WEATHER_IN.lock() {
@@ -441,6 +452,15 @@ impl Session {
     pub fn tick<G: GameApi>(&mut self, game: &mut G, now_us: u64) -> Vec<ToNet> {
         let mut out = Vec::new();
         self.ambient_tick(game, now_us, &mut out);
+        // A114: vehicle part changes the game side found (a few per tick).
+        if self.phase == Phase::Joined {
+            if let Ok(mut q) = crate::game::VEHICLE_STATUS_OUT.lock() {
+                let n = q.len().min(6);
+                for (key, bits) in q.drain(..n) {
+                    out.push(ToNet::VehicleStatus { key, bits });
+                }
+            }
+        }
         // A113: our weather to the server every 5 s (it relays the authority's only).
         if self.phase == Phase::Joined && self.weather_sent_us.is_none_or(|t| now_us.saturating_sub(t) >= 5_000_000) {
             if let Some((prev, next, blend)) = crate::game::LOCAL_WEATHER.lock().ok().and_then(|w| *w) {

@@ -9,7 +9,7 @@ as this file. Client and server refuse a different `PROTO`.
 revived-server): once the server is at least that version it refuses older clients with WrongVersion and
 a "please update" text, instead of a silent `PROTO` mismatch. A `PROTO` bump is only for a change the
 floor can't cover, and needs a human's OK (CLAUDE.md). Floors so far: 0.0.33 (Outfit), 0.0.35 (shooter id in
-Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113). A floor only protects a new server from old clients: run the
+Shot and Hit), 0.0.47 (vehicle colours, B102; Ambient message and events, B99), 0.0.50 (aim direction, B117), 0.0.54 (AmbientKill with `how` and the ped activity slots, A109/A110), 0.0.57 (WorldWeather, A113), 0.0.61 (VehicleStatus, A114). A floor only protects a new server from old clients: run the
 server from the same release as the clients.
 
 ## Packet
@@ -75,6 +75,7 @@ duplicates and delivers events in `rseq` order. Any message kind can carry a rel
 | 14 | AmbientKill | key u16, how u8 (1 died, 2 went down: knocked out / incapacitated): what happened to a player's copy of the ambient host's ped `key` on their screen; c→s from anyone but the host, s→c to the host only, whose game kills the ped or knocks it out and then reports that state to everyone (A110, 0.0.52+; `how` from 0.0.54) |
 | 15 | WorldWeather | prev u32, next u32, blend f32 (0..1): the two weather types the title blends and how far. c→s from every client every 5 s; the server relays the weather authority's (the ambient host, else the lowest player id) to the others and sends the last one to joiners (A113, 0.0.57+) |
 >>>>>>> Stashed changes
+| 16 | VehicleStatus | id u8, key u16, doors_open u8, doors_broken u8, tyres u8, windows u8 (bit = door, wheel or window index): a vehicle's parts, sent when they change and again every 15 s while not all zero. key 0 = the car the sender sits in (the server fills id and relays to the others); key != 0 = the ambient host's vehicle `key` (from the host only, relayed with id 0) (A114, 0.0.61+) |
 
 Ids in Chat, Outfit, Shot and Hit are the sender's: clients send 0, the server fills them in.
 

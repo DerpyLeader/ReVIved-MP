@@ -11,7 +11,7 @@ pub mod record;
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
 /// 0.0.47: vehicle colours in PlayerState, B102; 0.0.50: aim direction in PlayerState, B117). Applies once the
 /// server itself is at least this version.
-pub const MIN_PATCH_0_0: u16 = 57;
+pub const MIN_PATCH_0_0: u16 = 61;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
@@ -203,6 +203,15 @@ impl Server {
                 Event::AmbientOutfit { key, items } if self.cfg.ambient => {
                     if self.ambient.outfit(id, key, &items) {
                         self.broadcast(Event::AmbientOutfit { key, items }, Some(id));
+                    }
+                }
+                // A114: a vehicle's parts. A player's own car (key 0) goes to everyone else under their id;
+                // an ambient vehicle (key != 0) only from the ambient host, under id 0.
+                Event::VehicleStatus { key, doors_open, doors_broken, tyres, windows, .. } => {
+                    if key == 0 {
+                        self.broadcast(Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows }, Some(id));
+                    } else if self.cfg.ambient && self.ambient.host() == id {
+                        self.broadcast(Event::VehicleStatus { id: 0, key, doors_open, doors_broken, tyres, windows }, Some(id));
                     }
                 }
                 // A113: the weather. Every client reports its own; only the authority's counts (the ambient

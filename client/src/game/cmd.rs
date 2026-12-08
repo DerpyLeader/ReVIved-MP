@@ -448,6 +448,53 @@ impl World {
                     ));
                     "logged".into()
                 }
+                "door" => {
+                    // door open|shut|break N [near]: a door of the car we sit in, or (near) of the nearest
+                    // vehicle within 20 m that no player is in (A114 test).
+                    let idx = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                    let me = engine::position(local);
+                    let car = if c == Some("near") {
+                        let used: Vec<usize> = engine::Pool::Peds.live().into_iter().filter_map(|p| engine::ped_vehicle(p)).collect();
+                        engine::Pool::Vehicles.live().into_iter().filter(|v| !used.contains(v)).map(|v| (engine::position(v).distance(me), v)).filter(|(d, _)| *d < 20.0).min_by(|x, y| x.0.total_cmp(&y.0)).map(|(_, v)| v)
+                    } else {
+                        engine::ped_vehicle(local)
+                    };
+                    match (car, VehNatives::get(self)) {
+                        (Some(car), Some(n)) => {
+                            let have = n.read(car);
+                            let mut want = have;
+                            match a {
+                                Some("open") => want[0] |= 1 << idx,
+                                Some("shut") => want[0] &= !(1 << idx),
+                                Some("break") => want[1] |= 1 << idx,
+                                _ => {}
+                            }
+                            n.apply(car, have, want);
+                            format!("vehicle #{:04x} {:08x} parts {have:02x?} -> {want:02x?}", engine::entity_id(car) & 0xffff, engine::model_of(car) as u32)
+                        }
+                        _ => "no vehicle, or a native is missing".into(),
+                    }
+                }
+                "vstat" => {
+                    // vstat LABEL: the part states of the car we sit in, of other players' cars and of the
+                    // 8 nearest other vehicles, as this game has them (A114).
+                    let me = engine::position(local);
+                    let line = match VehNatives::get(self) {
+                        Some(n) => {
+                            let mine = engine::ped_vehicle(local);
+                            let mut v: Vec<(f32, String)> = engine::Pool::Vehicles.live().into_iter().map(|car| {
+                                let d = engine::position(car).distance(me);
+                                let kind = if Some(car) == mine { "mine".to_string() } else if let Some((id, _)) = self.cars.iter().find(|(_, k)| k.ptr == car) { format!("player{id}") } else if let Some((k, _)) = self.amb_cars.iter().chain(self.amb_parked.iter()).find(|(_, k)| k.0.ptr == car) { format!("copy#{k:04x}") } else { format!("world#{:04x}", engine::entity_id(car) & 0xffff) };
+                                (d, format!("{kind}@{d:.0}m={:02x?}", n.read(car)))
+                            }).filter(|(d, _)| *d < 60.0).collect();
+                            v.sort_by(|x, y| x.0.total_cmp(&y.0));
+                            v.into_iter().take(9).map(|x| x.1).collect::<Vec<_>>().join(" ")
+                        }
+                        None => "a native is missing".into(),
+                    };
+                    self.cmd.log.push(format!("vstat: label={} sent={} applied={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed)));
+                    "logged".into()
+                }
                 "weather" => {
                     // weather blend X | weather next HEX: change the local weather state (A113 test: on the
                     // authority, the others must follow).

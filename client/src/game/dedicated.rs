@@ -621,6 +621,13 @@ struct World {
     amb_ped_scn: BTreeMap<u16, u32>,
     /// A110: copies whose death here was reported to the host.
     amb_ped_kill_sent: BTreeSet<u16>,
+    /// A114: vehicle part states: when last run, the host's round-robin place, what we sent (by key; 0 = the
+    /// car we sit in), what others want (player id or 0, key), and what each of our copies has had applied.
+    veh_status_at: Option<Instant>,
+    veh_status_cursor: usize,
+    veh_status_sent: BTreeMap<u16, ([u8; 4], Instant)>,
+    veh_status_want: BTreeMap<(u8, u16), [u8; 4]>,
+    veh_status_have: BTreeMap<usize, [u8; 4]>,
     /// A116: shots played this tick (body, where), and the NPCs sent running (entity id, when).
     scares: Vec<(usize, Vec3)>,
     scared: BTreeMap<u32, Instant>,
@@ -1077,6 +1084,7 @@ impl World {
             }
             self.weather_sync();
             self.scare_npcs(local);
+            self.veh_status_tick(local);
             // A111: is the local player thrown about? On foot, a jump of more than 1.5 m between two ticks or
             // a speed no walker has (over 9 m/s flat, over 6 m/s up) counts as a jolt, with what was nearest.
             if !dead && unsafe { engine::ped_vehicle(local) }.is_none() {
@@ -2793,6 +2801,87 @@ impl World {
         }
     }
 
+    /// A114: vehicle parts. Four times a second: (1) the car the local player sits in is read (doors fully
+    /// open, doors broken off, tyres burst, windows gone) and sent when it changed, and every 15 s while not
+    /// all zero; (2) as world host, the ambient vehicles of the last report are read, 12 per pass, the same
+    /// way; (3) states received are applied to that player's car copy or to our copy of the host's vehicle,
+    /// part by part, only where they differ from what we last applied. `REVIVED_VEH_STATUS=0` turns it off.
+    fn veh_status_tick(&mut self, local: usize) {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("REVIVED_VEH_STATUS").map_or(true, |v| v != "0")) {
+            return;
+        }
+        if self.veh_status_at.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        self.veh_status_at = Some(Instant::now());
+        let Some(n) = VehNatives::get(self) else { return };
+        // (1) and (2): what to read.
+        let mut read: Vec<(u16, usize)> = Vec::new();
+        if let Some(car) = unsafe { engine::ped_vehicle(local) } {
+            read.push((0, car));
+        }
+        if AMBIENT_HOST.load(Relaxed) & 0x100 != 0 {
+            let keys: Vec<u16> = self.amb_last_keys.iter().filter(|(kind, _)| *kind == revived_proto::AmbientKind::Vehicle as u8).map(|(_, k)| *k).collect();
+            if !keys.is_empty() {
+                let by_key: BTreeMap<u16, usize> = engine::Pool::Vehicles.live().into_iter().map(|c| ((unsafe { engine::entity_id(c) } & 0xffff) as u16, c)).collect();
+                for i in 0..12.min(keys.len()) {
+                    let k = keys[(self.veh_status_cursor + i) % keys.len()];
+                    if let (true, Some(c)) = (k != 0, by_key.get(&k)) {
+                        read.push((k, *c));
+                    }
+                }
+                self.veh_status_cursor = (self.veh_status_cursor + 12) % keys.len();
+            }
+        }
+        for (key, car) in read {
+            let bits = unsafe { n.read(car) };
+            let last = self.veh_status_sent.get(&key).copied();
+            let changed = last.map_or(bits != [0; 4], |(b, _)| b != bits);
+            let resend = bits != [0; 4] && last.is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(15));
+            if changed || resend {
+                self.veh_status_sent.insert(key, (bits, Instant::now()));
+                if let Ok(mut q) = super::VEHICLE_STATUS_OUT.lock() {
+                    if q.len() < 64 {
+                        q.push((key, bits));
+                        VEH_STATUS_SENT.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
+        // Leaving a car: the next one starts from "nothing sent".
+        if unsafe { engine::ped_vehicle(local) }.is_none() {
+            self.veh_status_sent.remove(&0);
+        }
+        // (3) apply.
+        let incoming: Vec<(u8, u16, [u8; 4])> = super::VEHICLE_STATUS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for (id, key, bits) in incoming {
+            self.veh_status_want.insert((id, key), bits);
+        }
+        let live: Vec<usize> = engine::Pool::Vehicles.live();
+        self.veh_status_have.retain(|c, _| live.contains(c));
+        let wants: Vec<((u8, u16), [u8; 4])> = self.veh_status_want.iter().map(|(k, v)| (*k, *v)).collect();
+        for ((id, key), bits) in wants {
+            let car = if id != 0 {
+                self.cars.get(&id).filter(|c| c.live() && c.settled.is_some()).map(|c| c.ptr)
+            } else {
+                self.amb_cars.get(&key).or_else(|| self.amb_parked.get(&key)).filter(|(c, _, _)| c.live() && (c.settled.is_some() || c.adopted)).map(|(c, _, _)| c.ptr)
+            };
+            let Some(car) = car else { continue };
+            let have = self.veh_status_have.get(&car).copied().unwrap_or([0; 4]);
+            if have != bits {
+                unsafe { n.apply(car, have, bits) };
+                self.veh_status_have.insert(car, bits);
+                VEH_STATUS_APPLIED.fetch_add(1, Relaxed);
+            }
+        }
+        // Wants for vehicles that are gone do not pile up.
+        if self.veh_status_want.len() > 300 {
+            let (cars, amb, parked) = (&self.cars, &self.amb_cars, &self.amb_parked);
+            self.veh_status_want.retain(|(id, key), _| if *id != 0 { cars.contains_key(id) } else { amb.contains_key(key) || parked.contains_key(key) });
+        }
+    }
+
     /// A116 (world host only): NPCs do not react to another player's gunfire, because on this game that
     /// player is a ped we made and its shots are ownerless bullets; the title's AI gets none of the events
     /// its own player raises. So the NPCs on foot within 30 m of a shot we played are given the title's
@@ -4303,6 +4392,80 @@ const N_GET_SEAT_PED_IS_TRYING_TO_ENTER: u64 = 0x29BE_432D_90B3_7A53;
 const N_GET_SEAT_PED_IS_USING: u64 = 0xDDD5_FF1A_B189_34A8;
 const N_IS_VEHICLE_SEAT_FREE: u64 = 0x355B_131B_1FAD_3E4E;
 const N_TASK_ENTER_VEHICLE: u64 = 0xB92F_6357_3DF1_AF55;
+
+/// A114: the title's vehicle part queries and setters (handlers read from 1.0.2.1; the door and tyre ones
+/// look the part's component up and return on a miss).
+#[derive(Clone, Copy)]
+pub(super) struct VehNatives {
+    door_open: usize,
+    door_broken: usize,
+    set_open: usize,
+    set_shut: usize,
+    set_broken: usize,
+    tyre_burst: usize,
+    set_tyre: usize,
+    window_ok: usize,
+    window_remove: usize,
+}
+impl VehNatives {
+    fn get(w: &mut World) -> Option<Self> {
+        Some(Self {
+            door_open: w.native(0xC385_6EF8_851E_6EEB)?,
+            door_broken: w.native(0xFD52_CBFD_1686_44A9)?,
+            set_open: w.native(0x5B98_DBED_AAF3_1C6D)?,
+            set_shut: w.native(0xE02F_15F6_95C3_DB46)?,
+            set_broken: w.native(0x5E39_287F_6999_30DF)?,
+            tyre_burst: w.native(0x0522_993D_5719_2214)?,
+            set_tyre: w.native(0x7EBE_F0D1_E7E8_8C8D)?,
+            window_ok: w.native(0xC1FA_4ED3_F186_EF59)?,
+            window_remove: w.native(0xEA0D_220E_8BA0_EA5D)?,
+        })
+    }
+    /// [doors fully open, doors broken off, tyres burst, windows gone]; bit = door / wheel / window index.
+    pub(super) unsafe fn read(&self, car: usize) -> [u8; 4] {
+        let h = Handle(engine::script_handle(car));
+        let mut b = [0u8; 4];
+        for i in 0..6 {
+            if cmd::invoke(self.door_open, Args::new().handle(h).i32(i), 1).bool() {
+                b[0] |= 1 << i;
+            }
+            if cmd::invoke(self.door_broken, Args::new().handle(h).i32(i), 1).bool() {
+                b[1] |= 1 << i;
+            }
+            if cmd::invoke(self.tyre_burst, Args::new().handle(h).i32(i).bool(false), 1).bool() {
+                b[2] |= 1 << i;
+            }
+            if !cmd::invoke(self.window_ok, Args::new().handle(h).i32(i), 1).bool() {
+                b[3] |= 1 << i;
+            }
+        }
+        b
+    }
+    /// Applies the parts that differ between `have` and `want`.
+    pub(super) unsafe fn apply(&self, car: usize, have: [u8; 4], want: [u8; 4]) {
+        let h = Handle(engine::script_handle(car));
+        for i in 0..6 {
+            let bit = 1u8 << i;
+            if want[1] & bit != 0 && have[1] & bit == 0 {
+                cmd::invoke(self.set_broken, Args::new().handle(h).i32(i as i32).bool(true), 0);
+            } else if (want[0] ^ have[0]) & bit != 0 && want[1] & bit == 0 {
+                if want[0] & bit != 0 {
+                    cmd::invoke(self.set_open, Args::new().handle(h).i32(i as i32).bool(false).bool(false), 0);
+                } else {
+                    cmd::invoke(self.set_shut, Args::new().handle(h).i32(i as i32).bool(false), 0);
+                }
+            }
+            if want[2] & bit != 0 && have[2] & bit == 0 {
+                cmd::invoke(self.set_tyre, Args::new().handle(h).i32(i as i32).bool(false).f32(1000.0), 0);
+            }
+            if want[3] & bit != 0 && have[3] & bit == 0 {
+                cmd::invoke(self.window_remove, Args::new().handle(h).i32(i as i32), 0);
+            }
+        }
+    }
+}
+pub(super) static VEH_STATUS_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static VEH_STATUS_APPLIED: AtomicU64 = AtomicU64::new(0);
 
 /// A ped's task list, read from the title (1.0.2.1): the title's GET_IS_TASK_ACTIVE (fn 0x44BEC30) looks
 /// the ped's component 0x46 up by entity id (fn 0x4DA10F0) and searches the task summary at component

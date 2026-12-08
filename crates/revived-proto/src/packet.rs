@@ -224,6 +224,11 @@ pub enum Event {
     AmbientOutfit { key: u16, items: Vec<[u32; 2]> },
     /// A110, both ways: a player's copy of the ambient host's ped `key` died on their screen. c→s from
     /// anyone but the host; s→c to the host only, whose game kills its ped (and then reports it dead to all).
+    /// A114, both ways: the state of a vehicle's parts, sent when it changes. `key` 0: the car the sender
+    /// sits in (the server fills `id` with the sender and relays it); `key` != 0: the ambient host's vehicle
+    /// `key` (c→s from the host only, relayed with `id` 0). Bits: doors fully open, doors broken off, tyres
+    /// burst, windows gone (door/wheel/window index = bit number).
+    VehicleStatus { id: u8, key: u16, doors_open: u8, doors_broken: u8, tyres: u8, windows: u8 },
     /// A113, both ways: the weather as the title holds it (the two weather types it blends and how far,
     /// 0..1). c→s from every client every few seconds; the server relays the weather authority's (the
     /// ambient host, else the lowest player id) to the others and gives the last one to joiners.
@@ -272,6 +277,7 @@ impl Event {
             Event::AmbientOutfit { .. } => 13,
             Event::AmbientKill { .. } => 14,
             Event::WorldWeather { .. } => 15,
+            Event::VehicleStatus { .. } => 16,
         }
     }
 
@@ -322,6 +328,14 @@ impl Event {
                 w.u32(*next);
                 w.f32(*blend);
             }
+            Event::VehicleStatus { id, key, doors_open, doors_broken, tyres, windows } => {
+                w.u8(*id);
+                w.u16(*key);
+                w.u8(*doors_open);
+                w.u8(*doors_broken);
+                w.u8(*tyres);
+                w.u8(*windows);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -344,6 +358,7 @@ impl Event {
             13 => Event::AmbientOutfit { key: r.u16()?, items: decode_items(r)? },
             14 => Event::AmbientKill { key: r.u16()?, how: r.u8()? },
             15 => Event::WorldWeather { prev: r.u32()?, next: r.u32()?, blend: r.f32()? },
+            16 => Event::VehicleStatus { id: r.u8()?, key: r.u16()?, doors_open: r.u8()?, doors_broken: r.u8()?, tyres: r.u8()?, windows: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -510,6 +525,7 @@ mod tests {
             Event::AmbientOutfit { key: 0xBEEF, items: vec![[1, 2], [3, 4], [5, 6]] },
             Event::AmbientKill { key: 0xBEEF, how: 2 },
             Event::WorldWeather { prev: 0xAAAA_0001, next: 0xBBBB_0002, blend: 0.25 },
+            Event::VehicleStatus { id: 3, key: 0x1234, doors_open: 0b101, doors_broken: 1, tyres: 2, windows: 0x80 },
             Event::EnterVehicle { seat: 0 },
             Event::ExitVehicle,
             Event::Shot { id: 4, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], weapon: 77 },
