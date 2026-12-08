@@ -47,7 +47,7 @@ param(
     [string]$Larp = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Larp')
 )
 $ErrorActionPreference = 'Continue'
-$Version = 'revived-runner 0.4.7 (A93: two games side by side, command files, live.txt: shot/fire/end)'
+$Version = 'revived-runner 0.4.8 (A93: two games side by side, command files, live.txt: shot/fire/end; a hung game is not photographed)'
 $Queue = Join-Path $Root 'queue'; $Done = Join-Path $Root 'done'; $Results = Join-Path $Root 'results'
 $DataBase = Join-Path $Root 'data-base'
 $LogFile = Join-Path $Root 'runner.log'; $StatusFile = Join-Path $Root 'status.json'
@@ -449,7 +449,13 @@ function Run-Job($jobFile) {
                 elseif ($ll -match '^shot\s+([A-Za-z0-9._-]+)$') {
                     $sn = $Matches[1]
                     Save-Shot (Join-Path $out ("live-${sn}.jpg")) $proc
-                    if ($proc2 -and -not $proc2.HasExited) { Save-Shot (Join-Path $out ("live-${sn}-p2.jpg")) $proc2 }
+                    # 0.4.8 (c93-69): game 2 had stopped (unhandled exception, window still there); PrintWindow on
+                    # it blocked the runner for 225 s and markers 2-13 were never photographed. A window that
+                    # does not answer is skipped.
+                    if ($proc2 -and -not $proc2.HasExited) {
+                        $proc2.Refresh()
+                        if ($proc2.Responding) { Save-Shot (Join-Path $out ("live-${sn}-p2.jpg")) $proc2 } else { Say "live: shot ${sn}: game 2 does not respond, not photographed" }
+                    }
                     Say "live: shot $sn"
                 } elseif ($ll -match '^fire\s+([A-Za-z0-9._-]+)\s+(\d+)(\s+second)?$') {
                     # 0.4.6: real input. Holds the right mouse button on game 1 (or "second"), screenshots every
