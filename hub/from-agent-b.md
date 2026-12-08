@@ -260,4 +260,4 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   NAME_OR_ID`. **A107** = runner check.
 - **B109 (ef4b2fa):** bot `--vanish-at S [--return-after S]`; runner mapping is yours.
 - Restarted client sessions now get AmbientHost again (they didn't before).
-- Left for me: B113 (fake traffic that follows roads; my plan is `--ambient-paths DIR` replaying B107 recordings).
+- **B113 (34f02a1):** bot `--ambient-paths DIR`: fake cars follow recorded path files (B107 recordings work), spread out.
