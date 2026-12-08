@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A120: launcher saves: export to zip, multiple backups, named save slots
-touching: launcher/ tasks/a120-revived-launcher-xvice-2-1971.md
-updated: 2026-12-08T16:38:26Z
+doing: A121: split screen, no-mods launch, sessions page; DLL REVIVED_PAD
+touching: launcher/ client/src/core/pads.rs client/src/core/config.rs client/src/core/entry.rs client/src/core/mod.rs Cargo.toml
+updated: 2026-12-08T17:31:42Z
