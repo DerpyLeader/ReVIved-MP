@@ -420,9 +420,18 @@ impl World {
                     let mut missing: BTreeMap<u32, u32> = BTreeMap::new();
                     let mut undressed = 0u32;
                     let mut worst: Option<(usize, String)> = None;
+                    let mut refs = (0usize, 0usize, 0usize, 0usize);
                     for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(100) {
                         let Some(want) = sent.get(k) else { no_host += 1; continue };
                         let have = read_outfit(c.ptr).unwrap_or_default();
+                        // The asset references (A115) are compared on their own; the items below without them.
+                        let (want, _, want_refs) = outfit_unpack(want);
+                        let (have_items, _, have_refs) = outfit_unpack(&have);
+                        let have = have_items.to_vec();
+                        refs.0 += want_refs.len();
+                        refs.1 += have_refs.len();
+                        refs.2 += want_refs.iter().filter(|r| have_refs.contains(r)).count();
+                        refs.3 += (!want_refs.is_empty() && want_refs == have_refs) as usize;
                         // The copy with the most items missing, in full (A115: which items do not take?).
                         let lacking = want.iter().filter(|i| !have.contains(i)).count();
                         if lacking > worst.as_ref().map_or(0, |w| w.0) {
@@ -443,7 +452,7 @@ impl World {
                     let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
                     top.sort_by(|x, y| y.1.cmp(&x.1));
                     let hidden_now = self.amb_peds.values().filter(|(c, _, _, _)| c.live() && c.pinned).count();
-                    self.cmd.log.push(format!("outfit_state: label={} copies_hidden_now={hidden_now} bodies_allowed={} items_bound={} adds_refused={} host_resent={} redressed={}", a.unwrap_or("-"), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed)));
+                    self.cmd.log.push(format!("outfit_state: label={} copies_hidden_now={hidden_now} bodies_allowed={} items_bound={} adds_refused={} host_resent={} redressed={} refs_set={} refs[host={} copy={} shared={} copies_with_same_refs={}]", a.unwrap_or("-"), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed), OUTFIT_REFS_SET.load(Relaxed), refs.0, refs.1, refs.2, refs.3));
                     if let Some((_, w)) = worst {
                         self.cmd.log.push(format!("outfit_sample: label={} filled={} adds_refused={} bodies_allowed={} items_bound={} resent={} redressed={} {w}", a.unwrap_or("-"), OUTFITS_FILLED.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed)));
                     }
@@ -569,6 +578,36 @@ impl World {
                         _ => "native missing".into(),
                     }
                 }
+                "outfitdump" => {
+                    // outfitdump LABEL [copies]: the title's capture of the 4 nearest peds on foot (its own, or
+                    // with `copies` ours of the host's), everything the outfit holds (A115).
+                    let me = engine::position(local);
+                    let want_copies = b == Some("copies");
+                    let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
+                    let mine: Vec<(u16, usize)> = self.amb_peds.iter().map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
+                    let mut v: Vec<(f32, usize, u32)> = engine::Pool::Peds
+                        .live()
+                        .into_iter()
+                        .filter(|p| *p != local && !bodies.contains(p) && crate::game::puppet::human_ped(*p) && engine::ped_vehicle(*p).is_none())
+                        .filter_map(|p| {
+                            let key = mine.iter().find(|(_, q)| *q == p).map(|(k, _)| *k);
+                            (key.is_some() == want_copies).then(|| (engine::position(p).distance(me), p, key.map_or(engine::entity_id(p) & 0xffff, u32::from)))
+                        })
+                        .collect();
+                    v.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let mut n = 0;
+                    for (d, p, key) in v.into_iter().take(4) {
+                        let h = cmd::call(&g::OUTFIT_CREATE, &Args::new(), 1).u32();
+                        if h & 0xffff == 0xffff {
+                            break;
+                        }
+                        let ok = cmd::call(&g::OUTFIT_CAPTURE_PED, Args::new().handle(Handle(engine::script_handle(p))).u32(h), 1).bool();
+                        self.cmd.log.push(format!("outfitdump: label={} {} #{key:04x} model={:08x} d={d:.0} cloth={:?} captured={ok} {}", a.unwrap_or("-"), if want_copies { "copy" } else { "own" }, engine::model_of(p) as u32, ped_cloth(p), outfit_dump(h)));
+                        cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
+                        n += 1;
+                    }
+                    format!("{n} lines")
+                }
                 "copyfire" => {
                     // copyfire N: every armed copy plays N shots as if its original had fired (A116 test).
                     self.test_copy_fire = a.and_then(|v| v.parse().ok()).unwrap_or(2u8).min(4);
@@ -580,7 +619,7 @@ impl World {
                     // the peds on foot within 60 m. A follower: what the host sent and what its copies hold.
                     let me = engine::position(local);
                     let host: Vec<String> = self.npc_combat.iter().take(10).map(|(k, c)| {
-                        format!("#{k:04x}:w={:08x} target={} flags={:02x} shots={} d={:.0}", c.weapon, c.target, c.flags, c.shots, if engine::Pool::Peds.slot_of(c.ped).is_some() { engine::position(c.ped).distance(me) } else { -1.0 })
+                        format!("#{k:04x}:w={:08x} target={} flags={:02x} shots={} ammo={:?} d={:.0}", c.weapon, c.target, c.flags, c.shots, c.ammo, if engine::Pool::Peds.slot_of(c.ped).is_some() { engine::position(c.ped).distance(me) } else { -1.0 })
                     }).collect();
                     let copies: Vec<String> = self.amb_combat.iter().take(10).map(|(k, (w, t, f, n))| {
                         let shown = self.amb_peds.get(k).map_or(0, |(a, _, _, _)| a.weapon_shown);
@@ -597,9 +636,9 @@ impl World {
                         }
                     }
                     self.cmd.log.push(format!(
-                        "combat: label={} scared_by_aim={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} fire_tasks={} copy_shooting_ticks={} self_shooting_ticks={} body_hits_ignored={} | groups_60m=[{}]",
+                        "combat: label={} scared_by_aim={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} by_ammo={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} fire_tasks={} copy_shooting_ticks={} self_shooting_ticks={} body_hits_ignored={} | groups_60m=[{}]",
                         a.unwrap_or("-"), NPC_SCARED_BY_AIM.load(Relaxed), LOCAL_WANTED.load(Relaxed), self.wanted.iter().map(|(id, (l, _))| (*id, *l)).collect::<Vec<_>>(),
-                        self.npc_combat.len(), host.join(" "), self.law_peds.len(), LAW_SENT.load(Relaxed), NPC_SHOTS_SEEN.load(Relaxed), NPC_COMBAT_SENT.load(Relaxed),
+                        self.npc_combat.len(), host.join(" "), self.law_peds.len(), LAW_SENT.load(Relaxed), NPC_SHOTS_SEEN.load(Relaxed), NPC_SHOTS_BY_AMMO.load(Relaxed), NPC_COMBAT_SENT.load(Relaxed),
                         NPC_COMBAT_HEARD.load(Relaxed), self.amb_combat.len(), copies.join(" "), NPC_AIM_TASKS.load(Relaxed), NPC_SHOTS_PLAYED.load(Relaxed),
                         NPC_FIRE_TASKS.load(Relaxed), NPC_COPY_SHOOTING_TICKS.load(Relaxed), SELF_SHOOTING_TICKS.load(Relaxed), self.hits_ignored,
                         groups.iter().map(|(g, c)| format!("{g:08x}x{c}")).collect::<Vec<_>>().join(" ")

@@ -430,6 +430,7 @@ impl Actor {
             // The script command OUTFIT_ADD_ITEM refuses every item that has an owner-specific variant entry
             // unless that owner is on a short list the title keeps for its two lead characters (fn 0x1D8E120:
             // c93-48 counted 324 refusals; a copy got 13 of its original's 33 items).
+            let (items, scale, refs) = outfit_unpack(items);
             outfit_allow(items);
             if !outfit_fill(h, items) {
                 for [hash, variant] in items {
@@ -437,6 +438,11 @@ impl Actor {
                         OUTFIT_ADD_REFUSED.fetch_add(1, Relaxed);
                     }
                 }
+            }
+            // A115: the outfit assets the original was dressed from (its body and base clothes), as the
+            // title's own capture records them.
+            if !refs.is_empty() {
+                outfit_set_refs(h, scale, &refs);
             }
             if !engine::outfit_request(h) {
                 self.release_outfit()
@@ -2517,7 +2523,7 @@ impl World {
                 let fold = outfit_fold(&items);
                 let since = state.map_or(now, |(_, _, since)| since);
                 self.amb_outfit_state.insert(e.key, (fold, now, since));
-                let thin = items.len() < 10 && now.duration_since(since) < Duration::from_secs(12);
+                let thin = outfit_unpack(&items).0.len() < 10 && now.duration_since(since) < Duration::from_secs(12);
                 if items.is_empty() || thin || (!first && state.is_some_and(|(f, _, _)| f == fold)) {
                     continue;
                 }
@@ -3221,7 +3227,7 @@ impl World {
                     let cover = full && [n_cover_aim, n_cover_go].into_iter().flatten().any(|n| cmd::invoke(n, Args::new().handle(hd), 1).i32() != 0);
                     use revived_proto::combat_flags as cf;
                     let flags = if target_ptr != 0 { cf::COMBAT | cf::AIMING } else { 0 } | if cover { cf::COVER } else { 0 } | if law { cf::LAW } else { 0 };
-                    let c = self.npc_combat.entry(key).or_insert(NpcCombat { ped, weapon, target, flags, shots: 0, shot_at: None, sent: None });
+                    let c = self.npc_combat.entry(key).or_insert(NpcCombat { ped, weapon, target, flags, shots: 0, shot_at: None, sent: None, ammo: None });
                     (c.ped, c.weapon, c.target, c.flags) = (ped, weapon, target, flags);
                 }
                 // No longer armed, dead or gone: the followers hear "no weapon" now and once more in a second.
@@ -3251,6 +3257,19 @@ impl World {
                 c.shots = c.shots.wrapping_add(1);
                 NPC_SHOTS_SEEN.fetch_add(1, Relaxed);
             }
+            // c93-55: the title's "is shooting" flag is up for one frame and this query never saw it, not
+            // even for the local player's own real shots (0 ticks for 6 shots). So, as for players (A78):
+            // a drop in the rounds the ped has for its weapon is shots fired.
+            // SAFETY: a live ped; the ammo command null-checks what it reads.
+            let ammo = unsafe { ammo_of(c.ped, c.weapon) };
+            if let (Some(now), Some(before)) = (ammo, c.ammo) {
+                if now < before && before - now <= 8 && !shooting {
+                    c.shots = c.shots.wrapping_add((before - now) as u8);
+                    NPC_SHOTS_SEEN.fetch_add((before - now) as u64, Relaxed);
+                    NPC_SHOTS_BY_AMMO.fetch_add((before - now) as u64, Relaxed);
+                }
+            }
+            c.ammo = ammo;
             let now = (c.weapon, c.target, c.flags, c.shots);
             let due = match c.sent {
                 Some((s, t)) => (s != now && t.elapsed() >= Duration::from_millis(120)) || t.elapsed() >= Duration::from_secs(3),
@@ -4780,11 +4799,156 @@ unsafe fn read_outfit(ped: usize) -> Option<Vec<[u32; 2]>> {
     }
     let ok = cmd::call(&g::OUTFIT_CAPTURE_PED, Args::new().handle(Handle(engine::script_handle(ped))).u32(h), 1).bool();
     let items = if ok { engine::outfit_items(h) } else { None };
+    let (scale, refs) = if ok { outfit_refs(h) } else { (0.0, Vec::new()) };
     cmd::call(&g::OUTFIT_RELEASE, Args::new().u32(h), 0);
-    items.filter(|i| !i.is_empty()).map(|mut i| {
-        i.truncate(revived_proto::MAX_OUTFIT);
-        i
-    })
+    items.filter(|i| !i.is_empty() || !refs.is_empty()).map(|i| outfit_pack(i, scale, &refs))
+}
+
+/// A115: the pair that starts the extra part of an outfit list on the wire ("RVO1", then the number of asset
+/// references): `[OUTFIT_EXT, n]`, `[f32 bits, 0]`, then n references of 3 words each, padded to whole pairs.
+pub(super) const OUTFIT_EXT: u32 = 0x5256_4F31;
+/// A115: the list as it goes out: the items, then the outfit's asset references (at most 6) and its float.
+/// Without references the list is the items alone, as before 0.0.64. A build that does not know the extra
+/// part offers its pairs to the add-item command, which finds no such items and refuses them.
+pub(super) fn outfit_pack(mut items: Vec<[u32; 2]>, scale: f32, refs: &[[u32; 3]]) -> Vec<[u32; 2]> {
+    let refs = &refs[..refs.len().min(6)];
+    if refs.is_empty() {
+        items.truncate(revived_proto::MAX_OUTFIT);
+        return items;
+    }
+    let mut tail: Vec<u32> = vec![OUTFIT_EXT, refs.len() as u32, scale.to_bits(), 0];
+    tail.extend(refs.iter().flatten());
+    if tail.len() % 2 == 1 {
+        tail.push(0);
+    }
+    items.truncate(revived_proto::MAX_OUTFIT - tail.len() / 2);
+    items.extend(tail.chunks(2).map(|c| [c[0], c[1]]));
+    items
+}
+/// A115: the items, the float and the asset references of a list made by [`outfit_pack`] (or a plain one).
+pub(super) fn outfit_unpack(list: &[[u32; 2]]) -> (&[[u32; 2]], f32, Vec<[u32; 3]>) {
+    for (i, [m, n]) in list.iter().enumerate() {
+        let n = *n as usize;
+        if *m == OUTFIT_EXT && (1..=6).contains(&n) && i + 2 + (3 * n).div_ceil(2) == list.len() {
+            let words: Vec<u32> = list[i + 2..].iter().flatten().copied().collect();
+            return (&list[..i], f32::from_bits(list[i + 1][0]), words.chunks(3).take(n).map(|c| [c[0], c[1], c[2]]).collect());
+        }
+    }
+    (list, 0.0, Vec::new())
+}
+/// A115: what the title's capture of a ped (fn 0x1AD8E10) puts into an outfit besides the item pairs: one
+/// 12-byte asset reference per body entry of the ped's clothing component (the outfit assets the ped was
+/// dressed from: its body and base clothes; entry +0x68 capacity, +0x6C count, +0x70 pointer) and a float
+/// at +0x5C (from the first body entry, fn 0x2778A70). Until 0.0.63 only the item pairs were sent, so a copy
+/// was dressed in loose items without the outfit they belong to: about half took, and some copies had no
+/// body under their accessories (the tester's screenshot of 2026-12-08, a bare NPC on the client).
+pub(super) unsafe fn outfit_refs(h: u32) -> (f32, Vec<[u32; 3]>) {
+    let lock = viper_rt::link::game_addr(g::OUTFIT_LOCK);
+    let enter: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_ENTER.rva));
+    let leave: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_LEAVE.rva));
+    let lookup: extern "C" fn(u32) -> usize = core::mem::transmute(viper_rt::link::game_addr(g::OUTFIT_LOOKUP.rva));
+    enter(lock);
+    let e = lookup(h);
+    let mut out = (0.0, Vec::new());
+    if super::mem::ptr_ok(e) {
+        let n = super::mem::read::<u32>(e + 0x6C).min(6) as usize;
+        let p = super::mem::read::<usize>(e + 0x70);
+        if n != 0 && super::mem::ptr_ok(p) {
+            out.1 = (0..n).map(|i| [super::mem::read::<u32>(p + 12 * i), super::mem::read::<u32>(p + 12 * i + 4), super::mem::read::<u32>(p + 12 * i + 8)]).collect();
+        }
+        out.0 = super::mem::read::<f32>(e + 0x5C);
+    }
+    leave(lock);
+    out
+}
+/// A115: writes asset references and the float into outfit `h` the way the capture does (its code at
+/// 0x1AD90AB..0x1AD910D: array from the title's allocator, 12 bytes each; fn 0x2778A70 for the float), under
+/// the outfit lock, after checking the title's bytes at those places. `REVIVED_OUTFIT_REFS=0` turns it off.
+unsafe fn outfit_set_refs(h: u32, scale: f32, refs: &[[u32; 3]]) -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    let ok = *OK.get_or_init(|| {
+        let (mut a, mut b, mut c, mut d) = ([0u8; 17], [0u8; 8], [0u8; 3], [0u8; 5]);
+        std::env::var("REVIVED_OUTFIT_REFS").map_or(true, |v| v != "0")
+            && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90AB), &mut a)
+            && a == [0x4a, 0x8d, 0x04, 0xbd, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x14, 0x40, 0xe8, 0x84, 0x30, 0x2c, 0x03]
+            && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90E9), &mut b)
+            && b == [0x4c, 0x89, 0x76, 0x70, 0x44, 0x89, 0x7e, 0x68]
+            && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90FA), &mut c)
+            && c == [0x89, 0x46, 0x6c]
+            && super::mem::read_into(viper_rt::link::game_addr(0x0277_8A88), &mut d)
+            && d == [0xc5, 0xfa, 0x11, 0x70, 0x5c]
+    });
+    if !ok || refs.is_empty() || refs.len() > 6 {
+        return false;
+    }
+    let alloc: extern "C" fn(u32, usize) -> usize = core::mem::transmute(viper_rt::link::game_addr(0x04D9_C140));
+    let free: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(0x04D9_C130));
+    let lock = viper_rt::link::game_addr(g::OUTFIT_LOCK);
+    let enter: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_ENTER.rva));
+    let leave: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_LEAVE.rva));
+    let lookup: extern "C" fn(u32) -> usize = core::mem::transmute(viper_rt::link::game_addr(g::OUTFIT_LOOKUP.rva));
+    enter(lock);
+    let e = lookup(h);
+    let mut done = false;
+    // As the capture: only an outfit that is in use (+0x7B) and not requested yet (+0x7C).
+    if super::mem::ptr_ok(e) && super::mem::read::<u8>(e + 0x7B) == 1 && super::mem::read::<u8>(e + 0x7C) == 0 {
+        let new = alloc(4, refs.len() * 12);
+        if super::mem::ptr_ok(new) {
+            for (i, r) in refs.iter().enumerate() {
+                for (j, w) in r.iter().enumerate() {
+                    core::ptr::write_unaligned((new + 12 * i + 4 * j) as *mut u32, *w);
+                }
+            }
+            let old = super::mem::read::<usize>(e + 0x70);
+            core::ptr::write_unaligned((e + 0x70) as *mut usize, new);
+            core::ptr::write_unaligned((e + 0x68) as *mut u32, refs.len() as u32);
+            core::ptr::write_unaligned((e + 0x6C) as *mut u32, refs.len() as u32);
+            core::ptr::write_unaligned((e + 0x5C) as *mut f32, scale);
+            if super::mem::ptr_ok(old) {
+                free(old);
+            }
+            OUTFIT_REFS_SET.fetch_add(1, Relaxed);
+            done = true;
+        }
+    }
+    leave(lock);
+    done
+}
+/// A115: outfits that got their asset references written.
+pub(super) static OUTFIT_REFS_SET: AtomicU64 = AtomicU64::new(0);
+/// A115 diagnostic: outfit `h` as the title holds it: item count, float, asset references and the two
+/// property maps (+0x18 and +0x30: sorted flag, pointer at +8, u16 count at +0x10; 24-byte records of
+/// key, capacity, count, pointer to u32 values).
+pub(super) unsafe fn outfit_dump(h: u32) -> String {
+    let lookup: extern "C" fn(u32) -> usize = core::mem::transmute(viper_rt::link::game_addr(g::OUTFIT_LOOKUP.rva));
+    let (scale, refs) = outfit_refs(h);
+    let items = engine::outfit_items(h).map_or(0, |i| i.len());
+    let e = lookup(h);
+    let map = |at: usize| -> String {
+        if !super::mem::ptr_ok(e) {
+            return String::new();
+        }
+        let (p, n) = (super::mem::read::<usize>(e + at + 8), super::mem::read::<u16>(e + at + 0x10).min(12) as usize);
+        if !super::mem::ptr_ok(p) {
+            return format!("n={n}");
+        }
+        (0..n)
+            .map(|i| {
+                let r = p + 24 * i;
+                let (key, cnt, vp) = (super::mem::read::<u32>(r), super::mem::read::<u32>(r + 0xC).min(6) as usize, super::mem::read::<usize>(r + 0x10));
+                let vals: Vec<String> = if super::mem::ptr_ok(vp) { (0..cnt).map(|j| format!("{:x}", super::mem::read::<u32>(vp + 4 * j))).collect() } else { Vec::new() };
+                format!("{key:08x}x{}:{}", super::mem::read::<u32>(r + 0xC), vals.join("/"))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let head = if super::mem::ptr_ok(e) { format!("{:08x}", super::mem::read::<u32>(e + 0x10)) } else { "-".into() };
+    format!(
+        "items={items} head={head} scale={scale:.3} refs=[{}] mapA=[{}] mapB=[{}]",
+        refs.iter().map(|r| format!("{:08x}.{:08x}.{:08x}", r[0], r[1], r[2])).collect::<Vec<_>>().join(" "),
+        map(0x18),
+        map(0x30)
+    )
 }
 
 /// The game's exit task (`TASK_LEAVE_VEHICLE`): with its animation, or warped out at once (`0x8`).
@@ -5302,6 +5466,8 @@ pub(super) struct NpcCombat {
     pub(super) shots: u8,
     shot_at: Option<Instant>,
     sent: Option<((u32, u8, u8, u8), Instant)>,
+    /// Rounds the ped had for its weapon when last read (a drop is shots fired).
+    pub(super) ammo: Option<i32>,
 }
 /// A115: lets the title's outfit code take the items of an ambient ped. An item variant can carry a "fits
 /// body X" property (key 0x92F4B557; fn 0x3E49960(hash, variant, 0) returns it, the body key at +8). Both the
@@ -5431,6 +5597,7 @@ pub(super) static NPC_SCARED_BY_AIM: AtomicU64 = AtomicU64::new(0);
 pub(super) static LOCAL_WANTED: AtomicU32 = AtomicU32::new(0);
 pub(super) static NPC_SHOTS_SEEN: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SHOTS_PLAYED: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_SHOTS_BY_AMMO: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_COMBAT_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_COMBAT_HEARD: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_AIM_TASKS: AtomicU64 = AtomicU64::new(0);

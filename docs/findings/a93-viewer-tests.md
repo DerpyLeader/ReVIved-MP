@@ -551,3 +551,34 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
 - Before the crash: the host had 63-64 peds on foot. `cloth`: copies have the same body count and kind as the
   title's own peds (bodies=1 kind=0) but fewer equipped item instances (15 of 30, 29 of 39, 35 of 46, 28 of
   28) — so the missing clothes are missing items, not a wrong body kind.
+
+## c93-54 (0.0.64 c977, 2026-12-08 07:08 local): the swap without the crash; police go after the wanted client
+
+- t=40 game 2 gets wanted level 3; server: `#1 follows #3`, `#3 hosts its own area`. **No crash.** Game 1's
+  area line: handbacks=1, claimed_peds=6, claimed_cars=2, 60 copies; its ped count went 62 -> 99 for a few
+  seconds (its own 60 next to the new copies) and was back at 60 twenty seconds later. Only 6 of 60 of its
+  own peds were matched to the new host's (same model within 3 m): the rest were replaced.
+- **Police now go after the wanted client.** Game 2 (hosting since the swap) had 4-6 officers of its own
+  30-40 s later, armed (items 5875b5dc, 298d4e30), target = game 2's player. Game 1 showed 4 copies holding
+  the same weapon, target player 3, 20-67 aim tasks.
+- Still no officer fired (shots seen 0 on both games), also after game 2 fired 6 real shots at t=90. Game 2
+  was arrested about 75 s after its wanted level.
+- **Game 1 got a wanted level of its own (1 at t=100, 2 at t=120) without doing anything**, ten seconds after
+  game 2's real shots were played on its screen. When game 2's level went to 0 (arrest) the server made game
+  1 the host (it was the wanted one), its officers arrested it too and moved it 320 m. To check in c93-55:
+  does watching another player's shots give the watcher a wanted level?
+- Clothes with the 8 s outfit keep: no change (copies 40/29/35/12/30/17 equipped items against the
+  originals' 52/39/46/29/45/34; 248 adds refused; one sampled copy had 17 of its original's 34 items). After
+  the swap game 2's own peds included one with no body at all (bodies=0, equipped=0) and one with 3 items:
+  copies it had never dressed, kept as its own NPCs and passed on to game 1 as such. These are the tester's
+  "missing bodies, only accessories" and "just loaded as a LOD model" (2026-12-08 07:14).
+- **Why half the items never take (read from the exe):** an item variant can carry the property 0x92F4B557,
+  "fits body X" (fn 0x3E49960(hash, variant, 0) returns it; the body key is at +8). The add-item command
+  (fn 0x1D8E120) refuses such an item unless its body key is on the list at 0x78A94E0 (count 0x78A94DC), and
+  the outfit request (fn 0x27993D0 -> 0x27743B0 -> 0x5BEF260) hands that same list to the resolver as
+  property 0xA08F1B32 — which is why writing the items straight into the outfit (c93-49) changed nothing.
+  The title only puts two bodies on the list: fn 0x2773FF0, for the keys 0x72B3FF4 and 0xD058819F (its two
+  lead characters), through the list's add fn 0x2776A40; fn 0x27744E0 / 0x27745D0 take them off again.
+  c978 adds the body key of every item it is about to put on a copy.
+- The run ended at t=160: game 1's larp lost its GPU device ("host GPU device removed"; two games at 12-14
+  fps each). Not a mod fault; result reason `larp_exited_`.
