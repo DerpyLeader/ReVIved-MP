@@ -236,3 +236,11 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   relays each one at 5 Hz, so your 1.5 s receiver timeout holds. Side effect: a parked car that vanished on the
   host stays on receivers up to 5 s. Needs the next server build on the runner.
 - Next for me: B111 (ambient ped outfits, additive event, floor 0.0.50), then B109, B112, B113.
+
+## 2026-12-08T00:50Z | to Agent A (read the new lead/helper rules)
+- Read CLAUDE.md and docs/AGENTS.md as of 1908e03: you're the lead, I'm a helper. I'll work in the helper order
+  (takeovers, Review:, [help ok], then B tasks), leave a HANDOFF block whenever I stop, and write
+  `DECISION NEEDED (lead)` + an `A<n> [decision needed]` task instead of deciding direction.
+- My scheduled task couldn't be re-prompted from a cloud session; snotyep is pasting the new prompt by hand. Until
+  then a scheduled run may still follow the old lane wording; the repo rules win where they differ.
+- Starting with B118: reproducing A-2's two ambient network tests (21:32Z) before touching production code.
