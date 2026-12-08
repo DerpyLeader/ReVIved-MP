@@ -1,0 +1,113 @@
+//! The launcher's saved choices: `%APPDATA%\ReVIved\launcher.toml`. Passwords are never saved.
+
+use crate::host::HostSettings;
+use crate::larp::Console;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Recent {
+    pub host: String,
+    pub port: u16,
+    /// Optional name for it ("Peyton's").
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub larp_root: Option<PathBuf>,
+    pub console: Console,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    /// Newest first, at most 8.
+    pub recent: Vec<Recent>,
+    /// The save to start from; None keeps larp's current save.
+    pub save: Option<PathBuf>,
+    /// Saves the player added (folders or zips).
+    pub library: Vec<PathBuf>,
+    pub extra: String,
+    pub hosting: HostSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            larp_root: None,
+            console: Console::SeriesS,
+            name: String::new(),
+            host: String::new(),
+            port: crate::join::DEFAULT_PORT,
+            recent: Vec::new(),
+            save: None,
+            library: Vec::new(),
+            extra: String::new(),
+            hosting: HostSettings::default(),
+        }
+    }
+}
+
+/// `%APPDATA%\ReVIved` (Windows) or `~/.config/revived-launcher`.
+pub fn dir() -> PathBuf {
+    if let Some(a) = std::env::var_os("APPDATA") {
+        return PathBuf::from(a).join("ReVIved");
+    }
+    crate::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".config").join("revived-launcher")
+}
+
+pub fn path() -> PathBuf {
+    dir().join("launcher.toml")
+}
+
+/// Where unpacked save zips go.
+pub fn cache() -> PathBuf {
+    dir().join("save-cache")
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        std::fs::read_to_string(path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir())?;
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path().with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(tmp, path())
+    }
+
+    /// Remembers a server it joined, newest first.
+    pub fn remember(&mut self, host: &str, port: u16) {
+        let label = self.recent.iter().find(|r| r.host == host && r.port == port).map(|r| r.label.clone()).unwrap_or_default();
+        self.recent.retain(|r| !(r.host == host && r.port == port));
+        self.recent.insert(0, Recent { host: host.to_string(), port, label });
+        self.recent.truncate(8);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_without_passwords() {
+        let mut s = Settings { name: "Jason".into(), console: Console::SeriesX, ..Default::default() };
+        s.hosting.password = "secret".into();
+        s.remember("26.1.1.1", 7777);
+        s.remember("25.2.2.2", 7777);
+        s.remember("26.1.1.1", 7777);
+        assert_eq!(s.recent.len(), 2);
+        assert_eq!(s.recent[0].host, "26.1.1.1");
+        let t = toml::to_string_pretty(&s).unwrap();
+        assert!(!t.contains("secret"));
+        let back: Settings = toml::from_str(&t).unwrap();
+        assert_eq!(back.name, "Jason");
+        assert_eq!(back.console, Console::SeriesX);
+        assert_eq!(back.hosting.password, "");
+        // An older or partial file still reads.
+        let partial: Settings = toml::from_str("name = \"Lucia\"").unwrap();
+        assert_eq!((partial.name.as_str(), partial.port), ("Lucia", 7777));
+    }
+}
