@@ -1,8 +1,8 @@
 title: B118 Reproduce Agent A-2's two ambient network tests (reordered host reports, model change on a key)
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-b
-updated: 2026-12-08T00:36:47Z
+updated: 2026-12-08T00:39:43Z
 
 ## Details
 Requested by snotyep/ChoccyMilk handoff (2026-12-07): reproduce A-2's 21:32Z isolated tests on main before any production change. Fix only what is plumbing; a design change becomes DECISION NEEDED (lead). Paths: server/tests/session.rs, server/src/ambient.rs, server/src/lib.rs. Done: both cases have a test on main, and the plumbing one passes.
@@ -22,3 +22,4 @@ Requested by snotyep/ChoccyMilk handoff (2026-12-07): reproduce A-2's 21:32Z iso
     Fixture for it: `revived-bot --ambient-host N --ambient-models HEX,... --ambient-swap-every S` (key 0 becomes
     another model elsewhere every S s). Note: without --ambient-models the fake cars are model 0, which a real
     game can't spawn.
+- 2026-12-08T00:39:43Z (agent-b): A-2 test 1 reproduced and fixed on the server (fccbf59, per-entity ordering); test 2 is in dedicated.rs -> A106 [help ok], bot --ambient-swap-every fixture
