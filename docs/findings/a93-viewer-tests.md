@@ -526,3 +526,28 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
   them (its level 3 was still there: `CLEAR_PLAYER_WANTED_LEVEL` does not clear it). So police do act on a
   player when that player's game hosts. c976 builds on that: a wanted player hosts its area.
 - The runner had stopped at 02:30 local (no heartbeat, no window); started again through the desktop link.
+
+## c93-53 (0.0.64 c976, 2026-12-08 07:00 local): a wanted follower becomes the host — and the old host's game crashed
+
+- t=40, game 2 (follower) gets wanted level 3. Server log within the same second: `world #1 follows #3`,
+  `#3 hosts its own area`. The swap itself works as designed.
+- **Game 1 went down less than a second later**: first-chance 0xC0000005 at larp image+0x44F41A4, read of
+  address 0xE5D; caller image+0x44C0729 (inside native IS_PED_IN_WRITHE, rva 0x44C06E0), called from
+  revived-0.0.64-c976.dll. The title's worker (fn 0x44F4190) does `call 0x4FA1860; mov al, [rax+0xE5D]`: the
+  component lookup's result is used unchecked. Some ped of game 1 that had just become a copy has no such
+  component (a far, simplified ped). The same lookup is null-checked by IS_PED_SHOOTING (fn 0x2144960).
+- Fix (c977): the three writhe queries ask only peds that have the component (`ped_has_writhe`), and a ped
+  is taken over as a copy only with every component the copy code reads (`ped_claimable`: tasks, 0x4FA1860,
+  and the two the task helper fn 0x1A5F680 and CLEAR_PED_TASKS_IMMEDIATELY's worker use unchecked).
+- An audit of all 87 natives the mod calls (a script over the exe: component lookups whose result is read
+  with no test in the native's worker, two calls deep) flags, besides this one: the task-component readers
+  (GET_CURRENT_TARGET_FOR_PED, GET_ITEM_INTERACTION_STATE, TASK_KNOCKED_OUT, scenario start, the two
+  entering-vehicle queries; lookup fn 0x4DA10F0, behind `ped_has_tasks` or asked about the player only),
+  the task-giving helper every TASK_* native goes through (fn 0x1A5F680 reads the component of fn 0x4E371C0
+  unchecked at 0x1A5F984) and CLEAR_PED_TASKS_IMMEDIATELY (fn 0x4E59150 at 0x44CBD8). Those last two were
+  only ever used on copies the mod spawned itself (no fault in dozens of runs); peds taken over from the
+  title are new in c976 and are now checked for all of them before they are taken, and again before the
+  wander task when copies are kept as own NPCs.
+- Before the crash: the host had 63-64 peds on foot. `cloth`: copies have the same body count and kind as the
+  title's own peds (bodies=1 kind=0) but fewer equipped item instances (15 of 30, 29 of 39, 35 of 46, 28 of
+  28) — so the missing clothes are missing items, not a wrong body kind.

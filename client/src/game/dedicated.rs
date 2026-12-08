@@ -430,6 +430,7 @@ impl Actor {
             // The script command OUTFIT_ADD_ITEM refuses every item that has an owner-specific variant entry
             // unless that owner is on a short list the title keeps for its two lead characters (fn 0x1D8E120:
             // c93-48 counted 324 refusals; a copy got 13 of its original's 33 items).
+            outfit_allow(items);
             if !outfit_fill(h, items) {
                 for [hash, variant] in items {
                     if !cmd::call(&g::OUTFIT_ADD_ITEM, Args::new().u32(h).u64(*hash as u64 | (*variant as u64) << 32), 1).bool() {
@@ -679,6 +680,8 @@ struct World {
     /// the shot count we have played for each.
     amb_combat: BTreeMap<u16, (u32, u8, u8, u8)>,
     amb_combat_shots: BTreeMap<u16, u8>,
+    /// Test (`copyfire N`): shots to play on every armed copy in the next pass.
+    pub(super) test_copy_fire: u8,
     /// A114: the look (preset hash) each of the host's vehicles has there, by key; each player's car's, by
     /// player id; and what we tried on our copies (car, preset, when, tries).
     veh_preset_want: BTreeMap<u16, u32>,
@@ -707,6 +710,10 @@ struct World {
     amb_ped_ko: BTreeMap<u16, Instant>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
+    /// A115 (host): per reported ped, the fold of its outfit as last read, when, and when it was first read.
+    amb_outfit_state: BTreeMap<u16, (u32, Instant, Instant)>,
+    /// A115 (follower): per copy, the fold of the list it was last dressed from.
+    amb_outfit_worn: BTreeMap<u16, u32>,
     amb_outfits_dressed: u64,
     /// A80: ped copies sitting in a driven car copy right now.
     amb_drivers: u64,
@@ -1350,6 +1357,9 @@ impl World {
             let jumping = ask(self, N_IS_PED_JUMPING);
             let climbing = ask(self, N_IS_PED_CLIMBING) || ask(self, N_IS_PED_VAULTING);
             let ducking = ask(self, N_IS_PED_DUCKING);
+            if ask(self, N_IS_PED_SHOOTING) {
+                SELF_SHOOTING_TICKS.fetch_add(1, Relaxed);
+            }
             super::LOCAL_WEAPON.store(
                 1u64 << 63 | (ducking as u64) << 35 | (climbing as u64) << 34 | (jumping as u64) << 33 | (aiming as u64) << 32 | held as u64,
                 Relaxed,
@@ -2476,21 +2486,47 @@ impl World {
                 }
             }
         }
-        // A80/B111: the host sends each reported ped's outfit once (4 captures per scan at most).
+        // A80/B111: the host sends each reported ped's outfit (4 first captures per scan at most).
+        // A115 (0.0.64): and again when it changes. Until 0.0.63 a ped was captured once, the moment it was
+        // first reported; the tester saw copies with accessories and no body, or no clothes at all. A ped
+        // the title has just made is still being dressed: a list of under 10 items is held back for up to
+        // 12 s (the title's own peds wear 29-52), and every ped is read again every 6 s (2 per scan); a
+        // different list goes out again and the followers dress their copy anew.
         if send_outfits {
-            let mut captured = 0;
+            let (mut captured, mut rechecked) = (0, 0);
+            let now = Instant::now();
+            let keys: BTreeSet<u16> = found.iter().take(max).filter(|(_, e)| e.kind == AmbientKind::Ped).map(|(_, e)| e.key).collect();
+            self.amb_outfit_state.retain(|k, _| keys.contains(k));
             for (_, e) in found.iter().take(max) {
-                if e.kind != AmbientKind::Ped || self.amb_outfit_sent.contains(&e.key) || captured >= 4 {
+                if e.kind != AmbientKind::Ped {
                     continue;
                 }
-                if let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == e.key).map(|(_, p)| *p) {
-                    captured += 1;
-                    if let Some(items) = unsafe { read_outfit(ptr) } {
+                let state = self.amb_outfit_state.get(&e.key).copied();
+                let first = !self.amb_outfit_sent.contains(&e.key);
+                let due = match state {
+                    None => captured < 4,
+                    Some((_, at, _)) if first => captured < 4 && now.duration_since(at) >= Duration::from_millis(1500),
+                    Some((_, at, _)) => rechecked < 2 && now.duration_since(at) >= Duration::from_secs(6),
+                };
+                if !due {
+                    continue;
+                }
+                let Some(ptr) = ped_by_key.iter().find(|(k, _)| *k == e.key).map(|(_, p)| *p) else { continue };
+                if first { captured += 1 } else { rechecked += 1 }
+                let items = unsafe { read_outfit(ptr) }.unwrap_or_default();
+                let fold = outfit_fold(&items);
+                let since = state.map_or(now, |(_, _, since)| since);
+                self.amb_outfit_state.insert(e.key, (fold, now, since));
+                let thin = items.len() < 10 && now.duration_since(since) < Duration::from_secs(12);
+                if items.is_empty() || thin || (!first && state.is_some_and(|(f, _, _)| f == fold)) {
+                    continue;
+                }
+                if let Ok(mut q) = super::AMBIENT_OUTFITS_OUT.lock() {
+                    if q.len() < 64 {
+                        q.push((e.key, items));
                         self.amb_outfit_sent.insert(e.key);
-                        if let Ok(mut q) = super::AMBIENT_OUTFITS_OUT.lock() {
-                            if q.len() < 64 {
-                                q.push((e.key, items));
-                            }
+                        if !first {
+                            OUTFITS_RESENT.fetch_add(1, Relaxed);
                         }
                     }
                 }
@@ -2601,10 +2637,21 @@ impl World {
         }
         // Outfits that arrive after the ped was made, and dressing in progress.
         let outfits = super::AMBIENT_OUTFITS_IN.lock().map(|m| m.clone()).unwrap_or_default();
+        self.amb_outfit_worn.retain(|k, _| self.amb_peds.contains_key(k));
         for (k, (a, _, _, _)) in self.amb_peds.iter_mut() {
-            if !a.dressed && a.outfit.is_none() {
+            if a.outfit.is_none() {
                 if let Some(items) = outfits.get(k) {
-                    a.stream_items(items);
+                    // Not dressed yet (or the last try did not take), or the host sent a different list
+                    // since (A115: the original was still being dressed when it was first captured).
+                    let fold = outfit_fold(items);
+                    let changed = self.amb_outfit_worn.get(k).is_some_and(|f| *f != fold);
+                    if !a.dressed || changed {
+                        if a.dressed && changed {
+                            OUTFITS_REDRESSED.fetch_add(1, Relaxed);
+                        }
+                        a.stream_items(items);
+                        self.amb_outfit_worn.insert(*k, fold);
+                    }
                 }
             }
             let was = a.dressed;
@@ -2614,10 +2661,12 @@ impl World {
             }
         }
         // A115: a created ped comes without clothes and its outfit takes a moment to stream. Until it is
-        // dressed (or 4 s have passed) the copy is not drawn, so nobody sees an undressed NPC appear.
+        // dressed the copy is not drawn, so nobody sees an undressed NPC (the title draws such a ped as a
+        // bare low-detail model: the tester's "just loaded as a LOD model"). 4 s until 0.0.63; now 45 s,
+        // which covers the host holding a thin list back for 12 s and a few tries at 10 s each.
         if let Some(n) = self.native(N_SET_ENTITY_VISIBLE) {
             for (a, _, _, _) in self.amb_peds.values_mut() {
-                let young = a.high_since.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+                let young = a.high_since.is_some_and(|t| t.elapsed() < Duration::from_secs(45));
                 let hide = !a.dressed && young;
                 if hide != a.pinned {
                     // `pinned` is unused on ped copies: here it records "hidden".
@@ -3271,7 +3320,30 @@ impl World {
             return;
         }
         let n_bullet = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY);
+        let (n_force_fire, n_blanks, n_inf_ammo, n_shooting) = (
+            self.native(N_TASK_FORCE_FIRE_AT_ENTITY_WHILE_AIMING),
+            self.native(N_SET_PED_CHANCE_OF_FIRING_BLANKS),
+            self.native(N_SET_PED_INFINITE_AMMO_CLIP),
+            self.native(N_IS_PED_SHOOTING),
+        );
         let my_id = LOCAL_ID.load(Relaxed) as u8;
+        // Proof for the fire task: armed copies the title says are firing this tick.
+        if let Some(n) = n_shooting {
+            for key in self.amb_combat.keys() {
+                if let Some((a, _, _, _)) = self.amb_peds.get(key).filter(|(a, _, _, _)| a.live() && a.weapon_shown != 0) {
+                    // SAFETY: a live ped; the native checks the component it reads (fn 0x2144960).
+                    if unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(a.ptr))), 1).bool() } {
+                        NPC_COPY_SHOOTING_TICKS.fetch_add(1, Relaxed);
+                    }
+                }
+            }
+        }
+        // Test (`copyfire N`): as if the host had reported N more shots from every armed copy.
+        let test = std::mem::take(&mut self.test_copy_fire);
+        let incoming: Vec<(u16, u32, u8, u8, u8)> = incoming
+            .into_iter()
+            .chain(self.amb_combat.iter().filter(|_| test > 0).map(|(k, (w, t, f, n))| (*k, *w, *t, *f, n.wrapping_add(test))))
+            .collect();
         for (key, weapon, target, flags, shots) in incoming {
             if weapon == 0 {
                 self.amb_combat.remove(&key);
@@ -3283,6 +3355,28 @@ impl World {
             let played = self.amb_combat_shots.insert(key, shots);
             let fresh = played.map_or(0, |p| shots.wrapping_sub(p)).min(4);
             let Some((copy, shown)) = self.amb_peds.get(&key).filter(|(a, _, _, _)| a.live()).map(|(a, _, _, _)| (a.ptr, a.weapon_shown)) else { continue };
+            // The copy fires its own gun for as long as the shots take: the title's "force fire while aiming"
+            // (fn 0x44E77E0: needs the gun task 0x152 the aim task above gives it; sets its target entity,
+            // the firing pattern and a fire time in ms). Blanks, so the firing animation, flash and sound
+            // play and the only bullets are the ones below. The tester (0.0.63): officers shooting at
+            // another player show no firing animation on the client.
+            if fresh > 0 && shown != 0 && npc_fire_task() {
+                let target_ptr = if target == my_id { Some(local) } else { self.actors.get(&target).filter(|b| b.live()).map(|b| b.ptr) };
+                // SAFETY: live peds; the worker checks the ped's task component itself (fn 0x4EACC20).
+                if let (Some(n), Some(tp), true) = (n_force_fire, target_ptr, unsafe { ped_has_tasks(copy) }) {
+                    unsafe {
+                        let hc = Handle(engine::script_handle(copy));
+                        if let Some(nb) = n_blanks {
+                            cmd::invoke(nb, Args::new().handle(hc).f32(1.0).f32(1.0), 0);
+                        }
+                        if let Some(na) = n_inf_ammo {
+                            cmd::invoke(na, Args::new().handle(hc).bool(true), 0);
+                        }
+                        cmd::invoke(n, Args::new().handle(hc).handle(Handle(engine::script_handle(tp))).i32(450 * fresh as i32).u32(FIRING_PATTERN_BURST).bool(false), 0);
+                    }
+                    NPC_FIRE_TASKS.fetch_add(1, Relaxed);
+                }
+            }
             let (Some(f), true) = (n_bullet, fresh > 0 && shown != 0) else { continue };
             // SAFETY: live peds; the bullet native as for players' shots (A78).
             unsafe {
@@ -3644,8 +3738,16 @@ let full = ped_has_health(ped);
             // SAFETY: a live ped of ours; natives as the title declares them (ped and vehicle handles).
             unsafe {
                 let h = Handle(engine::script_handle(a.ptr));
+                if !a.dressed {
+                    // A115: a copy that never got its clothes is not kept as one of our NPCs (it would be
+                    // a bare model here and on every follower's screen); the title makes a new ped.
+                    a.release_outfit();
+                    engine::delete_ped(a.ptr);
+                    lost += 1;
+                    continue;
+                }
                 if a.pinned {
-                    // Hidden until dressed (A115): shown now, dressed or not.
+                    // Hidden until dressed (A115): shown now.
                     a.pinned = false;
                     if let Some(n) = n_visible {
                         cmd::invoke(n, Args::new().handle(h).bool(true), 0);
@@ -3662,7 +3764,8 @@ let full = ped_has_health(ped);
                 } else if scn.contains_key(&key) {
                     in_scn += 1;
                 } else {
-                    if let Some(n) = n_wander {
+                    // c93-53: the title's task helper reads components unchecked; a ped without them is left as it is.
+                    if let Some(n) = n_wander.filter(|_| ped_claimable(a.ptr)) {
                         cmd::invoke(n, Args::new().handle(h).f32(10.0).i32(10), 0);
                     }
                     walkers += 1;
@@ -5200,6 +5303,65 @@ pub(super) struct NpcCombat {
     shot_at: Option<Instant>,
     sent: Option<((u32, u8, u8, u8), Instant)>,
 }
+/// A115: lets the title's outfit code take the items of an ambient ped. An item variant can carry a "fits
+/// body X" property (key 0x92F4B557; fn 0x3E49960(hash, variant, 0) returns it, the body key at +8). Both the
+/// add-item command (fn 0x1D8E120) and the outfit request (fn 0x27743B0 -> 0x5BEF260 hands the list to the
+/// resolver as property 0xA08F1B32) drop every such item whose body key is not on a list at 0x78A94E0 —
+/// and the title only ever puts its two lead characters' bodies there (fn 0x2773FF0). That is why a copy
+/// wore about half of its original's items (c93-48..54: 248-324 adds refused; a direct fill changed
+/// nothing; 17 of 34 items; some copies were left with accessories only or no body at all). Here the body
+/// key of each item is added to that list with the title's own add (fn 0x2776A40, no duplicates), under the
+/// outfit lock, after checking both functions' first bytes. `REVIVED_OUTFIT_ALLOW=0` turns it off.
+unsafe fn outfit_allow(items: &[[u32; 2]]) {
+    static OK: OnceLock<bool> = OnceLock::new();
+    static SEEN: Mutex<BTreeSet<[u32; 2]>> = Mutex::new(BTreeSet::new());
+    let (find_at, add_at) = (viper_rt::link::game_addr(0x03E4_9960), viper_rt::link::game_addr(0x0277_6A40));
+    let ok = *OK.get_or_init(|| {
+        let (mut a, mut b) = ([0u8; 17], [0u8; 11]);
+        std::env::var("REVIVED_OUTFIT_ALLOW").map_or(true, |v| v != "0")
+            && super::mem::read_into(find_at, &mut a)
+            && a == [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x89, 0xd6, 0x89, 0xca, 0x44, 0x89, 0xc3, 0x44, 0x89, 0xc1]
+            && super::mem::read_into(add_at, &mut b)
+            && b == [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20]
+    });
+    if !ok {
+        return;
+    }
+    let Ok(mut seen) = SEEN.lock() else { return };
+    let new: Vec<[u32; 2]> = items.iter().copied().filter(|i| !seen.contains(i)).collect();
+    if new.is_empty() {
+        return;
+    }
+    let find: extern "C" fn(u32, u32, u32) -> usize = core::mem::transmute(find_at);
+    let add: extern "C" fn(u64) = core::mem::transmute(add_at);
+    let lock = viper_rt::link::game_addr(g::OUTFIT_LOCK);
+    let enter: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_ENTER.rva));
+    let leave: extern "C" fn(usize) = core::mem::transmute(viper_rt::link::game_addr(g::LOCK_LEAVE.rva));
+    enter(lock);
+    for [hash, variant] in new {
+        let e = find(hash, variant, 0);
+        if super::mem::ptr_ok(e) {
+            let before = super::mem::read::<u32>(viper_rt::link::game_addr(0x078A_94DC));
+            add(super::mem::read::<u64>(e + 8));
+            if super::mem::read::<u32>(viper_rt::link::game_addr(0x078A_94DC)) != before {
+                OUTFIT_BODIES_ALLOWED.fetch_add(1, Relaxed);
+            }
+            OUTFIT_ITEMS_BOUND.fetch_add(1, Relaxed);
+        }
+        seen.insert([hash, variant]);
+    }
+    leave(lock);
+}
+/// A115: a short fingerprint of an outfit's item list.
+pub(super) fn outfit_fold(items: &[[u32; 2]]) -> u32 {
+    items.iter().fold(items.len() as u32, |a, [h, v]| a.rotate_left(5) ^ h ^ v.rotate_left(13))
+}
+/// A115: outfits the host sent again because the ped's clothes changed, and copies dressed anew for one.
+pub(super) static OUTFITS_RESENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static OUTFITS_REDRESSED: AtomicU64 = AtomicU64::new(0);
+/// A115: body keys added to the title's list by `outfit_allow`, and distinct items that carried one.
+pub(super) static OUTFIT_BODIES_ALLOWED: AtomicU64 = AtomicU64::new(0);
+pub(super) static OUTFIT_ITEMS_BOUND: AtomicU64 = AtomicU64::new(0);
 /// A115: writes `items` into outfit `h` directly: the pool entry keeps `u32 capacity` at +0x48, `u32 count`
 /// at +0x4C and a pointer to `[hash, variant]` pairs at +0x50; the title's own append (fn 0x1D8E120 from
 /// 0x1D8E276) grows the array with its allocator (fn 0x4D9C140(4, bytes)), copies, frees the old one (fn
@@ -5272,6 +5434,23 @@ pub(super) static NPC_SHOTS_PLAYED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_COMBAT_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_COMBAT_HEARD: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_AIM_TASKS: AtomicU64 = AtomicU64::new(0);
+/// A116: fire tasks given to copies, and ticks in which the title said an armed copy was firing.
+pub(super) static NPC_FIRE_TASKS: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_COPY_SHOOTING_TICKS: AtomicU64 = AtomicU64::new(0);
+/// Ticks in which the title said the local player was firing (proof that the per-tick query sees shots).
+pub(super) static SELF_SHOOTING_TICKS: AtomicU64 = AtomicU64::new(0);
+/// A116 (NativeDB 1794606036): _TASK_FORCE_FIRE_AT_ENTITY_WHILE_AIMING(ped, target entity, int ms (-1: the
+/// task's default), uint firing pattern, bool), fn 0x44C5A50 -> 0x44E77E0;
+/// SET_PED_CHANCE_OF_FIRING_BLANKS(ped, float, float), fn 0x4A90970 -> 0x4AA0E20 (null-checked).
+const N_TASK_FORCE_FIRE_AT_ENTITY_WHILE_AIMING: u64 = 0xCE08_AD99_DBE9_13D0;
+const N_SET_PED_CHANCE_OF_FIRING_BLANKS: u64 = 0x6DD4_FCE4_5896_28AC;
+/// The series' burst-fire pattern name hash; this build's code uses the value 15 times.
+const FIRING_PATTERN_BURST: u32 = 0xD6FF_6D61;
+/// `REVIVED_NPC_FIRE_TASK=0` turns the copies' fire task off (bullets only, as up to 0.0.63).
+fn npc_fire_task() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_NPC_FIRE_TASK").map_or(true, |v| v != "0"))
+}
 pub(super) static LAW_SENT: AtomicU64 = AtomicU64::new(0);
 /// A116: what one NPC bullet aimed at the local player does (the bullet native's damage argument);
 /// `REVIVED_NPC_BULLET_DAMAGE` (default 8, 0 = harmless).
@@ -5937,6 +6116,7 @@ pub fn set_ambient_host(host: u8, is_me: bool) {
     AMBIENT_HOST.store(host as u32 | if is_me { 0x100 } else { 0 }, Relaxed);
     if let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) {
         w.amb_outfit_sent.clear();
+        w.amb_outfit_state.clear();
     }
     if let Ok(mut m) = super::AMBIENT_OUTFITS_IN.lock() {
         m.clear(); // keys are per host

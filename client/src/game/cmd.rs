@@ -414,13 +414,13 @@ impl World {
                         v.iter().take(4).map(|(k, (n, e, dz, sp))| format!("#{k:04x}x{n} err={e:.1} dz={dz:.1} v={sp:.1}")).collect::<Vec<_>>().join(" ")
                     }).unwrap_or_default();
                     // Clothing: each copy's items read back from the game against the items the host sent for
-                    // that ped (up to 10 copies per call): exact = the same set of [item, variant] pairs.
+                    // that ped (up to 100 copies per call): exact = the same set of [item, variant] pairs.
                     let sent = crate::game::AMBIENT_OUTFITS_IN.lock().map(|m| m.clone()).unwrap_or_default();
                     let (mut cmp, mut exact, mut no_host, mut host_items, mut copy_items, mut shared) = (0u32, 0u32, 0u32, 0usize, 0usize, 0usize);
                     let mut missing: BTreeMap<u32, u32> = BTreeMap::new();
                     let mut undressed = 0u32;
                     let mut worst: Option<(usize, String)> = None;
-                    for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(10) {
+                    for (k, (c, _, _, _)) in self.amb_peds.iter().filter(|(_, (c, _, _, _))| c.live()).take(100) {
                         let Some(want) = sent.get(k) else { no_host += 1; continue };
                         let have = read_outfit(c.ptr).unwrap_or_default();
                         // The copy with the most items missing, in full (A115: which items do not take?).
@@ -442,8 +442,10 @@ impl World {
                     }
                     let mut top: Vec<(u32, u32)> = missing.into_iter().collect();
                     top.sort_by(|x, y| y.1.cmp(&x.1));
+                    let hidden_now = self.amb_peds.values().filter(|(c, _, _, _)| c.live() && c.pinned).count();
+                    self.cmd.log.push(format!("outfit_state: label={} copies_hidden_now={hidden_now} bodies_allowed={} items_bound={} adds_refused={} host_resent={} redressed={}", a.unwrap_or("-"), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed)));
                     if let Some((_, w)) = worst {
-                        self.cmd.log.push(format!("outfit_sample: label={} filled={} adds_refused={} {w}", a.unwrap_or("-"), OUTFITS_FILLED.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed)));
+                        self.cmd.log.push(format!("outfit_sample: label={} filled={} adds_refused={} bodies_allowed={} items_bound={} resent={} redressed={} {w}", a.unwrap_or("-"), OUTFITS_FILLED.load(Relaxed), OUTFIT_ADD_REFUSED.load(Relaxed), OUTFIT_BODIES_ALLOWED.load(Relaxed), OUTFIT_ITEMS_BOUND.load(Relaxed), OUTFITS_RESENT.load(Relaxed), OUTFITS_REDRESSED.load(Relaxed)));
                     }
                     let outfit_line = format!("outfits[compared={cmp} exact={exact} not_yet_dressed={undressed} host_items={host_items} copy_items={copy_items} shared={shared} no_outfit_from_host={no_host} missing_top=[{}]]", top.iter().take(6).map(|(h, n)| format!("{h:08x}x{n}")).collect::<Vec<_>>().join(" "));
                     let mean = if errs.is_empty() { 0.0 } else { errs.iter().sum::<f32>() / errs.len() as f32 };
@@ -517,21 +519,35 @@ impl World {
                     let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
                     let mine: Vec<(u16, usize)> = self.amb_peds.iter().map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
                     let mut v: Vec<(f32, String)> = Vec::new();
+                    let mut sum = (0u32, 0u32, 0u32, 0u32);
                     for p in engine::Pool::Peds.live() {
                         let key = mine.iter().find(|(_, q)| *q == p).map(|(k, _)| *k);
                         if p == local || bodies.contains(&p) || key.is_some() != want_copies || !crate::game::puppet::human_ped(p) || engine::ped_vehicle(p).is_some() {
                             continue;
                         }
                         let d = engine::position(p).distance(me);
+                        let c = ped_cloth(p);
+                        // All of them within 100 m: how many have no body at all (drawn as a bare low-detail
+                        // model) and how many wear under 10 items (accessories without clothes).
+                        if d <= 100.0 {
+                            sum.0 += 1;
+                            match c {
+                                Some((0, _, _)) | None => sum.1 += 1,
+                                Some((_, _, eq)) if eq < 10 => sum.2 += 1,
+                                _ => {}
+                            }
+                            if key.is_some_and(|k| self.amb_peds.get(&k).is_some_and(|(a, _, _, _)| a.pinned)) {
+                                sum.3 += 1;
+                            }
+                        }
                         if d > 40.0 {
                             continue;
                         }
-                        let c = ped_cloth(p);
                         v.push((d, format!("#{:04x}/{:08x}@{d:.0}m:{}", key.map_or(engine::entity_id(p) & 0xffff, u32::from), engine::model_of(p) as u32,
                             c.map_or("none".to_string(), |(n, kind, eq)| format!("bodies={n},kind={kind},equipped={eq}")))));
                     }
                     v.sort_by(|x, y| x.0.total_cmp(&y.0));
-                    self.cmd.log.push(format!("cloth: label={} {} [{}]", a.unwrap_or("-"), if want_copies { "copies" } else { "own" }, v.into_iter().take(8).map(|x| x.1).collect::<Vec<_>>().join(" ")));
+                    self.cmd.log.push(format!("cloth: label={} {} within_100m={} no_body={} under_10_items={} hidden_copies={} [{}]", a.unwrap_or("-"), if want_copies { "copies" } else { "own" }, sum.0, sum.1, sum.2, sum.3, v.into_iter().take(8).map(|x| x.1).collect::<Vec<_>>().join(" ")));
                     "logged".into()
                 }
                 "law" => {
@@ -552,6 +568,11 @@ impl World {
                         (n, Some(f), _) if n > 0 => { cmd::invoke(f, Args::new().handle(me).i32(n), 0); format!("raised to {n}") }
                         _ => "native missing".into(),
                     }
+                }
+                "copyfire" => {
+                    // copyfire N: every armed copy plays N shots as if its original had fired (A116 test).
+                    self.test_copy_fire = a.and_then(|v| v.parse().ok()).unwrap_or(2u8).min(4);
+                    format!("{} armed copies", self.amb_combat.len())
                 }
                 "combat" => {
                     // combat LABEL: armed NPCs as this game has them. A host: its own armed peds (weapon,
@@ -576,10 +597,11 @@ impl World {
                         }
                     }
                     self.cmd.log.push(format!(
-                        "combat: label={} scared_by_aim={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} | groups_60m=[{}]",
+                        "combat: label={} scared_by_aim={} wanted_here={} wanted_heard={:?} host_armed={} [{}] law_peds={} law_sent={} shots_seen={} sent={} | heard={} copies_armed={} [{}] aim_tasks={} shots_played={} fire_tasks={} copy_shooting_ticks={} self_shooting_ticks={} body_hits_ignored={} | groups_60m=[{}]",
                         a.unwrap_or("-"), NPC_SCARED_BY_AIM.load(Relaxed), LOCAL_WANTED.load(Relaxed), self.wanted.iter().map(|(id, (l, _))| (*id, *l)).collect::<Vec<_>>(),
                         self.npc_combat.len(), host.join(" "), self.law_peds.len(), LAW_SENT.load(Relaxed), NPC_SHOTS_SEEN.load(Relaxed), NPC_COMBAT_SENT.load(Relaxed),
                         NPC_COMBAT_HEARD.load(Relaxed), self.amb_combat.len(), copies.join(" "), NPC_AIM_TASKS.load(Relaxed), NPC_SHOTS_PLAYED.load(Relaxed),
+                        NPC_FIRE_TASKS.load(Relaxed), NPC_COPY_SHOOTING_TICKS.load(Relaxed), SELF_SHOOTING_TICKS.load(Relaxed), self.hits_ignored,
                         groups.iter().map(|(g, c)| format!("{g:08x}x{c}")).collect::<Vec<_>>().join(" ")
                     ));
                     "logged".into()
