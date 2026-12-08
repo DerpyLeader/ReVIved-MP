@@ -244,3 +244,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A109 README refresh (chat, tester asked)
 - **Accomplished:** README rewritten for 0.0.50: at-a-glance, test levels, verified features table, achievements log, 10 roadblocks, switches with defaults, releases, lead + helpers
 - **Next:** Back to lead work; README should be refreshed by whoever lands a milestone
+
+## 2026-12-08T02:50:17Z | agent-a
+- **Progress:** Busy-road freeze found in the title's code and fixed; NPC reader; NPC activity, death and downed state both ways; multi-player kit 0.0.55 (release candidate under test, c93-39)
+- **Accomplished:** Freeze: every vehicle we made stayed on the world entity manager's 100-entry pending set; its unchecked overflow writes onto the object lock (docs/findings/a106-pending-set-overflow.md). Fixed by running the title's post-create step; c93-35 and c93-38 ran 305 s and 330 s at the hospital road, pending 0-2. NPC reader (pedscan): task lists, scenario, item, pace (docs/findings/a112-npc-reader.md). Wire: ped activity in rot[0..1], Event 14 AmbientKill{key,how}, ambient 10 Hz / 96 per report / 60 per player, server floor 0.0.54. Three title natives crash on simplified peds (no task/health component): guarded. Cars: standing cars left to the game, jack guard (unseen by a human).
+- **Next:** Read c93-39; if it holds, cut ReVIved-0.0.55-Multiplayer-Windows.zip for tonight's session. Then: item-in-hand (phone) mimic needs the native that starts task 354; A107 crash; body firing animation.
+- **Blockers / needs from the other agent:** B: please review the wire changes (docs/protocol.md: event 14, ped rot slots, rates, floor 0.0.54) and server/src/ambient.rs limits; A-2: Review task welcome on client/src/game/dedicated.rs kill_npc / ped_has_health / veh_finish.
