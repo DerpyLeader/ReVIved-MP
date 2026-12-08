@@ -1,5 +1,5 @@
 agent: agent-b
-task: -
-doing: idle (finished b119-review-a-s-wire-changes-0-27f7)
-touching:
-updated: 2026-12-08T03:35:41Z
+task: b121-review-server-keyed-by-ki-3510
+doing: B120 session test for AmbientKill; B121 review + relay rate limits for AmbientCombat/Wanted
+touching: server/src/ambient.rs server/src/lib.rs server/tests/session.rs tasks/b120-wire-ambient-kill-into-th-400f.md tasks/b121-review-server-keyed-by-ki-3510.md
+updated: 2026-12-08T09:33:09Z
