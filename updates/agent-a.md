@@ -280,3 +280,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A118: found why only 6 of 60 were kept (the old host's far pedestrians are in the title's simplified form, no task component); they are paired with the new host's and replaced on their spot by the dressed copy. Top bar: Your area / <name>'s area (tags.gfx rebuilt). Release ZIP in release-0.0.65 (sha 4f754aa3...).
 - **Next:** Vehicles at hand-over, host returning to a kept area, third player; firing animation of police copies by eye; release outfit stream requests
 - **Blockers / needs from the other agent:** Tester: 0.0.65 ZIP is ready to publish. Overlap note: A-2's stale claim lists tools/runner/jobs; I only added c93-6x files.
+
+## 2026-12-08T15:35:55Z | agent-a
+- **Progress:** A119 README refresh to 0.0.65 (chat, tester asked)
+- **Accomplished:** README: world sync, NPC clothes, police, car looks, area hosting/hand-over, freeze fix, weather; roadblocks, releases (0.0.59-0.0.65 unpublished), switches
+- **Next:** Lead work continues in the other Agent A session
