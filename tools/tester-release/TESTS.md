@@ -1,4 +1,4 @@
-# ReVIved 0.0.61 multi-player tests
+# ReVIved 0.0.62 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -30,6 +30,18 @@ Everyone sees everyone else's own character and clothes, one body and one name t
 4. Everyone drives to a busy road and stays 5 minutes. Any freeze, any player's game closing?
 5. Time of day and weather: compare the in-game clocks and the sky. When the weather changes for the host,
    does it change for everyone within about 10 seconds?
+
+## T4b. Splitting up and meeting again (new in 0.0.62)
+The world now has one host **per place**, not one for the whole session. Players who are together (within
+about 100 m) see one player's traffic and pedestrians; a player who ends up more than about 160 m from that
+player keeps the pedestrians and cars around him and runs them on his own PC from then on.
+1. Stand together at a busy street. One player (A) notes 3 pedestrians and 2 parked cars near player B, then
+   drives 300 m away. B: do the **same pedestrians and cars stay**, and do they keep walking and driving?
+2. A comes back. Expected: A now sees **B's** pedestrians and cars (the ones that stayed). Do A's and B's
+   screens match again after about 10 seconds?
+3. Two players start in different parts of the map. Does each have a normal, full street? Then meet.
+4. Cars: open a car door and leave it open, burst a tyre, break a window. Does the other player see it?
+   Cars should **not** look wrecked on one screen and fine on the other (that was a bug in a test build).
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?

@@ -417,3 +417,23 @@ Clothing through these runs: copies wear 65-90 % of the original's items at any 
 - Game 2's main thread stopped at 476 s (after the script) with the pending sets at 0/100; the title's
   watchdog ended it at 0x2215C35. Not the pending-set overflow. Cause unknown; 0.0.61 had set engine health 0 on
   every copy by then. Watch for it in 0.0.62 runs.
+
+## c93-46 (0.0.62, 2026-12-07): area hosting (A118) and the health scale fix
+
+- Health: every vehicle and copy reads body `fa` engine `fa` (250 = full) on both games. Fixed.
+- **Host leaves (t=40, respawn 320 m away).** Server: `world #3 hosts its own area`. Game 2 took over 31 walkers,
+  3 drivers, 6 peds in a scenario, 3 traffic cars and 39 parked cars. Peds on foot within 100 m of game 2:
+  37 before, 52 / 61 / 52 / 50 at 6 / 14 / 34 / 54 s after (the title adds its own); 39 of the 40 taken peds
+  still alive 54 s later. Their task lists changed from the copy's (33, 264, 357) to the title's wander set
+  (12, 238, 240, 255), walking 1.1-1.8 m/s; scenario tasks (113, 114, 116, 163, 164) stayed.
+- **Meeting again.** At t=100 game 2 was moved to game 1 by the menu's long teleport (not part of the script;
+  a key press in that window), so game 2 was the one that moved: `world #3 follows #1`, its taken NPCs were
+  removed (142) and game 1's arrived as copies (41 peds, 3-9 cars, 20-27 parked). The planned direction (game 1
+  returns and follows game 2) was therefore not measured. Game 1's own watch step then warped it away and back
+  within 2 s; the server followed both changes.
+- **Follower leaves (t=180, game 2 dies, respawns 290 m away at another hospital).** Game 2 took over 36
+  walkers, 3 drivers, 5 cars, 34 parked where it died, and dropped the ones farther than 250 m after the
+  respawn (11 peds, 5 cars left in range).
+- Both games ran to the end of the script; pending sets 0-2/100.
+- Not measured: a third player in the area while the host changes (its copies are dropped and remade under
+  the new host's keys), and host returning to a place another player kept.
