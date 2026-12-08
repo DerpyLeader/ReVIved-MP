@@ -352,3 +352,27 @@ The body's aim task is on by default (`REVIVED_AIM_TASK=0` turns it off) and aim
   pointing forward and down (their camera was pitched down).
 **Not checked yet:** how exact the pose's direction looks, aiming while walking, long guns, shots fired by a
 real click with this build, aiming from a car.
+
+## 2026-12-08 01:08Z: first packed, scripted session (c93-30; DLL c954 `00ffdecb…1261`, server/bot bin c953, runner 0.4.7)
+
+How it ran: both command files and `live.txt` written once, 30 s after the job started. `ready` held each
+script until the other player's body existed, `align 20` set a common time zero, `until T` kept the two in
+step, and the runner's `on LABEL` lines took screenshots at the right steps. Windows side by side, 1720x1392
+each. (c93-29 had failed: the a90 server on the PC rejected every datagram carrying `Event::AmbientOutfit`
+and timed both players out. Server and bot rebuilt.)
+
+| Check | Result |
+|---|---|
+| Parked cars, at the start | within 30 m 10/10, 45 m 18/18, 60 m 24/25, 90 m 52/60 host cars present with the same model at the same spot |
+| Ped copies, quiet spot (REVIVED_AMBIENT_PEDS=1 both) | 16-17 copies, mean 0.07-0.14 m from the host's peds, worst 1.2 m |
+| Ped copies, busy road | 5-16 copies, mean 0.4-1.9 m, worst 7.7 m |
+| Scripted shots | 3 + 3 sent, 6 played, same end point in both games; bodies did not really fire (`bodies_fired_real=0`) |
+| Walking error | 0.4-1.0 m at 1.4-1.5 m/s |
+| Standing on a car | host z 3.9, body z 4.3, 0.0 m off horizontally, pinned (0.4 m too high) |
+| World-car entry and drive | body in the parked copy (adopted), 0.1 m off; 0.9 m after the drive |
+| Host dies, other player walking | other game's player kept 1.35-1.69 m/s for the 12 s after the kill: not slowed |
+| Busy road, traffic copies capped | frozen about 32 s after arriving with 4-6 copies and none made after the first seconds |
+
+Did not work in this session: `aim on` (simulate aiming) and the real right-click both left the aim camera
+off in game 1 (they worked in c93-26..28), so the aim pose, real shots and aim-while-walking were not
+exercised; the scripted `jump` did not start a jump.
