@@ -255,8 +255,8 @@ impl World {
                     let max = errs.iter().map(|e| e.0).fold(0.0f32, f32::max);
                     let list: Vec<String> = errs.iter().map(|(e, v)| format!("{e:.1}m@{v:.0}mps")).collect();
                     self.cmd.log.push(format!(
-                        "traffic: label={} copies={} mean_err={mean:.2} max_err={max:.2} [{}] made={} gone={} warps={} parked_have={} spot_cleared={} late_deletes={} host_seen=[{}]",
-                        a.unwrap_or("-"), errs.len(), list.join(" "), self.amb_made, self.amb_gone, self.amb_warps, self.amb_parked.len(), self.spot_cleared, GRAVE_DELETED.load(Relaxed), self.ambient_seen
+                        "traffic: label={} copies={} mean_err={mean:.2} max_err={max:.2} [{}] made={} gone={} warps={} parked_have={} spot_cleared={} late_deletes={} mission={} host_seen=[{}]",
+                        a.unwrap_or("-"), errs.len(), list.join(" "), self.amb_made, self.amb_gone, self.amb_warps, self.amb_parked.len(), self.spot_cleared, GRAVE_DELETED.load(Relaxed), MISSION_MARKED.load(Relaxed), self.ambient_seen
                     ));
                     "logged".into()
                 }

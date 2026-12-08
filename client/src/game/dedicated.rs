@@ -1249,6 +1249,11 @@ impl World {
             if self.menu.log.is_none() && !self.grey.log.is_empty() {
                 self.menu.log = Some(self.grey.log.remove(0));
             }
+            if amb_mission() && N_RELEASE.load(Relaxed) == 0 {
+                if let Some(n) = self.native(N_SET_ENTITY_AS_MISSION_ENTITY) {
+                    N_RELEASE.store(n as u64, Relaxed);
+                }
+            }
             bury_cars();
             crumb("clock");
             self.clock_sync();
@@ -2627,6 +2632,12 @@ impl World {
                     let awake = unsafe { engine::add_entity_to_world_and_wake(ptr) };
                     self.models.done(req_id);
                     let car = Car { slot: engine::Pool::Vehicles.slot_of(ptr), ptr, model: e.model, params, born: now, awake, seated: false, adopted: false, started: false, last_heading: None };
+                    if amb_mission() {
+                        if let Some(n) = self.native(N_SET_ENTITY_AS_MISSION_ENTITY) {
+                            unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).bool(true).bool(true), 0) };
+                            MISSION_MARKED.fetch_add(1, Relaxed);
+                        }
+                    }
                     self.amb_cars.insert(e.key, (car, e, now));
                     self.amb_made += 1;
                     self.amb_made_last = Some(now);
@@ -3016,7 +3027,7 @@ impl Car {
     fn remove(mut self) {
         if self.live() && !self.adopted {
             if self.old_enough() {
-                unsafe { engine::delete_vehicle(self.ptr) };
+                unsafe { release_and_delete(self.ptr) };
             } else if let (Some(slot), Ok(mut g)) = (engine::Pool::Vehicles.slot_of(self.ptr), CAR_GRAVE.lock()) {
                 // Too young to delete safely: the tick deletes it once it is old enough (if that slot still
                 // holds this very car: c93-22 went down at load with pointer-only bookkeeping).
@@ -3248,6 +3259,28 @@ pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 /// 8 = traffic copies made but not steered, 16 = steered without the angular-velocity native.
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
 
+/// c93-24 (opt-in, REVIVED_AMB_MISSION=1): traffic copies are marked as mission entities so the title's
+/// population code leaves them alone (it removes, reuses or takes over empty random cars on a road), and
+/// released again just before we delete them.
+fn amb_mission() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_AMB_MISSION").is_ok_and(|v| v == "1"))
+}
+pub(super) static MISSION_MARKED: AtomicU64 = AtomicU64::new(0);
+const N_SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
+static N_RELEASE: AtomicU64 = AtomicU64::new(0);
+unsafe fn release_and_delete(veh: usize) {
+    if engine::delete_vehicle(veh) {
+        return;
+    }
+    let f = N_RELEASE.load(Relaxed) as usize;
+    if amb_mission() && f != 0 {
+        // delete_vehicle refuses script-owned cars: give it back to the population first.
+        cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(veh))).bool(false).bool(false), 0);
+        engine::delete_vehicle(veh);
+    }
+}
+
 /// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
 static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant)>> = Mutex::new(Vec::new());
 pub(super) static GRAVE_DELETED: AtomicU64 = AtomicU64::new(0);
@@ -3260,7 +3293,7 @@ fn bury_cars() {
         if born.elapsed() < Duration::from_millis(g::vehicle_params::KEEP_MS + 2000) {
             return true;
         }
-        unsafe { engine::delete_vehicle(*ptr) };
+        unsafe { release_and_delete(*ptr) };
         GRAVE_DELETED.fetch_add(1, Relaxed);
         false
     });
