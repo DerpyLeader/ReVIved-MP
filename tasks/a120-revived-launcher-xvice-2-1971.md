@@ -22,3 +22,5 @@ OK from the tester ChoccyMilk in chat 2026-12-08: the launcher is the ReVIved La
   root. Fixed: two swaps in one second no longer merge into one backup folder. 22 tests. Saves page: larp's save now /
   slots / backups / saves from elsewhere; slots selectable on Play. About: Radmin VPN + Hamachi links. Saves stay out of the
   repo and releases (tester's question; players share exports person to person).
+
+- 2026-12-08: 2.0.1 (fa5abea): Saves page lists the game's own slots like its Load menu (Autosave, Save slot 1, 2…, with mission and time), explains each button; Host welcome-message hint corrected (motd is sent as chat id 0 but the client draws no chat yet). On the PC as ReVIved-Launcher-2.0.1.exe beside 2.0.0, sha256 a7f7493c…caa90 verified.
