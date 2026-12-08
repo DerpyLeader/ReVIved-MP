@@ -711,6 +711,9 @@ struct World {
     /// until this time our own NPCs and cars stay, and each one that matches an entity the new host reports
     /// (same model, within 3 m / 4 m) becomes our copy of it instead of being removed and made again.
     claim_until: Option<Instant>,
+    /// A118: per new host's ped key, our own simplified ped it replaces (pointer, pool generation, since).
+    amb_swap: BTreeMap<u16, (usize, u32, Instant)>,
+    swap_candidate: Option<(usize, u32)>,
     handed_peds: Vec<Actor>,
     handed_cars: Vec<Car>,
     /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
@@ -1252,6 +1255,7 @@ impl World {
             if host != self.amb_host_prev {
                 let prev = std::mem::replace(&mut self.amb_host_prev, host);
                 self.veh_look_sent.clear();
+                self.amb_swap.clear();
                 let followed = prev & 0xff != 0 && prev & 0x100 == 0;
                 if prev & 0x100 != 0 && host & 0xff != 0 && host & 0x100 == 0 && handover_on() {
                     self.claim_until = Some(Instant::now() + Duration::from_millis(CLAIM_MS));
@@ -2583,11 +2587,14 @@ impl World {
                 }
                 // A118: just after we stopped hosting, our own ped that this one is (same model, within 3 m,
                 // in a car or not as the host's is) becomes the copy: nothing disappears and comes back.
-                if self.claim_until.is_some_and(|t| now < t) {
+                if self.claim_until.is_some_and(|t| now < t) && !self.amb_swap.contains_key(&e.key) {
                     if let Some(actor) = self.claim_ped(e.model, at0, is_driver, now) {
                         self.amb_peds.insert(e.key, (actor, e, now, None));
                         PEDS_CLAIMED.fetch_add(1, Relaxed);
                         continue;
+                    }
+                    if let Some((ptr, generation)) = self.swap_candidate.take() {
+                        self.amb_swap.insert(e.key, (ptr, generation, now));
                     }
                 }
                 let req_id = 150 + (e.key % 40) as u8;
@@ -2739,10 +2746,11 @@ impl World {
         // dressed the copy is not drawn, so nobody sees an undressed NPC (the title draws such a ped as a
         // bare low-detail model: the tester's "just loaded as a LOD model"). 4 s at most until 0.0.63.
         if let Some(n) = self.native(N_SET_ENTITY_VISIBLE) {
-            for (a, _, _, _) in self.amb_peds.values_mut() {
+            for (k, (a, _, _, _)) in self.amb_peds.iter_mut() {
                 // 0.0.64: for as long as it is undressed and within 75 m of us (further off the title draws
                 // its own peds without a body too); every copy that near gets an outfit within seconds.
-                let hide = !a.dressed && unsafe { engine::position(a.ptr) }.distance(me_at) < 75.0;
+                // 0.0.65: and while our own ped it will replace still stands in for it (A118).
+                let hide = !a.dressed && (self.amb_swap.contains_key(k) || unsafe { engine::position(a.ptr) }.distance(me_at) < 75.0);
                 if hide != a.pinned {
                     // `pinned` is unused on ped copies: here it records "hidden".
                     a.pinned = hide;
@@ -2751,6 +2759,40 @@ impl World {
                         HIDDEN_UNDRESSED.fetch_add(1, Relaxed);
                     }
                 }
+            }
+        }
+        // A118: a copy that is dressed takes the place of the own ped it was paired with: put on that ped's
+        // spot, facing its way, and the ped is removed in the same tick. A pair ends without that when the
+        // copy or the ped is gone, or after 20 s (the ped is then cleared like any other of ours).
+        if !self.amb_swap.is_empty() {
+            let mut over: Vec<u16> = Vec::new();
+            for (k, (ptr, generation, since)) in self.amb_swap.iter() {
+                let live = engine::Pool::Peds.slot_of(*ptr) == Some(*generation);
+                match self.amb_peds.get(k) {
+                    Some((a, _, _, _)) if a.live() && a.dressed => {
+                        // SAFETY: both peds are live pool peds (checked above); plain position writes.
+                        unsafe {
+                            if live && engine::ped_vehicle(*ptr).is_none() {
+                                let (at, h) = (engine::position(*ptr), engine::heading(*ptr));
+                                if at.distance(me_at) > 1.2 && at.distance(engine::position(a.ptr)) < 12.0 {
+                                    engine::set_entity_position(a.ptr, at, true);
+                                    engine::set_entity_heading(a.ptr, h);
+                                }
+                                engine::delete_ped(*ptr);
+                                PEDS_SWAPPED.fetch_add(1, Relaxed);
+                            }
+                        }
+                        over.push(*k);
+                    }
+                    Some(_) if live && since.elapsed() < Duration::from_secs(20) => {}
+                    _ => {
+                        PEDS_SWAP_LOST.fetch_add(1, Relaxed);
+                        over.push(*k);
+                    }
+                }
+            }
+            for k in over {
+                self.amb_swap.remove(&k);
             }
         }
         // Diagnostic every 5 s: outfit items on our copies vs on real peds nearby (is a created ped dressed?).
@@ -3922,7 +3964,8 @@ let full = ped_has_health(ped);
     /// marked dressed (the title dressed it).
     fn claim_ped(&mut self, model: u32, at: Vec3, in_car: bool, now: Instant) -> Option<Actor> {
         let local = engine::local_ped();
-        let taken: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(std::iter::once(local)).collect();
+        let taken: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(self.amb_swap.values().map(|s| s.0)).chain(std::iter::once(local)).collect();
+        self.swap_candidate = None;
         // SAFETY: live pool peds; positions and models are plain reads.
         let ptr = unsafe {
             engine::Pool::Peds
@@ -3945,7 +3988,24 @@ let full = ped_has_health(ped);
         }
         // c93-53: a ped without the components the copy code asks about stays the title's own.
         if !unsafe { ped_claimable(ptr) } {
+            // c93-60/61: 46-47 of about 60 tries ended here, all on a ped without the task component and the
+            // two next to it: the title keeps its pedestrians away from the camera in a simplified form that
+            // cannot be driven as a copy (making one a mission entity changed nothing: made_fit=0). Such a
+            // ped is paired with the new host's instead: it stays until the copy made for it is dressed,
+            // then the copy takes its place on its spot (`swap_tick`).
+            // SAFETY: a live pool ped; the lookups are checked by their first bytes.
+            unsafe {
+                if !ped_has_tasks(ptr) {
+                    CLAIM_LACKS[0].fetch_add(1, Relaxed);
+                }
+                for i in 0..PED_COMPS.len() {
+                    if !ped_comp(i, ptr) {
+                        CLAIM_LACKS[i + 1].fetch_add(1, Relaxed);
+                    }
+                }
+            }
             CLAIM_MISS.2.fetch_add(1, Relaxed);
+            self.swap_candidate = engine::Pool::Peds.slot_of(ptr).map(|g| (ptr, g));
             return None;
         }
         if let Some(i) = self.handed_peds.iter().position(|a| a.ptr == ptr) {
@@ -4095,7 +4155,7 @@ let full = ped_has_health(ped);
     /// the host's arrive as copies. Never the player, our bodies or copies.
     fn clear_local_walkers(&mut self, local: usize, max: usize) {
         let me = unsafe { engine::position(local) };
-        let keep: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
+        let keep: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(self.amb_swap.values().map(|s| s.0)).collect();
         let mut done = 0;
         for ped in engine::Pool::Peds.live() {
             if done >= max {
@@ -5796,9 +5856,17 @@ const N_TASK_VEHICLE_DRIVE_WANDER: u64 = 0x62CC_82FF_B7FE_BD6A;
 const DRIVE_STYLE_NORMAL: u32 = 786_603;
 pub(super) static HANDOVERS: AtomicU64 = AtomicU64::new(0);
 /// A118: how long after we stop hosting our own NPCs and cars are kept for matching against the new host's.
-const CLAIM_MS: u64 = 4000;
+const CLAIM_MS: u64 = 6000;
 pub(super) static HANDBACKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PEDS_CLAIMED: AtomicU64 = AtomicU64::new(0);
+/// A118: per component (tasks, then `PED_COMPS` in order), tries where the nearest ped lacked it; and peds
+/// that had every component once they were made a mission entity.
+pub(super) static CLAIM_LACKS: [AtomicU64; 5] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+pub(super) static CLAIM_MADE_FIT: AtomicU64 = AtomicU64::new(0);
+/// A118: own simplified peds replaced on their spot by the dressed copy made for them, and pairs that ended
+/// without that.
+pub(super) static PEDS_SWAPPED: AtomicU64 = AtomicU64::new(0);
+pub(super) static PEDS_SWAP_LOST: AtomicU64 = AtomicU64::new(0);
 /// A118: how far the new host's ped may be from our own ped of the same model to be taken as the same one.
 const CLAIM_PED_M: f32 = 8.0;
 /// A118: tries that matched no ped: none of that model left, the nearest one too far (and the sum of those
