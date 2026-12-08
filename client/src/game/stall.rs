@@ -1,7 +1,8 @@
 //! Stalled-thread sampler (A106). When the title's main thread stops (its own watchdog then aborts 30 s
 //! later, at 0x2215C35), nothing in our tick can say where it is stuck: the tick has returned. This samples
-//! every other thread of the process from the status thread: where it is executing (as an RVA of the game
-//! image when it is inside it) and the first return addresses on its stack that point into the image's code.
+//! every other thread of the process from the status thread: its real call chain, unwound with the system's
+//! unwind tables, as RVAs of the game image (innermost first; `wait>` = it is blocked outside the image,
+//! `|` = frames outside the image in between; identical chains are counted once, `*` = our tick's thread).
 //! Read the RVAs with `tools/analysis/natdis.py near|func`.
 //!
 //! Nothing is allocated while a thread is suspended (it may hold the heap lock).
@@ -41,8 +42,30 @@ mod imp {
         fn CloseHandle(handle: isize) -> i32;
     }
 
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn RtlLookupFunctionEntry(pc: u64, image_base: *mut u64, history: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn RtlVirtualUnwind(
+            handler_type: u32,
+            image_base: u64,
+            pc: u64,
+            entry: *mut core::ffi::c_void,
+            context: *mut Context,
+            handler_data: *mut *mut core::ffi::c_void,
+            establisher: *mut u64,
+            pointers: *mut core::ffi::c_void,
+        ) -> *mut core::ffi::c_void;
+    }
+
     const MAX_THREADS: usize = 128;
-    const STACK_WORDS: usize = 384;
+    const MAX_FRAMES: usize = 40;
+
+    fn rd64(c: &Context, off: usize) -> u64 {
+        u64::from_le_bytes(c.0[off..off + 8].try_into().unwrap_or([0; 8]))
+    }
+    fn wr64(c: &mut Context, off: usize, v: u64) {
+        c.0[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
 
     pub fn sample(base: usize, mark_tid: u32) -> String {
         let mut tids = [0u32; MAX_THREADS];
@@ -70,13 +93,13 @@ mod imp {
             CloseHandle(snap);
         }
         let in_code = |a: u64| (a as usize) >= base + 0x1000 && (a as usize) < base + CODE_END;
-        let mut out = String::new();
-        let (mut shown, mut outside) = (0, 0);
-        let mut stack = [0u64; STACK_WORDS];
+        // Each thread's real call chain (unwound with the system's unwind tables while it is suspended).
+        let mut stacks: Vec<(Vec<u64>, bool)> = Vec::with_capacity(n);
         for &tid in &tids[..n] {
-            let (mut rip, mut got, mut words) = (0u64, false, 0usize);
+            let mut frames = [0u64; MAX_FRAMES];
+            let mut count = 0usize;
             // SAFETY: the thread is suspended only between SuspendThread and ResumeThread, and nothing in
-            // between allocates or takes a lock of ours.
+            // between allocates or takes a lock of ours; the stack reads go through the checked reader.
             unsafe {
                 let h = OpenThread(0x4A, 0, tid);
                 if h == 0 {
@@ -84,16 +107,30 @@ mod imp {
                 }
                 if SuspendThread(h) != u32::MAX {
                     let mut c = Context([0; 0x4D0]);
-                    c.0[0x30..0x34].copy_from_slice(&0x0010_0003u32.to_le_bytes());
+                    c.0[0x30..0x34].copy_from_slice(&0x0010_000Bu32.to_le_bytes());
                     if GetThreadContext(h, &mut c) != 0 {
-                        rip = u64::from_le_bytes(c.0[0xF8..0x100].try_into().unwrap_or([0; 8]));
-                        let rsp = u64::from_le_bytes(c.0[0x98..0xA0].try_into().unwrap_or([0; 8])) as usize;
-                        got = true;
-                        for len in [STACK_WORDS, 96, 24] {
-                            let bytes = core::slice::from_raw_parts_mut(stack.as_mut_ptr().cast::<u8>(), len * 8);
-                            if crate::game::mem::read_into(rsp, bytes) {
-                                words = len;
+                        while count < MAX_FRAMES {
+                            let rip = rd64(&c, 0xF8);
+                            if rip < 0x1_0000 {
                                 break;
+                            }
+                            frames[count] = rip;
+                            count += 1;
+                            let mut image = 0u64;
+                            let entry = RtlLookupFunctionEntry(rip, &mut image, core::ptr::null_mut());
+                            if entry.is_null() {
+                                // A leaf: the return address is at the top of the stack.
+                                let rsp = rd64(&c, 0x98) as usize;
+                                let mut ret = [0u8; 8];
+                                if !crate::game::mem::read_into(rsp, &mut ret) {
+                                    break;
+                                }
+                                wr64(&mut c, 0xF8, u64::from_le_bytes(ret));
+                                wr64(&mut c, 0x98, rsp as u64 + 8);
+                            } else {
+                                let mut data = core::ptr::null_mut();
+                                let mut frame = 0u64;
+                                RtlVirtualUnwind(0, image, rip, entry, &mut c, &mut data, &mut frame, core::ptr::null_mut());
                             }
                         }
                     }
@@ -101,23 +138,47 @@ mod imp {
                 }
                 CloseHandle(h);
             }
-            if !got {
-                continue;
+            if count > 0 {
+                stacks.push((frames[..count].to_vec(), tid == mark_tid));
             }
-            let frames: Vec<u64> = stack[..words].iter().copied().filter(|a| in_code(*a)).take(10).collect();
-            if !in_code(rip) && frames.is_empty() {
+        }
+        // Same chain on several threads (idle workers): one entry with a count.
+        let mut seen: Vec<(String, usize, bool)> = Vec::new();
+        let mut outside = 0;
+        for (frames, home) in &stacks {
+            if !frames.iter().any(|a| in_code(*a)) {
                 outside += 1;
                 continue;
             }
-            shown += 1;
-            if shown > 40 {
-                continue;
+            let mut text = String::new();
+            let mut gap = false;
+            for a in frames {
+                if in_code(*a) {
+                    if !text.is_empty() {
+                        text.push(if gap { '|' } else { ',' });
+                    }
+                    text.push_str(&format!("{:x}", *a as usize - base));
+                    gap = false;
+                } else {
+                    gap = true;
+                }
             }
-            let at = if in_code(rip) { format!("img+{:#x}", rip as usize - base) } else { "outside".to_string() };
-            let ret: Vec<String> = frames.iter().map(|a| format!("{:#x}", *a as usize - base)).collect();
-            out.push_str(&format!(" t{tid}{}: at={at} ret=[{}];", if tid == mark_tid { "*" } else { "" }, ret.join(",")));
+            if frames.first().is_some_and(|a| !in_code(*a)) {
+                text.insert_str(0, "wait>");
+            }
+            match seen.iter_mut().find(|(t, _, _)| *t == text) {
+                Some(s) => {
+                    s.1 += 1;
+                    s.2 |= *home;
+                }
+                None => seen.push((text, 1, *home)),
+            }
         }
-        format!("threads={n} with_game_frames={shown} other={outside}{out}")
+        let mut out = format!("threads={n} no_game_frames={outside}");
+        for (text, count, home) in seen {
+            out.push_str(&format!(" {count}x{}[{text}]", if home { "*" } else { "" }));
+        }
+        out
     }
 }
 

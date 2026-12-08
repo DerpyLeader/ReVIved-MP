@@ -1351,6 +1351,22 @@ impl World {
         // A78/B103: other players' shots, fired by their bodies (the game's muzzle flash and sound).
         let n_bullet = if bullet_shots() { self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) } else { None };
         crumb("shots");
+        let natives: BTreeMap<u64, usize> = if body_fire() {
+            [N_SET_PED_INFINITE_AMMO_CLIP, N_REFILL_AMMO_IN_CURRENT_PED_WEAPON, N_IS_PED_SHOOTING]
+                .into_iter()
+                .filter_map(|h| self.native(h).map(|n| (h, n)))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        // Is any body firing its own gun this tick? (the proof for A108)
+        if let Some(n) = natives.get(&N_IS_PED_SHOOTING).copied() {
+            for a in self.actors.values().filter(|a| a.live() && a.dressed) {
+                if unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(a.ptr))), 1).bool() } {
+                    BODY_SHOOTING_TICKS.fetch_add(1, Relaxed);
+                }
+            }
+        }
         let shots: Vec<(u8, [f64; 3], [f32; 3], u32)> = super::REMOTE_SHOTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
         for (id, origin, dir, weapon) in shots {
             let Some(actor) = self.actors.get_mut(&id).filter(|a| a.live() && a.dressed) else { continue };
@@ -1367,6 +1383,21 @@ impl World {
                 *l = format!("dir={:.2},{:.2},{:.2} target={:.1},{:.1},{:.1}", dir[0], dir[1], dir[2], target.x, target.y, target.z);
             }
             let body = Handle(unsafe { engine::script_handle(actor.ptr) });
+            // A108 (opt-in, REVIVED_BODY_FIRE=1): the title ignored SET_PED_SHOOTS_AT_COORD for our bodies
+            // (a78-01). Try with a full, endless clip, so the body's own gun fires and plays its animation.
+            if body_fire() {
+                for hash in [N_SET_PED_INFINITE_AMMO_CLIP, N_REFILL_AMMO_IN_CURRENT_PED_WEAPON] {
+                    if let Some(n) = natives.get(&hash).copied() {
+                        unsafe {
+                            if hash == N_SET_PED_INFINITE_AMMO_CLIP {
+                                cmd::invoke(n, Args::new().handle(body).bool(true), 0);
+                            } else {
+                                cmd::invoke(n, Args::new().handle(body), 1);
+                            }
+                        }
+                    }
+                }
+            }
             unsafe {
                 cmd::call(&g::SET_PED_SHOOTS_AT_COORD, Args::new().handle(body).vec3(target).bool(true), 0);
             }
@@ -3347,6 +3378,15 @@ unsafe fn release_and_delete(veh: usize) {
         engine::delete_vehicle(veh);
     }
 }
+
+fn body_fire() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_BODY_FIRE").is_ok_and(|v| v == "1"))
+}
+pub(super) static BODY_SHOOTING_TICKS: AtomicU64 = AtomicU64::new(0);
+const N_SET_PED_INFINITE_AMMO_CLIP: u64 = 0x4943_58BE_0455_E1F9;
+const N_REFILL_AMMO_IN_CURRENT_PED_WEAPON: u64 = 0x543F_AA0B_F5D5_4848;
+const N_IS_PED_SHOOTING: u64 = 0x32F8_0E5E_CB9E_97D7;
 
 /// Cars to delete once they are old enough (see `Car::old_enough`): (vehicle, when it was made).
 static CAR_GRAVE: Mutex<Vec<(usize, u32, Instant)>> = Mutex::new(Vec::new());

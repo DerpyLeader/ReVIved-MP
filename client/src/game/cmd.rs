@@ -524,7 +524,7 @@ impl World {
         let la = crate::game::LOCAL_AIM.load(Relaxed);
         let cam = crate::game::real::live_camera_aim().map(|(_, f)| ((-f[0]).atan2(f[1]).to_degrees(), f[2].clamp(-1.0, 1.0).asin().to_degrees()));
         s.push_str(&format!(
-            " aim=[sent={} cam_yaw={:.0} cam_pitch={:.0} body_heading={:.0}] last_shot_seen=[{}] bodies_fired_real={} body_ammo={}",
+            " aim=[sent={} cam_yaw={:.0} cam_pitch={:.0} body_heading={:.0}] last_shot_seen=[{}] bodies_fired_real={} body_ammo={} body_shooting_ticks={}",
             la >> 63,
             cam.map_or(f32::NAN, |c| c.0),
             cam.map_or(f32::NAN, |c| c.1),
@@ -532,6 +532,7 @@ impl World {
             LAST_SHOT_SEEN.lock().map(|l| l.clone()).unwrap_or_default(),
             self.shots_fired_real,
             self.gunner_ammo,
+            BODY_SHOOTING_TICKS.load(Relaxed),
         ));
         for p in peers {
             s.push_str(&format!(
