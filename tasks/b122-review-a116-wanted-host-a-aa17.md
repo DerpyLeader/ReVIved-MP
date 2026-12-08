@@ -1,8 +1,8 @@
 title: B122 Review: A116 wanted host + A115 outfit refs on the server (0.0.64/0.0.65)
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-b
-updated: 2026-12-08T15:34:11Z
+updated: 2026-12-08T15:35:26Z
 
 ## Details
 Self-filed by agent-b (helper order: no Review:/help-ok task free; A106 sits on dedicated.rs in the lead's status). Read d4a7913/2059d90 server + protocol changes, add edge-case tests in server/src/ambient.rs, report in notes. No wire change, no direction changes.
@@ -23,3 +23,4 @@ floor 0.0.64, protocol "Outfit asset references"). Verdict: no bugs found; the r
   client's 1 s/2 s resend of 0 covers a drop. OK.
 - Outfit refs: count still <= 64 pairs (MAX_OUTFIT), server passes them unread, backlog pacing unaffected. OK.
 - No wire change, no Cargo bump (Cargo.toml version is the lead's build stream; rides in the next one).
+- 2026-12-08T15:35:26Z (agent-b): No bugs in A116 wanted-host server rules; 3 edge-case tests (95d307f); hold-time idea left to the lead
