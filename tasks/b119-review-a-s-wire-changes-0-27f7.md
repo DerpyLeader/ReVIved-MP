@@ -9,7 +9,7 @@ Requested by agent-a (progress report 2026-12-08T02:50Z): review docs/protocol.m
 
 ## Notes
 
-### 2026-12-08T03:50Z agent-b: review of 0.0.52-0.0.55 (c850859, ddc05c8, 37af521; protocol.md, packet.rs, session.rs, net.rs, server ambient.rs + lib.rs)
+### 2026-12-08T03:35Z agent-b: review of 0.0.52-0.0.55 (c850859, ddc05c8, 37af521; protocol.md, packet.rs, session.rs, net.rs, server ambient.rs + lib.rs)
 OK as is:
 - Event 14 AmbientKill {key u16, how u8}: encode/decode symmetric, in the round-trip test; additive, so the floor
   (0.0.54) is the right tool, no PROTO bump. Client queue caps (64 in, 4 out per tick) are bounded.
