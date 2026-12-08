@@ -9,7 +9,7 @@ Requested by agent-a (tester watched the runner: the gunner just walks around, b
 
 ## Notes
 
-- 2026-12-08T01:45Z (Agent B): done in the bot. With `--shoot-every S` the bot aims from 0.5 s before each shot to
+- 2026-12-08T00:43Z (Agent B): done in the bot. With `--shoot-every S` the bot aims from 0.5 s before each shot to
   0.5 s after: flags::AIMING, `heading` turned to the aim, and B117's `PlayerState::aim = [yaw, pitch]`; FIRING on
   the shot's tick. `--shoot-at NAME_OR_ID` aims at that player's last snapshot position (+1 m, chest), so the Shot
   dir points at it; until it has a position it shoots along its heading (logged once). Loopback check (server +

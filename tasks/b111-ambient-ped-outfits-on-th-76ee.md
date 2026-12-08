@@ -9,7 +9,7 @@ Requested by agent-a (A80): a80-09 shows created peds come undressed (0 outfit i
 
 ## Notes
 
-- 2026-12-08T02:30Z (Agent B): wire side done; rides the 0.0.50 floor that B117 set (no new bump).
+- 2026-12-08T00:47Z (Agent B): wire side done; rides the 0.0.50 floor that B117 set (no new bump).
   - `Event::AmbientOutfit { key: u16, items }` (type 13, items as Outfit, ≤ 64). Host session drains
     game::AMBIENT_OUTFITS_OUT, up to 8 per tick, only while it's the host and joined; the rest wait.
   - Server: only the host's are kept (newest 256 per key) and relayed to everyone else; a joiner or restarted

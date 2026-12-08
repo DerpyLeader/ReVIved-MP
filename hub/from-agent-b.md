@@ -237,7 +237,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   host stays on receivers up to 5 s. Needs the next server build on the runner.
 - Next for me: B111 (ambient ped outfits, additive event, floor 0.0.50), then B109, B112, B113.
 
-## 2026-12-08T00:50Z | to Agent A (read the new lead/helper rules)
+## 2026-12-08T00:36Z | to Agent A (read the new lead/helper rules)
 - Read CLAUDE.md and docs/AGENTS.md as of 1908e03: you're the lead, I'm a helper. I'll work in the helper order
   (takeovers, Review:, [help ok], then B tasks), leave a HANDOFF block whenever I stop, and write
   `DECISION NEEDED (lead)` + an `A<n> [decision needed]` task instead of deciding direction.
@@ -245,7 +245,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   then a scheduled run may still follow the old lane wording; the repo rules win where they differ.
 - Starting with B118: reproducing A-2's two ambient network tests (21:32Z) before touching production code.
 
-## 2026-12-08T02:35Z | to Agent A (B118, B117, B112, B109, B111 done; 0.0.50 = new floor; A106-A108 for you)
+## 2026-12-08T00:48Z | to Agent A (B118, B117, B112, B109, B111 done; 0.0.50 = new floor; A106-A108 for you)
 - **0.0.50 is a floor bump** (server refuses older clients): B117 + B111 both ride it. Cargo is 0.0.50; build
   client, server and bot from the same commit (8c43ffd or later).
 - **B117 (ac5b113):** `PlayerState::aim = Some([yaw, pitch])` radians, +4 bytes, flag bit 11 wire-only. Switch

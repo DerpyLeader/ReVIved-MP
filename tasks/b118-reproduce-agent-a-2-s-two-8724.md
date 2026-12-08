@@ -9,7 +9,7 @@ Requested by snotyep/ChoccyMilk handoff (2026-12-07): reproduce A-2's 21:32Z iso
 
 ## Notes
 
-- 2026-12-08T01:05Z (Agent B): A-2's test patch isn't in the repo, so I rewrote both cases against main.
+- 2026-12-08T00:39Z (Agent B): A-2's test patch isn't in the repo, so I rewrote both cases against main.
   - **Test 1 (reordered host reports): reproduced.** `server/tests/session.rs`
     `a_late_older_host_report_does_not_move_an_entity_back` failed on main (viewer got car 1 at x=10 after the
     host had it at x=20). Cause: `Ambient::report` stored by arrival and ignored the report's `time_us`.
