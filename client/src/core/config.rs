@@ -20,7 +20,8 @@
 //!
 //! Environment (the runner sets these; they win over the file): `REVIVED_SERVER`, `REVIVED_NAME`,
 //! `REVIVED_PASSWORD`, `REVIVED_ENABLED` (0/1), `REVIVED_TICK_HZ`, `REVIVED_OVERLAY` (0/1), `REVIVED_PUPPETS` (0/1), `REVIVED_AMBIENT` (0/1), `REVIVED_LOG` (log file path),
-//! `REVIVED_CLIENT_STATUS` (status JSON path, off when unset).
+//! `REVIVED_CLIENT_STATUS` (status JSON path, off when unset), `REVIVED_PAD` (A121 split screen: `none` or 0-3,
+//! the one XInput controller this game reads; see `pads.rs`).
 
 use std::fmt;
 
@@ -41,6 +42,8 @@ pub struct Config {
     pub log: Option<String>,
     /// Status JSON for the runner; `None` = none written.
     pub status_file: Option<String>,
+    /// A121: the controller this game reads (split screen); `None` = all, as larp does.
+    pub pad: Option<super::pads::Pad>,
 }
 
 impl Default for Config {
@@ -56,6 +59,7 @@ impl Default for Config {
             ambient: false,
             log: None,
             status_file: None,
+            pad: None,
         }
     }
 }
@@ -144,6 +148,7 @@ impl Config {
             "ambient" => self.ambient = boolean(v, line)?,
             "log" => self.log = (!v.is_empty()).then(|| v.to_string()),
             "status_file" => self.status_file = (!v.is_empty()).then(|| v.to_string()),
+            "pad" => self.pad = super::pads::parse(v).map_err(|e| err(line, format!("pad: {e}")))?,
             _ => return Err(err(line, format!("unknown key {key:?}"))),
         }
         Ok(())
@@ -173,6 +178,7 @@ impl Config {
             ("REVIVED_AMBIENT", "ambient"),
             ("REVIVED_LOG", "log"),
             ("REVIVED_CLIENT_STATUS", "status_file"),
+            ("REVIVED_PAD", "pad"),
         ] {
             if let Some(v) = get(var) {
                 self.set(key, &v, 0).map_err(|e| err(0, format!("{var}: {}", e.msg)))?;

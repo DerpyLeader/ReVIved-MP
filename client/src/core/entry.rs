@@ -134,6 +134,13 @@ unsafe extern "system" fn main_thread(_: *mut c_void) -> u32 {
     log.line(&format!("larp exe {exe} SHA-256 {}", exe_hash.map(|h| hex(&h)).unwrap_or("unreadable".into())));
     log.line(&config_note);
     let Some(cfg) = cfg else { return 0 };
+    // A121: split screen's one controller per game, before the title starts reading pads.
+    if let Some(pad) = cfg.pad {
+        log.line(&match super::pads::install(pad) {
+            Ok(note) => note,
+            Err(e) => format!("controllers: can't limit this game to one ({e}); it reads them all"),
+        });
+    }
     if !cfg.active() {
         log.line(if cfg.enabled { "off: no server set (revived.toml `server` or REVIVED_SERVER)" } else { "off: enabled = false" });
         return 0;

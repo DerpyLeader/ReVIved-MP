@@ -18,6 +18,7 @@ pub mod frame;
 pub mod hook;
 pub mod mock;
 pub mod net;
+pub mod pads;
 pub mod parting;
 pub mod session;
 pub mod tick;
