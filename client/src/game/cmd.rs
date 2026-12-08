@@ -326,6 +326,16 @@ impl World {
                     if verb == "watch" { TEST_WATCH_OFF.store(off, Relaxed) } else { TEST_AMBIENT_OFF.store(off, Relaxed) }
                     format!("{verb} off = {off}")
                 }
+                "threads" => {
+                    let line = stall::sample(HOME.load(Relaxed) as u32);
+                    self.cmd.log.push(format!("threads: label={} {line}", a.unwrap_or("-")));
+                    "sampled".into()
+                }
+                "amb" if a == Some("radius") => {
+                    let n = b.and_then(|v| v.parse::<u32>().ok()).unwrap_or(150);
+                    TEST_AMB_RADIUS.store(n, Relaxed);
+                    format!("traffic copies only within {n} m")
+                }
                 "amb" if a == Some("cap") => {
                     let n = b.and_then(|v| v.parse::<u32>().ok()).unwrap_or(24);
                     TEST_AMB_CAP.store(n, Relaxed);

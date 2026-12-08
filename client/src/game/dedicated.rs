@@ -13,6 +13,8 @@ mod paint;
 mod grey;
 #[path = "cmd.rs"]
 mod cmd_file;
+#[path = "stall.rs"]
+mod stall;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -2665,6 +2667,9 @@ impl World {
                 if players_car {
                     continue;
                 }
+                if at.distance(unsafe { engine::position(engine::local_ped()) }) > TEST_AMB_RADIUS.load(Relaxed) as f32 {
+                    continue;
+                }
                 // c93-19: 19 copies made and 11 removed in 4 s at a busy road, then the title's main thread
                 // stopped. One new traffic copy per 300 ms at most.
                 if self.amb_made_last.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
@@ -2752,15 +2757,29 @@ impl World {
 }
 
 pub fn report() -> String {
+    // A106: our tick has not run since the last status line (5 s apart): the title's main thread has stopped.
+    // Sample where every thread is, on the 2nd and 4th line in a row (10 s and 20 s in).
+    let stall = {
+        static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+        static QUIET: AtomicU32 = AtomicU32::new(0);
+        let calls = CALLS.load(Relaxed) as u64;
+        if LAST.swap(calls, Relaxed) == calls && calls > 0 {
+            let q = QUIET.fetch_add(1, Relaxed) + 1;
+            if q == 2 || q == 4 { format!(" STALL[{q}] {}", stall::sample(HOME.load(Relaxed) as u32)) } else { format!(" STALL[{q}]") }
+        } else {
+            QUIET.store(0, Relaxed);
+            String::new()
+        }
+    };
     let Some(mut w) = WORLD.get().and_then(|m| m.try_lock().ok()) else {
-        return "dedicated: busy".into();
+        return format!("dedicated: busy{stall}");
     };
     let dressed = w.actors.values().filter(|a| a.dressed).count();
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + " " + &blips + &w.paint.report()
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -3304,6 +3323,8 @@ pub(super) static TEST_AMBIENT_OFF: AtomicBool = AtomicBool::new(false);
 pub(super) static TEST_AMB_PARTS_OFF: AtomicU32 = AtomicU32::new(0);
 /// How many traffic copies this client keeps at most (24; lowered by the test command `amb cap N`).
 pub(super) static TEST_AMB_CAP: AtomicU32 = AtomicU32::new(24);
+/// Traffic copies are only made within this many metres of the local player (test command `amb radius N`).
+pub(super) static TEST_AMB_RADIUS: AtomicU32 = AtomicU32::new(150);
 
 /// c93-24 (opt-in, REVIVED_AMB_MISSION=1): traffic copies are marked as mission entities so the title's
 /// population code leaves them alone (it removes, reuses or takes over empty random cars on a road), and
