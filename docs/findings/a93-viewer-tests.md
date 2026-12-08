@@ -327,3 +327,28 @@ is moved there with ambient off, then parts are switched on (`ambient`, `amb par
   player or 3.5 m of their car, and cars waiting for deletion are lifted 300 m up. Loads are fine again
   (c93-24, c93-25).
 - Ambient sync stays off by default (REVIVED_AMBIENT), so ordinary sessions are not exposed to this.
+
+## 2026-12-07 night 2: shots and aim follow the camera (A105; c93-26, c93-27, c93-28; DLLs c950-c952)
+
+**Cause found.** The sender built every shot from the body's heading, flat (`[-sin h, cos h, 0]`), not from the
+camera, and nothing on the wire said where a player aims beyond their body heading. The aim pose task was
+opt-in and aimed flat along the heading.
+
+**Now.** While aiming, `heading` carries the camera yaw and the unused `armor` byte the camera pitch (B117 asks
+for a proper field). A shot's direction is from the shooter's chest to the point 60 m along the camera's view.
+The body's aim task is on by default (`REVIVED_AIM_TASK=0` turns it off) and aims at that point.
+
+**Measured between two real games.**
+- Aim: host camera yaw 55, pitch 3 -> other game yaw 55, pitch 4, body heading 55 (c93-26); yaw -66/-11 ->
+  -66/-11 (c93-27); -34/-8 -> -34/-9 (c93-28). The other direction, with the tester aiming in game 2:
+  -151/-19 -> -151/-19.
+- Shot: direction -0.82, 0.58, 0.05 and end point -997.8, -1805.4, 6.5 identical in both games (c93-26).
+- Aim pose: c950 restarted the task every 0.4 s and the pistol stayed low; c951 restarted only when the aim
+  point moved, but the body stood with its arms down and its slot read unarmed: for a standing player the
+  go-to-while-aiming task ends at once (goal = where it stands; this build has no aim-at-coord task) and the
+  A99 stand-still task replaced it. c952: no stand-still task while the player aims, and a standing body gets a
+  goal 4 m ahead with move ratio 0. Result: the body's gun task was active at both checks 6 s apart, pistol in
+  hand, 0.0 m from its player; a host screenshot shows the other player's body in an aiming stance, gun
+  pointing forward and down (their camera was pitched down).
+**Not checked yet:** how exact the pose's direction looks, aiming while walking, long guns, shots fired by a
+real click with this build, aiming from a car.
