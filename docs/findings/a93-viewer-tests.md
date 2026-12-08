@@ -399,3 +399,21 @@ tester, 22:05; last measured 52 of 60 within 90 m in c93-30, not re-measured sin
 
 Clothing through these runs: copies wear 65-90 % of the original's items at any moment, 0-8 of 10 complete
 (item-by-item streaming; see task A115 for the preset route).
+
+## c93-45 (0.0.61, 2026-12-07): vehicle part states; the health scale bug
+
+- Doors: the host opened doors 0 and 2 of the nearest empty vehicle (key 008c); game 2's copy read `01` then
+  `05` (doors open), and `00` after the host's repair. Door sync works for ambient vehicles.
+- `door break` (SET_VEHICLE_DOOR_BROKEN) did nothing on the host: the read stayed `00` broken. Not solved.
+- **Bug (the tester saw it: "vehicles are all smashed up in client side, host side they appear fine").** Every
+  vehicle read body 00 and engine 00 on both games. Read in the title: GET_VEHICLE_BODY_HEALTH (fn 0x1A9C9C0)
+  and GET_VEHICLE_ENGINE_HEALTH (fn 0x1733D60) return 1.0 minus a damage attribute (0x7570E9F7 / 0xC647B0E0);
+  the setters (fn 0x4A9EE20 / 0x4A9D900) store 1.0 minus the value. Health runs 0..1, not 0..1000 as 0.0.61
+  assumed: it rounded 1.0/4 to 0 and applied "health 0" to every copy. Fixed in 0.0.62 (value x 250 on the
+  wire); the server floor went to 0.0.62 so a 0.0.61 client can't do it to others.
+- Windows: the host reads `30` on every vehicle (windows 4 and 5 "not intact": they don't exist); one copy read
+  `3f` (all gone) while the host's read `30`.
+- Parked within 90 m (same model and place): P1 25/26/31 cars, P2 29/26/35.
+- Game 2's main thread stopped at 476 s (after the script) with the pending sets at 0/100; the title's
+  watchdog ended it at 0x2215C35. Not the pending-set overflow. Cause unknown; 0.0.61 had set engine health 0 on
+  every copy by then. Watch for it in 0.0.62 runs.
