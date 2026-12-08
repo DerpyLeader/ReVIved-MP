@@ -235,9 +235,9 @@ impl World {
     }
 
     pub(super) fn probe_grey(&mut self, local: usize, since: Option<Instant>, peers: &[(u8, String, Vec3)]) {
-        // A91 (opt-in, REVIVED_AIM_TASK=1): the handler the body loop uses while a player aims.
+        // A91/A105 (on unless REVIVED_AIM_TASK=0): the handler the body loop uses while a player aims.
         static AIM_TASK: OnceLock<bool> = OnceLock::new();
-        if *AIM_TASK.get_or_init(|| std::env::var("REVIVED_AIM_TASK").as_deref() == Ok("1")) && AIM_HANDLER.load(Relaxed) == 0 {
+        if *AIM_TASK.get_or_init(|| std::env::var("REVIVED_AIM_TASK").as_deref() != Ok("0")) && AIM_HANDLER.load(Relaxed) == 0 {
             if let Some(h) = self.native(N_GO_TO_COORD_WHILE_AIMING_AT_COORD) {
                 AIM_HANDLER.store(h, Relaxed);
             }

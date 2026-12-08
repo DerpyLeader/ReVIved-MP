@@ -220,6 +220,12 @@ impl GameApi for RealGame {
         if w >> 63 != 0 {
             s.weapon = w as u32;
             s.set(revived_proto::flags::AIMING, w >> 32 & 1 != 0);
+            // A105: while aiming, the heading is the camera's yaw and the (otherwise unused) armor byte its pitch.
+            let aim = super::LOCAL_AIM.load(std::sync::atomic::Ordering::Relaxed);
+            if w >> 32 & 1 != 0 && aim >> 63 != 0 {
+                s.heading = f32::from_bits((aim >> 16) as u32);
+                s.armor = (aim & 0xff) as u8;
+            }
             s.set(revived_proto::flags::JUMPING, w >> 33 & 1 != 0);
             s.set(super::FLAG_CLIMBING, w >> 34 & 1 != 0);
             s.set(super::FLAG_CROUCHING, w >> 35 & 1 != 0);
@@ -337,6 +343,18 @@ mod tests {
 }
 
 /// The dominant camera director's frame right now; callable from the game-frame tick (A74 tags).
+/// A105: where the camera is and which way it looks (unit vector), for aim and shot directions.
+pub fn live_camera_aim() -> Option<([f64; 3], [f32; 3])> {
+    let d = mem::global_ptr(CAM_DOMINANT_DIRECTOR)?;
+    // SAFETY: a ptr_ok director; its frame lies in its first 0x80 bytes.
+    let (f, pos) = unsafe { (mem::vec3(d + DIR_FORWARD), mem::packed_position(d + DIR_POSITION)) };
+    let len = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+    if !(0.5..=1.5).contains(&len) {
+        return None;
+    }
+    Some((pos, [f[0] / len, f[1] / len, f[2] / len]))
+}
+
 pub fn live_camera() -> Option<Camera> {
     let d = mem::global_ptr(CAM_DOMINANT_DIRECTOR)?;
     // SAFETY: a ptr_ok director; its frame lies in its first 0x80 bytes.

@@ -339,12 +339,13 @@ impl World {
                     let at = engine::position(local);
                     let h = engine::heading(local);
                     let w = held_item(local);
+                    let dir = shot_dir(at, h, crate::game::real::live_camera_aim());
                     if let Ok(mut q) = crate::game::LOCAL_SHOTS.lock() {
                         for _ in 0..n {
-                            q.push(([at.x as f64, at.y as f64, at.z as f64 + 0.6], [-h.sin(), h.cos(), 0.0], w));
+                            q.push(([at.x as f64, at.y as f64, at.z as f64 + 0.6], dir, w));
                         }
                     }
-                    format!("queued {n} shot events, weapon {w:08x}")
+                    format!("queued {n} shot events, weapon {w:08x}, dir={:.2},{:.2},{:.2} target={:.1},{:.1},{:.1}", dir[0], dir[1], dir[2], at.x + dir[0] * 60.0, at.y + dir[1] * 60.0, at.z + 0.6 + dir[2] * 60.0)
                 }
                 "cars" => {
                     // Vehicles within R m (default 60): model, place, speed and what this client thinks each is.
@@ -444,7 +445,26 @@ impl World {
             lw >> 33 & 1, lw >> 34 & 1, lw >> 35 & 1,
             JUMPS.load(Relaxed), CLIMBS.load(Relaxed), HEIGHT_FIXES.load(Relaxed), ARM_RETRIES.load(Relaxed),
         ));
+        let la = crate::game::LOCAL_AIM.load(Relaxed);
+        let cam = crate::game::real::live_camera_aim().map(|(_, f)| ((-f[0]).atan2(f[1]).to_degrees(), f[2].clamp(-1.0, 1.0).asin().to_degrees()));
+        s.push_str(&format!(
+            " aim=[sent={} cam_yaw={:.0} cam_pitch={:.0} body_heading={:.0}] last_shot_seen=[{}]",
+            la >> 63,
+            cam.map_or(f32::NAN, |c| c.0),
+            cam.map_or(f32::NAN, |c| c.1),
+            engine::heading(local).to_degrees(),
+            LAST_SHOT_SEEN.lock().map(|l| l.clone()).unwrap_or_default(),
+        ));
         for p in peers {
+            s.push_str(&format!(
+                " net_aim[{}]=[aiming={} yaw={:.0} pitch={} body_heading={:.0} aim_calls={}]",
+                p.name,
+                p.aiming as u8,
+                p.heading.to_degrees(),
+                p.aim_pitch.map_or("none".to_string(), |v| format!("{:.0}", v.to_degrees())),
+                self.actors.get(&p.id).map_or(f32::NAN, |a| engine::heading(a.ptr).to_degrees()),
+                grey::AIM_CALLS.load(Relaxed),
+            ));
             s.push_str(&format!(" net_move[{}]=[jump={} climb={} duck={} pinned={}]", p.name, p.jumping as u8, p.climbing as u8, p.crouching as u8,
                 self.actors.get(&p.id).is_some_and(|a| a.pinned) as u8));
         }

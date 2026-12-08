@@ -29,6 +29,15 @@ pub const LIFE_DEAD: u16 = 1 << 8;
 pub static LOCAL_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The local player's held weapon hash (0 = none) and aiming bit (A78), written by `dedicated`,
 /// sent in PlayerState.weapon / flags::AIMING: bits 0..32 weapon, bit 32 aiming, bit 63 valid.
+/// A105: the local aim, set while aiming: bit 63 valid, bits 16..48 yaw (f32 bits, heading convention),
+/// bits 0..8 the pitch byte (0 = unknown, else 128 + degrees * 1.4).
+pub static LOCAL_AIM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn pitch_byte(pitch_rad: f32) -> u8 {
+    (128.0 + pitch_rad.to_degrees().clamp(-89.0, 89.0) * 1.4).round().clamp(1.0, 255.0) as u8
+}
+pub fn pitch_of(byte: u8) -> Option<f32> {
+    (byte != 0).then(|| ((byte as f32 - 128.0) / 1.4).to_radians())
+}
 /// A102: state flag bits used until the protocol names them (B116).
 pub const FLAG_CLIMBING: u16 = 1 << 9;
 pub const FLAG_CROUCHING: u16 = 1 << 10;

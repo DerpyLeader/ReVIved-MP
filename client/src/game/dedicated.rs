@@ -44,6 +44,8 @@ struct Peer {
     weapon: u32,
     #[allow(dead_code)] // A78: used once B103 brings shots (aim pose)
     aiming: bool,
+    /// A105: the camera pitch of an aiming player (radians), when they sent it.
+    aim_pitch: Option<f32>,
     /// A102: jumping, climbing or vaulting, crouched.
     jumping: bool,
     climbing: bool,
@@ -109,6 +111,7 @@ pub fn publish(views: &[GhostView], camera: Option<&super::Camera>, interactive:
                     vehicle,
                     weapon: v.state.weapon,
                     aiming: v.state.has(revived_proto::flags::AIMING),
+                    aim_pitch: if v.state.has(revived_proto::flags::AIMING) { super::pitch_of(v.state.armor) } else { None },
                     jumping: v.state.has(revived_proto::flags::JUMPING),
                     climbing: v.state.has(FLAG_CLIMBING),
                     crouching: v.state.has(FLAG_CROUCHING),
@@ -1135,6 +1138,16 @@ impl World {
             // given that), so the other side shows the right gun and our ammo is found for shot detection.
             let held = unsafe { held_item(local) };
             let aiming = unsafe { cmd::call(&g::IS_AIM_CAM_ACTIVE, &Args::new(), 1).bool() };
+            // A105: where the camera looks is where we aim and shoot.
+            let cam_aim = super::real::live_camera_aim();
+            match cam_aim {
+                Some((_, f)) if aiming => {
+                    let yaw = (-f[0]).atan2(f[1]);
+                    let pitch = f[2].clamp(-1.0, 1.0).asin();
+                    super::LOCAL_AIM.store(1u64 << 63 | (yaw.to_bits() as u64) << 16 | super::pitch_byte(pitch) as u64, Relaxed);
+                }
+                _ => super::LOCAL_AIM.store(0, Relaxed),
+            }
             // A102: jumping, climbing/vaulting, crouched (bits 33..35; real.rs turns them into state flags).
             let me_h = Handle(unsafe { engine::script_handle(local) });
             let ask = |w: &mut World, hash: u64| w.native(hash).is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(me_h), 1).bool() });
@@ -1165,7 +1178,7 @@ impl World {
                     if w == held && ammo < before && before - ammo <= 8 {
                         let at = unsafe { engine::position(local) };
                         let h = unsafe { engine::heading(local) };
-                        let shot = ([at.x as f64, at.y as f64, at.z as f64 + 0.6], [-h.sin(), h.cos(), 0.0], held);
+                        let shot = ([at.x as f64, at.y as f64, at.z as f64 + 0.6], shot_dir(at, h, cam_aim), held);
                         if let Ok(mut q) = super::LOCAL_SHOTS.lock() {
                             for _ in 0..(before - ammo).min(4) {
                                 q.push(shot);
@@ -1342,10 +1355,13 @@ impl World {
                 continue; // the gun has to be in hand first
             }
             let target = Vec3::new(
-                (origin[0] + dir[0] as f64 * 40.0) as f32,
-                (origin[1] + dir[1] as f64 * 40.0) as f32,
-                (origin[2] + dir[2] as f64 * 40.0) as f32,
+                (origin[0] + dir[0] as f64 * 60.0) as f32,
+                (origin[1] + dir[1] as f64 * 60.0) as f32,
+                (origin[2] + dir[2] as f64 * 60.0) as f32,
             );
+            if let Ok(mut l) = LAST_SHOT_SEEN.lock() {
+                *l = format!("dir={:.2},{:.2},{:.2} target={:.1},{:.1},{:.1}", dir[0], dir[1], dir[2], target.x, target.y, target.z);
+            }
             let body = Handle(unsafe { engine::script_handle(actor.ptr) });
             unsafe {
                 cmd::call(&g::SET_PED_SHOOTS_AT_COORD, Args::new().handle(body).vec3(target).bool(true), 0);
@@ -1784,12 +1800,20 @@ impl World {
                 // A91 (opt-in, REVIVED_AIM_TASK=1): an aiming player's body walks to its goal while
                 // aiming 20 m along the player's heading (a92-07: the gun task starts with this call).
                 let aim_handler = grey::AIM_HANDLER.load(Relaxed);
-                if grey_aim.is_none() && aim_handler != 0 && p.aiming {
-                    let at = Vec3::new(goal.x - p.heading.sin() * 20.0, goal.y + p.heading.cos() * 20.0, goal.z + 0.6);
+                let aiming_now = grey_aim.is_none() && aim_handler != 0 && p.aiming;
+                if aiming_now {
+                    // A105: 20 m along the player's camera (yaw in the heading while aiming, pitch when sent).
+                    let pitch = p.aim_pitch.unwrap_or(0.0);
+                    let at = Vec3::new(
+                        goal.x - p.heading.sin() * pitch.cos() * 20.0,
+                        goal.y + p.heading.cos() * pitch.cos() * 20.0,
+                        goal.z + 0.6 + pitch.sin() * 20.0,
+                    );
                     grey_aim = Some((aim_handler, at, None));
                 }
                 if let Some((handler, at, spot)) = grey_aim {
-                    if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(1000)) {
+                    let every = if aiming_now { 400 } else { 1000 };
+                    if actor.last_goal.is_none_or(|(_, time)| time.elapsed() >= Duration::from_millis(every)) {
                         let handle = Handle(unsafe { engine::script_handle(actor.ptr) });
                         unsafe { Self::grey_aim_task(handler, handle, spot.unwrap_or(goal), at, p.gait) };
                         actor.last_goal = Some((goal, Instant::now()));
@@ -3308,6 +3332,24 @@ pub(super) fn crumb(step: &str) {
         c.push_str(step);
     }
 }
+
+/// A105: a shot's direction: from the shooter's chest to the point 60 m along the camera's view (so the
+/// other side's bullet ends where the crosshair was); the body's heading, flat, only without a camera.
+pub(super) fn shot_dir(at: Vec3, heading: f32, cam: Option<([f64; 3], [f32; 3])>) -> [f32; 3] {
+    match cam {
+        Some((c, f)) => {
+            let d = [
+                (c[0] + f[0] as f64 * 60.0 - at.x as f64) as f32,
+                (c[1] + f[1] as f64 * 60.0 - at.y as f64) as f32,
+                (c[2] + f[2] as f64 * 60.0 - (at.z as f64 + 0.6)) as f32,
+            ];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-3);
+            [d[0] / len, d[1] / len, d[2] / len]
+        }
+        None => [-heading.sin(), heading.cos(), 0.0],
+    }
+}
+pub(super) static LAST_SHOT_SEEN: Mutex<String> = Mutex::new(String::new());
 
 /// A102: state flag bits used until the protocol names them (B116).
 use super::{FLAG_CLIMBING, FLAG_CROUCHING};
