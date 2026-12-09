@@ -365,6 +365,20 @@ impl World {
                 }
                 "enter_car" => {
                     let here = engine::position(local);
+                    // `enter_car body [SEAT]` (A125): into the nearest other player's car (our copy of it) as a
+                    // passenger, seat SEAT (0 = front passenger, the default).
+                    if a == Some("body") {
+                        let seat = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                        let nearest = self.cars.iter().filter(|(_, c)| c.live()).map(|(k, c)| (engine::position(c.ptr).distance(here), *k, c.ptr)).min_by(|x, y| x.0.total_cmp(&y.0));
+                        match (nearest, self.native(N_SET_PED_INTO_VEHICLE)) {
+                            (Some((d, k, car)), Some(n)) if d < 25.0 => {
+                                cmd::invoke(n, Args::new().handle(me).handle(Handle(engine::script_handle(car))).i32(seat), 0);
+                                format!("into player #{k}'s car {:08x}, seat {seat}, {d:.1} m away; in a car now: {}", engine::model_of(car) as u32, engine::ped_vehicle(local).is_some())
+                            }
+                            (Some((d, k, _)), _) => format!("player #{k}'s car is {d:.0} m away"),
+                            _ => "no other player's car here".into(),
+                        }
+                    } else {
                     // `enter_car other`: the nearest empty car that is neither ours nor a player's (a world car).
                     let other = a == Some("other");
                     let skip: Vec<usize> = if other {
@@ -388,6 +402,7 @@ impl World {
                         (Some((d, _)), _) => format!("nearest vehicle is {d:.0} m away"),
                         _ => "no vehicle".into(),
                     }
+                }
                 }
                 "drive" => {
                     let speed: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(4.0);

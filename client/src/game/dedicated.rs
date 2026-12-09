@@ -959,6 +959,50 @@ impl World {
         if let Some(c) = v.colours {
             self.car_preset_want.insert(id, u32::from_le_bytes(c));
         }
+        // A125 (the tester's three-player session: "it worked for a little but then those cars showed up"):
+        // a passenger was only put in another player's car when that car was within 4 m of where the
+        // passenger said they were. The driver's car here follows the driver's reports, the passenger's
+        // position comes in its own reports, and at speed the two are more than 4 m apart: the passenger then
+        // got a car of its own (after 1.5 s), and kept it. A passenger (seat != 0) now rides in the nearest
+        // other player's car, or in ours, within 4 m plus 0.6 s of travel; a car of its own made before
+        // that car arrived is given up once the body sits in the shared one.
+        if v.seat != 0 && v.seat != 0xff {
+            let speed = v.vel[0].hypot(v.vel[1]).min(70.0);
+            let reach = 4.0 + speed * 0.6;
+            let mine = unsafe { engine::ped_vehicle(engine::local_ped()) };
+            let shared = self
+                .cars
+                .iter()
+                .filter(|(k, c)| **k != id && c.live())
+                .map(|(_, c)| c.ptr)
+                .chain(mine)
+                .map(|c| (unsafe { engine::position(c) }.distance(at), c))
+                .filter(|(d, _)| *d < reach)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, ptr)) = shared {
+                self.entry_wait.remove(&id);
+                if unsafe { engine::ped_vehicle(body) } != Some(ptr) {
+                    unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) };
+                }
+                // Its own car goes only once the body is out of it (deleting a car can take its occupant).
+                if self.cars.get(&id).is_some_and(|c| c.ptr != ptr) && unsafe { engine::ped_vehicle(body) } == Some(ptr) {
+                    if let Some(own) = self.cars.remove(&id) {
+                        own.remove();
+                        PASSENGER_CARS_DROPPED.fetch_add(1, Relaxed);
+                    }
+                }
+                if !self.cars.contains_key(&id) {
+                    PASSENGERS_SHARED.store(1, Relaxed);
+                    return;
+                }
+            } else if !self.cars.contains_key(&id) {
+                // Their driver's car isn't here yet: 3 s before they get one of their own.
+                let since = *self.entry_wait.entry(id).or_insert_with(Instant::now);
+                if since.elapsed() < Duration::from_secs(3) {
+                    return;
+                }
+            }
+        }
         let stale = self.cars.get(&id).is_some_and(|c| !c.live() || (v.model != 0 && c.model != v.model));
         if stale {
             if let Some(car) = self.cars.remove(&id) {
@@ -5036,8 +5080,8 @@ pub fn report() -> String {
     let (err_max, snaps) = (std::mem::take(&mut w.car_err_max), std::mem::take(&mut w.heading_snaps));
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
-    format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(" key_reused={}", KEY_REUSED.load(Relaxed)) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
+    format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(" key_reused={}", KEY_REUSED.load(Relaxed)) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -6254,6 +6298,10 @@ pub(super) static COPY_DEATH_SHOTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
 /// A126: outfit captures not made because the ped was gone from the pool or had no clothing component.
 pub(super) static OUTFIT_CAPTURES_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// A125: a passenger's own car given up once its body sat in the driver's car.
+pub(super) static PASSENGER_CARS_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// A125: 1 once a passenger has ridden in another player's car (or ours) here.
+pub(super) static PASSENGERS_SHARED: AtomicU64 = AtomicU64::new(0);
 /// `REVIVED_BODY_REFS=1` turns the extra outfit asset on players' bodies on. Off since 0.0.72: c93-102-play,
 /// the first time a player carried the stash bag with it on: the body went from 48 items to 0 and the bag's
 /// asset was all that was drawn (the tester: "people are invisible when holding bags"; both screens showed
