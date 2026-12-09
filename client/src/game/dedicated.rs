@@ -3240,6 +3240,19 @@ impl World {
                         // for good. It gets what the host's originals get (c93-64): a deadly bullet from
                         // half a metre, once a second until it is dying, owned by another player's body
                         // (never by our own player: that would be our murder).
+                        // c93-95/96-dry: a copy we knocked out (its original lay wounded for half a
+                        // second before it died) is in death state 4, and neither `_FORCE_PED_DEATH` (161
+                        // tries) nor bullets (17) nor health 0 (c93-38) finish a knocked-out ped: it lay
+                        // "knocked out" and would have got up. It is got up the title's way first (health
+                        // back, tasks dropped) and killed in the same step.
+                        if engine::death_state(*p) == g::death_state::DOWNED && ped_has_health(*p) {
+                            engine::heal(*p);
+                            if let Some(n) = n_clear_now {
+                                cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(*p))).bool(false).bool(false), 0);
+                            }
+                            set_health(*p, 0.0);
+                            DOWNED_SHOTS.fetch_add(1, Relaxed);
+                        }
                         if !kill_npc(*p, n_force_death) && engine::death_state(*p) < g::death_state::DYING && !ped_has_health(*p) {
                             if let Some(f) = n_copy_bullet {
                                 let owner = killer_body.map_or(Handle::NONE, |b| Handle(engine::script_handle(b)));
@@ -5853,19 +5866,12 @@ pub(super) unsafe fn kill_npc(ped: usize, n_force: Option<usize>) -> bool {
         return false;
     }
     if engine::death_state(ped) == g::death_state::DOWNED {
-        // A123 (c93-95-dry: 138 forced deaths on 4 downed copies whose originals had died, none died; the
-        // tester's "dead npc gets up and walks around for client"): `_FORCE_PED_DEATH` does not finish a
-        // downed ped. A bullet does what a player's would; ownerless, so it is nobody's murder.
-        let f = N_BULLET_AT.load(Relaxed);
-        if f != 0 {
-            deadly_bullet(f, ped, Handle::NONE, DOWNED_SHOTS.fetch_add(1, Relaxed) as u32);
-        }
         match n_force {
             Some(n) if ped_has_tasks(ped) => {
                 cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ped))).handle(Handle::NONE).u32(0), 0);
                 NPC_FORCED_DEATHS.fetch_add(1, Relaxed);
             }
-            _ => return f != 0,
+            _ => return false,
         }
     } else {
         set_health(ped, 0.0);
