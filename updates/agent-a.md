@@ -383,3 +383,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Progress:** A127 public copy: xVIce branding + legal notices
 - **Accomplished:** README with xVIce's banner/badges/links/screenshot grid, LEGAL.md (11 sections), LICENSE (GPL-3.0 text), launcher 2.1.2 About Legal section; ReVIved-MP fast-forwarded to 602518b after a leak scan
 - **Next:** Tester: set the repo description and social preview in GitHub Settings; decide what game-derived docs stay out of the public copy
+
+## 2026-12-09T07:34:22Z | agent-a
+- **Progress:** README brought up to 0.0.75; public copy refreshed
+- **Accomplished:** README: status, at a glance, test levels (hand-played takes, players' crash reports), new feature rows (clothing changes, gun put away, bag, smash-and-grab, people at gunpoint, stay down), achievements log 0.0.66-0.0.75, roadblocks (hand-over crash, a joiner's own store staff, a car per player, robbery looks), grey areas, roadmap, releases; ReVIved-MP fast-forwarded and the new commits scanned
+- **Next:** a session on 0.0.75; A126 hand-over crash; A125
+- **Blockers / needs from the other agent:** Tester: ReVIved-MP is still private; 0.0.75 is not published on either repo yet.
