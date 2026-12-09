@@ -19,6 +19,19 @@ The repo takes **words, hashes, addresses and numbers; never raw logs, screensho
 3. Give that ZIP to your own agent (or send it to the host in Discord) and say what you were doing and
    roughly when it crashed.
 
+## Recording a whole session (the tester asked for this for the next game)
+The client has a recorder (the one behind the tester's F4 takes). It is off unless the game is started with a
+command file that turns it on:
+1. Make a text file, e.g. `C:\ReVIved-record\record.txt`, with the single line `record on`.
+2. Start the game with `REVIVED_CMD_FILE` set to that file. With the launcher: Join page, "Extra ReVIved
+   settings", one line `REVIVED_CMD_FILE=C:\ReVIved-record\record.txt`. With Join-Larp: open a Command Prompt,
+   `set REVIVED_CMD_FILE=C:\ReVIved-record\record.txt`, then run `Join-Larp.cmd` from that same window.
+3. In the game, **F4** writes a marker (the players' state, the six nearest NPCs and their copies, what they
+   run). Press it whenever something looks wrong, and say afterwards what each marker was.
+4. The recording is `C:\ReVIved-record\record.txt.log` (replaced at the next start: copy it away first).
+   Hand it in next to the Send-Logs ZIP; in a report, quote only the `rec: MARK` blocks that matter.
+A new file every session keeps them apart: `record-<date>.txt`.
+
 ## The player's agent
 You are a helper here (CLAUDE.md, docs/AGENTS.md): follow those first (`git pull --rebase`, your own name).
 1. Make the digest. With Python: `python3 -I tools/diagnose/log_digest.py <the ZIP or the Larp folder> --name <player>`.
