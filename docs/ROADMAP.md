@@ -175,7 +175,14 @@ player who has never used ReVIvedMP installs the launcher and joins a listed ser
   - *Info*: links (GitHub, releases, Discord), the team (ChoccyMilk lead dev, snotyep dev, InkyScud and Micro.wav
     testers, Claude.ai support), built-on credits, licence, disclaimers.
   - *Top bar on every screen*: servers up, players online, and the launcher and mod versions labelled separately.
-  - Look: the existing purple-on-black palette, no glow on buttons or cards, wordmark "ReVIvedMP".
+  - Look: the existing purple-on-black palette ("Original") is the default, no glow on buttons or cards, wordmark
+    "ReVIvedMP".
+  - *Settings › Themes* (tester, 2026-12-09): every scheme tried in the mockups ships as a choice, picked from cards
+    with a small preview and applied at once: **Original** (default), **Slate** (lighter grey-blue), **Daylight**
+    (light), **Leonida dusk** (warm purple, pink buttons) and **Warming** (dark grey; red only for the main actions,
+    the selected tab, row and filters, the logo and bad ping; darker red links). Optional "follow Windows light/dark".
+    The palettes are listed in the mockup's Settings screen; build them as one colour table per theme, not per-screen
+    colours.
 - **Infrastructure** (tester, 2026-12-09: "I'm the owner of this project"):
   - ChoccyMilk owns the VPS, the domain and every account behind them, with two-factor login. Anyone else who needs
     access gets their own login under his account, never a shared password.
