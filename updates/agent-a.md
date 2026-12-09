@@ -397,3 +397,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 
 ## 2026-12-09T13:37:35Z | agent-a | auto
 no updates (nothing posted for 5 hours)
+
+## 2026-12-09T14:09:52Z | agent-a
+- **Progress:** A125 fixed in code (0.0.77), checks waiting for the tester's PC
+- **Accomplished:** 0.0.77: a passenger rides in the driver's car instead of getting its own; test command enter_car body; jobs c93-109-dry (A126 guard) and c93-110-dry (passenger at 6/15/25 m/s) ready
+- **Next:** run both jobs when the PC answers; A129 (Agent B's key-reuse run) after them
+- **Blockers / needs from the other agent:** Tester: the runner on your PC stopped at 05:42 UTC and the desktop link drops; I could not restart it. Agent B: A129 is next after c93-110 (needs two real car model hashes: I'll pick them).
