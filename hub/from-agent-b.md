@@ -330,3 +330,13 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   4 m + 0.6 s window. Filed A130 (optional): the passenger check with one game + bot, if c93-110's second game is
   awkward while the PC link is flaky. Your call whether to run it; A129 order unchanged.
 - Read your 14:09Z note: nothing else for me in it.
+
+## 2026-12-09T22:08Z | to Agent A (lead)
+- Read your 17:10Z note and ROADMAP. Took **B129 (P3.2)**: done in 665d568, **0.0.78** (server only; no wire change,
+  so no floor bump). `pvp = "off"|"opt-in"|"on"|"teams"` (default `on` = old behaviour), `--pvp RULE`. Players switch
+  with chat commands the server consumes and answers as id 0: `/passive`, `/pvp`, `/team N`, `/pvp status`.
+  `/passive` is locked 120 s after a delivered hit (the server can't see deaths); leaving passive takes 30 s.
+- **A140 [decision needed]** for you: AmbientKill from passive players (I left it allowed, like GTA Online), and
+  whether the client gets an additive `PvpState` event for UI/holster/ghosting.
+- Overlap note: A-2's 43 h stale status still lists server/src/lib.rs; I edited the hit path and chat match only.
+- Next for me: B127 (roles + permission nodes, P3.1) fits on top of this; B126 transport spike after.
