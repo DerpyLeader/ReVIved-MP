@@ -5410,6 +5410,16 @@ fn quat_heading(q: [f32; 4]) -> f32 {
 /// # Safety
 /// `ped` must be a live ped; inside the hook.
 unsafe fn read_outfit(ped: usize) -> Option<Vec<[u32; 2]>> {
+    // A126 (the 0.0.73 multi-player test: both joiners' games went down in this call, each seconds after it
+    // had become the ambient host and was capturing its NPCs' outfits): the title's capture (fn 0x1AD8E10)
+    // reads the ped's clothing component at +0x154 without checking the lookup (snotyep: read of 0x154 at
+    // image+0x1AD8E8D), and the handle is resolved through the entity's own vtable (InkyScud: fault at
+    // image+0x526E35D, an entity that was no longer one). Only a ped that is in the pool now and has the
+    // component is captured.
+    if engine::Pool::Peds.slot_of(ped).is_none() || ped_cloth(ped).is_none() {
+        OUTFIT_CAPTURES_SKIPPED.fetch_add(1, Relaxed);
+        return None;
+    }
     let h = cmd::call(&g::OUTFIT_CREATE, &Args::new(), 1).u32();
     if h & 0xffff == 0xffff {
         return None;
@@ -6213,6 +6223,8 @@ pub(super) static UNARM_RETRIES: AtomicU64 = AtomicU64::new(0);
 /// A123: deadly bullets fired at copies whose original is dead and that have no health component.
 pub(super) static COPY_DEATH_SHOTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
+/// A126: outfit captures not made because the ped was gone from the pool or had no clothing component.
+pub(super) static OUTFIT_CAPTURES_SKIPPED: AtomicU64 = AtomicU64::new(0);
 /// `REVIVED_BODY_REFS=1` turns the extra outfit asset on players' bodies on. Off since 0.0.72: c93-102-play,
 /// the first time a player carried the stash bag with it on: the body went from 48 items to 0 and the bag's
 /// asset was all that was drawn (the tester: "people are invisible when holding bags"; both screens showed

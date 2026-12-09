@@ -13,7 +13,7 @@ The repo takes words, hashes, addresses and numbers, never raw logs: paste this 
 import io, os, re, sys, zipfile
 
 CLIENT = ("revived-lan-client.log", "client.log", "client-2.log", "revived.log", "revived-2.log")
-LARP = ("play.log.err", "play-2.log.err")
+LARP = ("play.log.err", "play-2.log.err", "play.log", "play-2.log")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -65,6 +65,11 @@ def larp_digest(text):
     lines = [scrub(l) for l in text.splitlines()]
     out = [f"larp output: {len(lines)} lines"]
     starts = [i for i, l in enumerate(lines) if l.startswith("larp: ") and "exception" in l]
+    gpu = [l for l in lines if l.startswith("larp: host GPU failure") or l.startswith("[advisor]")]
+    for l in gpu[:4]:
+        out.append(l[:420])
+    if not starts and any(l.startswith("larp: host GPU failure") for l in gpu):
+        return out
     if not starts:
         out.append("no exception reported by larp (a hang, a close, or a crash larp did not catch)")
         out.append("last 3 lines: " + " / ".join(l[:160] for l in lines[-3:]))

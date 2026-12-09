@@ -35,3 +35,13 @@ Requested by the tester (ChoccyMilk), 2026-12-08: players had two crashes with 0
 - Two candidates so far: (1) a joiner starts to drive (InkyScud, twice, same road); (2) a joiner's game just
   after it stops being the ambient host (snotyep here; 0.0.73 session: both joiners gone within 30 s of the
   host starting to shoot, which is when a wanted level moves the area).
+- 2026-12-09 00:20, the two joiners' Send-Logs ZIPs (digests in docs/crash-reports/): four crashes, three causes.
+  1. 0.0.73, InkyScud 65 s and snotyep 271 s: the ambient host's NPC outfit capture (`read_outfit` ->
+     `_COPY_PED_OUTFIT_TO_COLLECTION`) for a ped gone from the pool (fault at image+0x526E35D) or without the
+     clothing component (read of 0x154 at image+0x1AD8E8D). Same ReVIved frames in both. Fixed in 0.0.75:
+     pool and component check before the capture. Not yet run: the runner on the tester's PC has not written
+     its status since 05:42 UTC; c93-109-dry is queued for when it runs again.
+  2. 0.0.74, InkyScud twice: larp `host GPU device removed` (0x887A0005) seconds after he began to drive; larp's
+     own advisor line names the cause (NVIDIA shader heap at 512 MiB) and the fix (`larp.exe nv-profile --mb 2048`).
+  3. 0.0.74, snotyep 456 s: null read at image+0x735A3E on the title's own update thread, no ReVIved frame,
+     0.9 s after the area went from his game to the host's. Open.

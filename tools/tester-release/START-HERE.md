@@ -1,4 +1,4 @@
-# ReVIved 0.0.74: multi-player test (2 to 16 players)
+# ReVIved 0.0.75: multi-player test (2 to 16 players)
 
 **Everyone needs this exact build**, client and server from this ZIP: the server refuses older clients with a
 "please update" message, and an older server can't read what this client sends.
@@ -17,7 +17,12 @@
   original, in one step (measured with two games: 36 of 36 pedestrians identical on both screens; in 0.0.63
   about half of the items arrived, and some copies had accessories with no body or no clothes at all). A copy
   is not drawn before it is dressed.
-- **New in 0.0.74 (the game part is 0.0.73's; 0.0.73 and 0.0.74 can play together):**
+- **New in 0.0.75, a crash fixed:** in the 0.0.73 test both joiners' games closed a few seconds after their
+  game took over supplying the traffic and pedestrians. Found in their logs and fixed. Use 0.0.75 on every PC.
+  **If your game closes with "GPU device removed"** (larp says so in `Larp\logs\play.log`), that is larp and
+  your graphics driver, not ReVIved: larp's own advice in that log is to run, once, from an Administrator
+  PowerShell in `Larp\bin`: `.\larp.exe nv-profile --mb 2048` (NVIDIA cards).
+- **Since 0.0.74:**
   - **Join-Larp remembers** your Larp folder, save choice, host address and player name: press Enter to take
     each again. The password is never saved. (`ReVIved-Launcher.exe` already remembers its settings.)
   - **After a crash:** start again as usual, then double-click **`Send-Logs.cmd`**. It puts your logs into
@@ -46,7 +51,7 @@
   on or takes off shows on the other players within about a second (before, only after that player's body
   was rebuilt, up to two minutes later, bare in between). A display case one player smashes is smashed for
   everyone, and one a player has emptied is empty for everyone (measured with two games: 8 of 8 cases, 0.6 to
-  1.8 s). Everyone needs 0.0.69 or newer (the server refuses older versions); use 0.0.74 on every PC.
+  1.8 s). Everyone needs 0.0.69 or newer (the server refuses older versions); use 0.0.75 on every PC.
 - **Since 0.0.68, shooting pedestrians as a joiner:** a pedestrian you hit on your screen is hit on the
   host's screen too, even when it stands a little to the side there. Your game reports the damage your shot
   did to its copy; the host's game fires that damage into the original from one metre away.
@@ -80,7 +85,7 @@ What's in the ZIP:
 
 | Path | What |
 |---|---|
-| `mods\revived-0.0.74-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `mods\revived-0.0.75-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
 | `server\revived-server.exe` | the session server (host only) |
 | `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab |
 | `Host-Server.cmd` | host: starts the server on your VPN address |
@@ -112,7 +117,7 @@ If the ping fails: on every PC, make sure Windows set the Radmin/Hamachi network
 
 ## 2. Unzip
 
-Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.74`. Don't run it from inside the ZIP.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.75`. Don't run it from inside the ZIP.
 
 ## 3. Host: start the server
 
@@ -165,7 +170,7 @@ Logs to send after a session (every player):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.74-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\mods\revived-0.0.75-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
 `Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting
