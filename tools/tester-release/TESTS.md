@@ -1,4 +1,4 @@
-# ReVIved 0.0.68 multi-player tests
+# ReVIved 0.0.69 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -90,6 +90,17 @@ player keeps the pedestrians and cars around him and runs them on his own PC fro
    (the host is not told who fired and takes the nearest armed player).
 Machine result: 4 of 4 and 6 of 6 reported hits were fired into the original; where its health could be
 read it dropped (or it died) in 5 of 6 cases.
+
+## T4g. Clothes on players, smash-and-grab (new in 0.0.69)
+1. One player puts a mask on, pulls it up and down, takes it off; then a hat, glasses, body armor. The other
+   watches: does each change show within about a second, without the character going bare in between?
+   Machine result: mask on 1.7 s, off 0.6 s, body armor 0.8 s (by the game's item lists, not yet by eye).
+2. In a jewellery store one player smashes a display case and takes what is in it. The other: is that case
+   smashed and empty on your screen too, and can you still take from it? Machine result: 8 of 8 cases got
+   the same "broken" and "emptied" state on the second game; whether the glass looks smashed and the jewels
+   are gone has not been looked at by eye.
+3. Not expected to work yet: the stash bag on the other player's back or on the floor after a death, the
+   till, crouching, cover and peeking, the gun held behind the back, the grab and melee animations.
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?

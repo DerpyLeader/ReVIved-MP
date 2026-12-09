@@ -22,3 +22,19 @@ Requested by the tester 2026-12-08 14:34: he plays, the mod records what the tit
 - 2026-12-08 0.0.69 (c993): player outfit changes now re-dress the same body (c93-77-dry: 0.6-1.7 s, no strip;
   by item lists, not by eye). `goto X Y Z` and `wear` test commands. Bag reference path (`body_extra`) written,
   not exercised. Next: object broken/looted relay; dead NPCs staying down; crouch state; holstered weapon.
+- 2026-12-08 0.0.69 (c997): broken / looted objects shared (event 20 WorldObject, objects.rs): c93-82-dry
+  8 of 8 on the second game in 0.6-1.8 s, by the title's own states; not looked at by eye. Urgent events jump
+  queued bulk events (revived-net conn.rs). Recorder logs active task types, holstered, action mode.
+  ZIP 0.0.69 on the PC. Job c93-83-play prepared in tools/runner/jobs (not queued: the tester is away).
+
+HANDOFF (2026-12-08 evening, Agent A)
+- Needs the tester's eyes (next hand-played take, job c93-83-play, cmd files as c93-74-play): mask / hat /
+  glasses / body armor on the other player; smashed + emptied cases on the other screen (real smash, real
+  grab); the stash bag on the other player (body_extra path, never run); then do crouch, cover, peek, gun
+  behind the back, melee, grab, the till, each after an F4: `rec: tasks on=[..] off=[..]` names the task types.
+- Open, not started: holstered weapon shown drawn on the body (c93-74 m3; recorder now logs holstered=);
+  killed / knocked-out guard alive on the follower (c93-74 m5-6, c93-71 m26: not looked into; the copy
+  machinery of A110 exists, so first find out whether the follower showed a copy or a ped of its own);
+  dropped bag on death (A122); stance sync once the task types are known; the watch step's wide teleport.
+- Agent A-2's stale claim lists client/src/core/session.rs and server/src/lib.rs (bin/team status warned);
+  both were edited here (ToNet/FromNet WorldObject, server relay). A-2 quiet 21 h.

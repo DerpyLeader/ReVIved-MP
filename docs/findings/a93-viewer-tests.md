@@ -782,3 +782,30 @@ own description; the numbers are from the two command logs.
   mask on again 42 -> 46 after 0.8 s. Never 0 items in between. Both players sat in the car in the
   screenshots, so this is by the item lists only, not by eye. Not exercised: the stash bag's asset reference
   (`body_extra`), a real mask put on from the game's own menu.
+
+## c93-78..82-dry: broken and looted objects shared (A123, 0.0.69, 2026-12-08)
+
+- c93-78-dry (experiment, game 1 inside the jewellery store by `goto -920.2 -1044.5 7.6`, `objtest`):
+  `BREAK_ENTITY_GLASS` (place, radius 3, damage 1000): "broken" stays false. `_DAMAGE_OBJECT_FRAGMENT_BY_INDEX`
+  0..16: broken=true at once (fragment health 100 -> 75 on 9614e598, -> 98 on ed86c391). A bullet from 1 m:
+  nothing on the object (and the guard arrested the player: "busted"). `_SET_ENTITY_FULLY_LOOTED(e, true)`:
+  looted=true. Objects of one model stand 0.2 m apart there (9614e598 at y -1043.0 and -1042.8).
+- c93-79-dry: nothing sent: the scan stopped at 600 objects and the store's are late in the pool -> cap 5000,
+  radius 22 m (385-394 objects per pass there, longest pass 2.0 ms).
+- c93-80-dry: sent 8; game 2 was not in the store (its player was still seated in its car when `goto` ran and
+  the title put it back) -> `leave_car`, 12 s, `leave_car` before `goto` on game 2.
+- c93-81-dry (c996): game 2 applied 6 of 6 it had by the end, 4.1 to 18 s after game 1 and growing, and
+  reported each one back (game 1: in=5, already=5). The reliable channel carries 8 events at a time and the
+  area's ped outfits were queued ahead.
+- c93-82-dry (c997: no echo; WorldObject, Shot, Hit, Wanted, Outfit, Chat go ahead of queued bulk events):
+  8 of 8 states on game 2 (5 broken, 3 looted on 3 models), 0.6 to 1.8 s after game 1 (mean 1.1 s); game 2
+  sent 0, game 1 received 0.
+- Not shown: what it looks like (in these runs game 2's window showed the car park it started at although
+  its player and the objects it changed were in the store: after `goto` its camera did not follow; game 1's
+  screenshots do not have the changed cases in view). Whether a real smash (a player's melee on the case)
+  and a real grab read the same on the receiving game as the two commands do. A joiner arriving later (the
+  server keeps the states; not run). The till. Objects knocked over by cars (they move, so they do not match
+  by place and their reports wait out their 30 minutes).
+- Release ZIP 0.0.69 on the PC: `Downloads\revived\release-0.0.69\`, sha256
+  `5bbb28a447987d4a6f08207e4f2f47d5a3cde9877c2286edf67a2c00a05b8d12` (client DLL = c997,
+  `b11611030a700fea1096565e5959c96a79535d9c38c36ad1eb88c8305411f6ba`; with launcher 2.1.1).
