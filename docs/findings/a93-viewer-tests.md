@@ -842,3 +842,16 @@ All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server
 - Test rig: game 2's window keeps showing the car park after `goto` although its player, copies and objects
   are in the store (its screenshots are useless there). The watch step now stands 2.2 m from its player
   (was 4.5 m: next door, c93-71 m11-12); not run yet.
+- c93-96-dry (c1007): 17 ownerless bullets did not finish a knocked-out copy either (it stays in state 4).
+  c93-97-dry (c1008: a knocked-out copy whose original is dead gets health back, tasks dropped and health 0
+  in one step): 5 of 5 copies dying (5) within about a second and dead (6); host_dead=5 dead_here=5.
+- c93-98-dry (0.0.70 = client, server, bot c1009, both games in the store, everything in one run): 4 of 4
+  object states on game 2 (0.9 to 2.2 s); 3 of 3 killed NPCs dead on game 2. Game 2 logged no body of game 1
+  at all there (no `rec: body#` line), so mask and pistol were not re-checked in this run (they were at the
+  car park: c93-77, c93-88). Why game 2 has no body of a player standing 2 m away in the store is not looked
+  into (its window still shows the car park after `goto`; in the tester's own takes the watcher saw him in
+  the store).
+- Release ZIP 0.0.70 on the PC: `Downloads\revived\release-0.0.70\`, sha256
+  `7c9988939e2b388638f394a73967311f6e29adc7f9ca54b56b0fb0f3db3b9b93` (client DLL
+  `5f62396ed688a9a114e0f2cc4e54ce53710e37844dc32caddcaffade456ceefa`, server `ec1e76b1…a6d7`, launcher
+  2.1.1). Server floor stays 0.0.69 (no protocol change).

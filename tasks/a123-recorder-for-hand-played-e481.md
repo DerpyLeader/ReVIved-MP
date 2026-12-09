@@ -38,3 +38,18 @@ HANDOFF (2026-12-08 evening, Agent A)
   dropped bag on death (A122); stance sync once the task types are known; the watch step's wide teleport.
 - Agent A-2's stale claim lists client/src/core/session.rs and server/src/lib.rs (bin/team status warned);
   both were edited here (ToNet/FromNet WorldObject, server relay). A-2 quiet 21 h.
+
+- 2026-12-08 late, 0.0.70 (c1009), hands-off (tester away): holstered weapon on bodies (_HIDE_PED_WEAPONS),
+  death state 3 = down, knocked-out copies of dead originals now die, object reports kept until the state
+  shows (late arrival), watcher 2.2 m. Runs c93-84..98-dry in docs/findings/a93-viewer-tests.md. ZIP 0.0.70
+  on the PC. Job c93-99-play prepared, not queued.
+
+HANDOFF (2026-12-08 late, Agent A) - replaces the one above
+- For the tester by hand (TESTS.md T4g, T4h): mask/hat/glasses/armor by eye; gun put away by eye; real smash
+  and real grab on the other screen; shot-down and killed guards; the stash bag on the body (body_extra, never
+  run); F4-marked: crouch, cover, peek, gun behind the back, melee, grab, till, die with the bag and pick it up.
+- Open: stances and one-shot animations (wait for `rec: tasks` from that take); bag drop and pickup (A122;
+  c93-71: at the death the bag's outfit ref went and an object debd5461 appeared 4.5 m away in the same
+  250 ms: candidate, unconfirmed); the till; a copy of a dead original that is up and has no health
+  component (bullet path written, never seen to run); no body of a nearby player for game 2 in the store
+  after `goto` (rig or real?); killnpc/forced death on a downed ped on the host does nothing.

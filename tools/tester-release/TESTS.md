@@ -1,4 +1,4 @@
-# ReVIved 0.0.69 multi-player tests
+# ReVIved 0.0.70 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -101,6 +101,18 @@ read it dropped (or it died) in 5 of 6 cases.
    are gone has not been looked at by eye.
 3. Not expected to work yet: the stash bag on the other player's back or on the floor after a death, the
    till, crouching, cover and peeking, the gun held behind the back, the grab and melee animations.
+
+## T4h. Guns put away, people who stay down (new in 0.0.70)
+1. Draw a pistol, put it away, draw it, aim, put it away. The other: is the gun gone from your character's
+   hand each time, within about a second? Machine result: 3 of 3, 0.4 to 1.0 s.
+2. The host shoots a guard or pedestrian down without killing, then kills one. The other: does the first
+   stay on the ground, and is the second dead (not lying there and getting up 20 s later)? Machine result:
+   wounded one stayed down 27 s (until it was removed); 5 of 5 killed ones dead on the second game.
+3. One player smashes and empties a case while the other is still outside and far away; the other walks in:
+   smashed and empty? Machine result: 3 of 3, a few seconds after the cases loaded.
+4. Things to do once each, pressing F4 first (they are recorded, not fixed yet): crouch; take cover; peek;
+   hold the gun behind the back; a melee hit; grab from a case; open the till and take bills; get the stash
+   bag, die with it, come back and pick it up.
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?
