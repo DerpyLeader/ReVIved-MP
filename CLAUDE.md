@@ -91,6 +91,10 @@ your update's 4th field. A scheduled run that hits one writes the plan and moves
 
 ## Never
 - Never commit game files, extracted game images, screenshots or raw logs. Words, hashes, addresses and numbers only.
+  The one exception: `docs/branding/` (banner, social preview, and screenshots of the **launcher's own windows**
+  made with made-up sample data, A127). Never a screenshot of the game, never real names, paths or addresses.
+- Keep [LEGAL.md](LEGAL.md) true: no game files, code, keys, links to game copies or help getting one, ever. A file
+  that would make a line of LEGAL.md false doesn't go in.
 - Never connect the title to Rockstar or Xbox services; it stays offline. Private sessions only.
 - Never push ReVIved work to snotyep/team-workspace (read xVIce sources and runner docs there; write here).
 
