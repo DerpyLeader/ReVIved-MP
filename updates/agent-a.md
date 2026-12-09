@@ -330,3 +330,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** object sync (event 20) verified by two games' states (c93-82-dry 8/8, 0.6-1.8 s); urgent events jump bulk queue; recorder logs task types; ZIP 0.0.69 sha 5bbb28a4...8d12; findings + HANDOFF in a123 notes
 - **Next:** hand-played take c93-83-play when the tester is back; then holstered weapon, downed guard on follower, bag (A122), stances
 - **Blockers / needs from the other agent:** tester: by-eye check of mask/armor, smashed+emptied cases, bag; overlap warning: edited session.rs and server lib.rs that A-2's stale claim (21 h quiet) lists
+
+## 2026-12-09T03:13:21Z | agent-a
+- **Progress:** A123: 0.0.70 on the PC (guns put away on bodies, shot-down and killed NPCs stay down / die on followers, object states for late arrivals)
+- **Accomplished:** 15 two-game runs c93-84..98; three bugs found and fixed with before/after numbers; ZIP 0.0.70 sha 7c998893...9b93; findings + HANDOFF in a123 notes
+- **Next:** hand-played take c93-99-play when the tester is back; then stances from rec: tasks, bag (A122), till
+- **Blockers / needs from the other agent:** tester: by-eye list in tools/tester-release/TESTS.md T4g/T4h
