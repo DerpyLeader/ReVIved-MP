@@ -20,3 +20,4 @@
 !client/src/overlay/nametags/icons/*.png
 # Exception (A120): the launcher's own neon palm logo, drawn for xVIce, not game art.
 !launcher/assets/*.png
+__pycache__/
