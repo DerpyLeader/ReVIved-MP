@@ -185,9 +185,9 @@ impl World {
                     }
                 }
                 self.rec.npcs = now;
-                let shots = COPY_DEATH_SHOTS.load(Relaxed);
+                let shots = COPY_DEATH_SHOTS.load(Relaxed) + DOWNED_SHOTS.load(Relaxed);
                 if shots != self.rec.copy_shots {
-                    out.push(format!("rec: copy_death_shots={shots}"));
+                    out.push(format!("rec: copy_death_shots={} downed_shots={}", COPY_DEATH_SHOTS.load(Relaxed), DOWNED_SHOTS.load(Relaxed)));
                     self.rec.copy_shots = shots;
                 }
             }

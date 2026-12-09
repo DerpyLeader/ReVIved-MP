@@ -809,3 +809,36 @@ own description; the numbers are from the two command logs.
 - Release ZIP 0.0.69 on the PC: `Downloads\revived\release-0.0.69\`, sha256
   `5bbb28a447987d4a6f08207e4f2f47d5a3cde9877c2286edf67a2c00a05b8d12` (client DLL = c997,
   `b11611030a700fea1096565e5959c96a79535d9c38c36ad1eb88c8305411f6ba`; with launcher 2.1.1).
+
+## c93-84..96-dry: holstered weapon, downed and dead NPCs, late-loading objects (A123, 2026-12-08 evening)
+
+All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server c997.
+- Holstered weapon (c93-74 m3). c93-84-dry: `SET_CURRENT_PED_WEAPON(ped, unarmed, true)` leaves the pistol in
+  the local player's hand. c93-86-dry, on the local player: the 7-argument form and equipping the unarmed
+  item: nothing; `_HIDE_PED_WEAPONS(ped, 2, true)` (0x21C39C1303337791), `…(ped, 0, true)` and
+  `SET_PED_CURRENT_WEAPON_VISIBLE(ped, false, true, true)`: held item becomes a2719263 (unarmed) at once.
+  On game 2 the body kept `item=362c337e meant=00000000` (asked again 4 times per period, in vain) = the
+  tester's "gun out on client when I had put it away". c93-88-dry (c1001: a body told to hold nothing gets
+  `_HIDE_PED_WEAPONS(2, true)`): body unarmed 0.4 to 1.0 s after its player, 3 of 3, once after aiming.
+  `_IS_PED_CURRENT_WEAPON_HOLSTERED` stayed false throughout (not the state of "put away").
+- Store people on the follower (c93-85-dry): game 2 in the store has copies of the store's people (60 copies,
+  the 3 nearest are the store's); 2 NPCs knocked out on game 1 (`ko 2`) went down on game 2 (kos_copied=2).
+- Death states (c93-87/89/91/93/95-dry, `killnpc`): 0 up; 3 = lying after a bullet, alive; 4 = downed
+  (knocked out; state 3 turns 4 after 2 to 4 s); 5 then 6 = dying, dead. A 1000-point bullet into an NPC
+  without the health component gives it the component and state 3, not death; health 0 half a second later
+  gives 5. An ownerless bullet does not make the shooter wanted (owned by the player: wanted, guards shoot).
+  Six bullets from one side missed an NPC behind a counter: `deadly_bullet` now changes side each try.
+  - Bug 1 (fixed, c1002): state 3 was reported neither down nor dead; the copy got up 4 s later
+    (c93-87: copy `host_down=1 state 4` -> `host_down=0 state 2`). c93-89: stays down (27 s, until gone).
+  - Bug 2 (c93-95-dry): 4 originals killed (state 5, 6); their copies, knocked out a moment before as
+    "down", stayed in state 4: `_FORCE_PED_DEATH` on a downed ped does nothing (forced_deaths=138,
+    dead_here=0; also on the host in c93-91). c1007: a downed ped is finished with an ownerless bullet.
+  - Not exercised: a dead original whose copy is up and has no health component (the bullet path of c1000).
+- Objects for a player who comes later (c93-90/92/94-dry): game 1 breaks and empties 3 cases while game 2 is
+  800 m away (reports wait as pending); game 2 is put into the store. c93-92 (c1004): when the cases loaded
+  (16 s after the teleport) all 3 took "looted", none "broken" (frag=0: fragments not there yet) and the
+  reports were dropped. c93-94 (c1005: a report stays until the title's own state shows it, tried every 2 s):
+  3 of 3 broken and looted, 2 tries each, nothing reported back.
+- Test rig: game 2's window keeps showing the car park after `goto` although its player, copies and objects
+  are in the store (its screenshots are useless there). The watch step now stands 2.2 m from its player
+  (was 4.5 m: next door, c93-71 m11-12); not run yet.

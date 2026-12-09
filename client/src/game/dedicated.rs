@@ -1194,6 +1194,11 @@ impl World {
             self.weather_sync();
             self.scare_npcs(local);
             crumb("npc-combat");
+            if N_BULLET_AT.load(Relaxed) == 0 {
+                if let Some(n) = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) {
+                    N_BULLET_AT.store(n, Relaxed);
+                }
+            }
             if N_HIDE_AT.load(Relaxed) == 0 {
                 if let Some(n) = self.native(N_HIDE_PED_WEAPONS) {
                     N_HIDE_AT.store(n, Relaxed);
@@ -3237,13 +3242,8 @@ impl World {
                         // (never by our own player: that would be our murder).
                         if !kill_npc(*p, n_force_death) && engine::death_state(*p) < g::death_state::DYING && !ped_has_health(*p) {
                             if let Some(f) = n_copy_bullet {
-                                let c = engine::position(*p);
                                 let owner = killer_body.map_or(Handle::NONE, |b| Handle(engine::script_handle(b)));
-                                cmd::invoke(
-                                    f,
-                                    Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(owner).bool(true).f32(-1.0).bool(false).handle(owner).handle(Handle::NONE),
-                                    0,
-                                );
+                                deadly_bullet(f, *p, owner, COPY_DEATH_SHOTS.load(Relaxed) as u32);
                                 COPY_DEATH_SHOTS.fetch_add(1, Relaxed);
                             }
                         }
@@ -5853,12 +5853,19 @@ pub(super) unsafe fn kill_npc(ped: usize, n_force: Option<usize>) -> bool {
         return false;
     }
     if engine::death_state(ped) == g::death_state::DOWNED {
+        // A123 (c93-95-dry: 138 forced deaths on 4 downed copies whose originals had died, none died; the
+        // tester's "dead npc gets up and walks around for client"): `_FORCE_PED_DEATH` does not finish a
+        // downed ped. A bullet does what a player's would; ownerless, so it is nobody's murder.
+        let f = N_BULLET_AT.load(Relaxed);
+        if f != 0 {
+            deadly_bullet(f, ped, Handle::NONE, DOWNED_SHOTS.fetch_add(1, Relaxed) as u32);
+        }
         match n_force {
             Some(n) if ped_has_tasks(ped) => {
                 cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ped))).handle(Handle::NONE).u32(0), 0);
                 NPC_FORCED_DEATHS.fetch_add(1, Relaxed);
             }
-            _ => return false,
+            _ => return f != 0,
         }
     } else {
         set_health(ped, 0.0);
@@ -5866,6 +5873,20 @@ pub(super) unsafe fn kill_npc(ped: usize, n_force: Option<usize>) -> bool {
     true
 }
 pub(super) const N_FORCE_PED_DEATH: u64 = 0xA2BA_CC75_E317_8AAF;
+static N_BULLET_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Bullets fired to finish downed peds (hosts' originals and copies).
+pub(super) static DOWNED_SHOTS: AtomicU64 = AtomicU64::new(0);
+/// A bullet of 1000 points into `ped` from half a metre, from a different side each `attempt` (c93-93-dry:
+/// six from the same side all missed one NPC behind a counter): above, then the four sides.
+pub(super) unsafe fn deadly_bullet(f: usize, ped: usize, owner: Handle, attempt: u32) {
+    let c = engine::position(ped);
+    let (dx, dy, dz) = [(0.0, 0.05, 1.1), (0.5, 0.0, 0.35), (-0.5, 0.0, 0.35), (0.0, 0.5, 0.35), (0.0, -0.5, 0.35)][(attempt % 5) as usize];
+    cmd::invoke(
+        f,
+        Args::new().vec3(Vec3::new(c.x + dx, c.y + dy, c.z + dz)).vec3(Vec3::new(c.x, c.y, c.z + 0.25)).i32(1000).bool(true).u32(0x7f02_43fe).handle(owner).bool(true).f32(-1.0).bool(false).handle(owner).handle(Handle::NONE),
+        0,
+    );
+}
 pub(super) static NPC_FORCED_DEATHS: AtomicU64 = AtomicU64::new(0);
 /// Whether a ped has the health component the title's `CPed::SetHealth` (fn 0x191D9B0) writes. c93-37: that
 /// function looks it up (fn 0x5049640), on a miss asks fn 0x1A61C00 for one and uses the answer unchecked;

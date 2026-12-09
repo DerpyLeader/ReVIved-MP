@@ -59,6 +59,7 @@ pub(super) struct Cmd {
     travel: Option<(Vec3, Instant)>,
     /// `wear`: an outfit of ours being streamed for the local player (handle, since).
     wearing: Option<(u32, Instant)>,
+    kill_tries: u32,
     /// `align`: time zero for `until`.
     zero: Option<Instant>,
 }
@@ -582,8 +583,8 @@ impl World {
                             let how = if kill_npc(*p, n_force) {
                                 "health"
                             } else if let Some(f) = n_bullet {
-                                let c = engine::position(*p);
-                                cmd::invoke(f, Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(Handle::NONE).bool(true).f32(-1.0).bool(false).handle(Handle::NONE).handle(Handle::NONE), 0);
+                                self.cmd.kill_tries += 1;
+                                deadly_bullet(f, *p, Handle::NONE, self.cmd.kill_tries);
                                 "bullet"
                             } else {
                                 "nothing"
