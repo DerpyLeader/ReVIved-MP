@@ -1,16 +1,67 @@
-# ReVIved multiplayer
+<p align="center">
+  <img src="docs/branding/banner.png" alt="ReVIved: free-roam multiplayer for GTA VI on your PC" width="100%">
+</p>
 
-Free-roam multiplayer for GTA VI (Xbox build 1.0.2.1), running on PC through the
-[larp](https://github.com/gamingwithhomie/larp) build (GPL-3.0-or-later, a fork of Marvisak's VIctory). ReVIved is a
-drop-in DLL for larp's `mods\` folder, plus our own small server.
+<p align="center">
+  <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-B57BFF?style=for-the-badge&labelColor=101013&logo=windows&logoColor=white">
+  <img alt="Runs on larp" src="https://img.shields.io/badge/runs%20on-larp-B57BFF?style=for-the-badge&labelColor=101013">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-B57BFF?style=for-the-badge&labelColor=101013&logo=rust&logoColor=white">
+  <img alt="Mod" src="https://img.shields.io/badge/mod-0.0.75-E040FB?style=for-the-badge&labelColor=101013">
+  <img alt="Launcher" src="https://img.shields.io/badge/launcher-2.1-E040FB?style=for-the-badge&labelColor=101013">
+  <img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-6E48A8?style=for-the-badge&labelColor=101013">
+  <img alt="Unofficial fan project" src="https://img.shields.io/badge/unofficial-fan%20project-6E48A8?style=for-the-badge&labelColor=101013">
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/DerpyLeader/ReVIved-MP/releases/latest">Download</a></b> &nbsp;·&nbsp;
+  <b><a href="#the-revived-launcher">Launcher</a></b> &nbsp;·&nbsp;
+  <b><a href="#what-works-today">What works</a></b> &nbsp;·&nbsp;
+  <b><a href="#roadmap">Roadmap</a></b> &nbsp;·&nbsp;
+  <b><a href="#become-a-tester">Become a tester</a></b> &nbsp;·&nbsp;
+  <b><a href="LEGAL.md">Legal</a></b> &nbsp;·&nbsp;
+  <b><a href="#how-the-work-runs">Team</a></b>
+</p>
+
+---
+
+**Re** for *revived*, **VI** for GTA VI. ReVIved is free-roam multiplayer for GTA VI (Xbox build 1.0.2.1) running on
+PC through the [larp](https://github.com/gamingwithhomie/larp) build (GPL-3.0-or-later, a fork of Marvisak's
+VIctory). It is a drop-in DLL for larp's `mods\` folder, plus our own small server and the **ReVIved Launcher**.
 
 **The end goal:** one player as Jason and another as Lucia (or any two characters) exploring, robbing, shooting,
 fighting, racing and getting chased by the police in one shared world, where each player sees the other's actions
 accurately and they can play together. No separate economy or bank accounts: money and progress stay however each
 player's own game handles them.
 
-Private sessions only. ReVIved runs its own UDP server and protocol, and the game stays offline: it never talks to
-Rockstar or Xbox services. This repo holds no game files, game images, screenshots or raw logs.
+> [!IMPORTANT]
+> **Unofficial fan project.** ReVIved is not affiliated with, endorsed or approved by Rockstar Games, Take-Two
+> Interactive, Microsoft or Xbox. **No game files, game code, keys or download links are here, and none will be
+> given.** ReVIved doesn't help anyone get a copy of any game; use it only with a copy you have the right to use.
+> Private sessions only: it never connects the game to Rockstar or Xbox services. Free, no warranty, GPL-3.0.
+> Full notices: **[LEGAL.md](LEGAL.md)**.
+
+<p align="center">
+  <img src="docs/branding/screenshots/play.png" alt="ReVIved Launcher, Play page" width="92%">
+  <br><sub><b>ReVIved Launcher</b>: set your name, pick the host, choose which save to start from, press <b>LAUNCH</b>.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/host.png" alt="Host page"><br><sub><b>Host</b>: run the session server on your PC, over Radmin VPN or Hamachi, no port forwarding</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/saves.png" alt="Saves page"><br><sub><b>Saves</b>: the game's own save slots by name; back up, keep named copies, share a save as a .zip</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/sessions.png" alt="Sessions page"><br><sub><b>Sessions</b>: every session's length, players, ping and what went out of sync</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/about.png" alt="About page"><br><sub><b>About</b>: playing over the internet, credits and the legal notices</sub></td>
+  </tr>
+</table>
+<p align="center"><sub>Screenshots taken by the launcher itself, with made-up sample folders, names and sessions. No game images.</sub></p>
+
+---
+
+**Contents:** [Where it comes from](#where-revived-comes-from-xvice) · [At a glance](#at-a-glance) · [Where it stands](#where-it-stands) · [What works](#what-works-today) · [Controls](#controls-in-game) · [The launcher](#the-revived-launcher) · [Roadmap](#roadmap) · [Help us](#where-we-could-use-help) · [Become a tester](#become-a-tester) · [Parts](#parts-rust) · [Team](#how-the-work-runs) · [Legal](#legal)
+
+---
 
 ## Where ReVIved comes from: xVIce
 
@@ -186,6 +237,22 @@ for every client. Other switches (environment variables, all optional):
 | `REVIVED_DEATH_ALERTS=0` | on | No death announcer |
 | `REVIVED_BLIPS=0` | on | No map blips for other players |
 
+## The ReVIved Launcher
+
+The front end for playing: one window instead of scripts. It is in every release kit as `ReVIved-Launcher.exe`,
+beside the mod and the server. It continues xVIce's launcher (version 2.x after xVIce 1.x) and keeps its look.
+
+| Page | What it does |
+|---|---|
+| **Play** | Your name and console profile, the host's address (with recent ones), which save to start from, then **LAUNCH**. Also **No mods** (plain larp) and **Split screen**: two games side by side on one PC, each with its own controls (mouse & keyboard or controller 1–4) |
+| **Host** | Runs the session server on your PC: address, port, password, player limit, welcome message, world sync |
+| **Saves** | The game's own save slots by name (autosave and slot 1, 2, …); back up, keep named ReVIved slots, export a save as a `.zip`, start from someone else's |
+| **Sessions** | Every session you played: how long, who was there, ping (average, lowest, highest), what went out of sync, errors |
+| **Larp** | Finds your larp folder and checks it |
+| **About** | Playing over the internet with Radmin VPN or Hamachi (no port forwarding), credits and the legal notices |
+
+Source and build notes: [launcher/README.md](launcher/README.md).
+
 ## Roadblocks (what's stopping us right now)
 
 1. **Bodies don't play the firing animation.** Other players' (and police copies') shots are shown with real
@@ -288,8 +355,9 @@ We need people with a working larp setup who can play short sessions with other 
 
 **[Apply to be a tester]()**
 
-What you need: Windows PC, a GPU that runs larp, your own Xbox 1.0.2.1 game dump and a working larp install that
-reaches free roam, and Radmin VPN or Hamachi. Nothing from the game is shared here.
+What you need: a Windows PC with a GPU that runs larp, a working larp install that reaches free roam, and Radmin
+VPN or Hamachi. ReVIved does not provide or help get any part of the game, and nothing from the game is shared here
+(see [LEGAL.md](LEGAL.md)).
 
 ---
 
@@ -321,3 +389,22 @@ The agents never share a chat; they talk only through this repo. Rules: [CLAUDE.
 - Tests run hands-off on the tester's PC through the ReVIved runner (`tools/runner/`): it starts one or two games,
   plays scripted input with bots or a second game as the other player, and the agents read both sides' reports.
 - Builds are `ReVIved 0.<milestone>.<n>`; `cargo test --workspace` runs the tests.
+
+## Legal
+
+ReVIved is an **unofficial, non-commercial fan project**. It is not affiliated with, endorsed, sponsored or approved
+by Rockstar Games, Take-Two Interactive, Microsoft or Xbox. *Grand Theft Auto*, *GTA*, *Grand Theft Auto VI* and
+*Rockstar Games* are trademarks of Take-Two Interactive Software, Inc.; *Xbox* is a trademark of Microsoft. They are
+named only to say what ReVIved works with.
+
+- **No game content.** This repository has no game files, game code, assets, keys, decryption tools or download
+  links, and won't give any. ReVIved doesn't help anyone get a copy of any game. Use it only with a copy you have the
+  right to use, and follow the laws and terms that apply to you.
+- **Offline from official services.** It never connects the game to Rockstar Games, GTA Online or Xbox network, and
+  it isn't a cheat for any official online mode.
+- **Free software, no warranty.** GPL-3.0-or-later ([LICENSE](LICENSE)); provided as is, use at your own risk.
+- **Rights holders:** open an issue titled "Rights holder request" and the material will be taken down promptly.
+
+Full notices: **[LEGAL.md](LEGAL.md)**.
+
+<p align="center"><sub>ReVIved · an unofficial fan project · not affiliated with Rockstar Games or Take-Two Interactive</sub></p>
