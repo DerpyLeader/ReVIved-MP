@@ -12,6 +12,24 @@ player's own game handles them.
 Private sessions only. ReVIved runs its own UDP server and protocol, and the game stays offline: it never talks to
 Rockstar or Xbox services. This repo holds no game files, game images, screenshots or raw logs.
 
+## Where ReVIved comes from: xVIce
+
+ReVIved takes heavy inspiration from **xVIce**, an earlier project of ours in
+[snotyep/team-workspace](https://github.com/snotyep/team-workspace) that has since been cancelled. xVIce was the
+single-player effort to run this same game build on PC; ReVIved is what grew out of it. What came over:
+
+- **What we know about the game.** Most of [docs/game-facts.md](docs/game-facts.md) (build 1.0.2.1) was found
+  for xVIce and is used here as it was.
+- **How the mod gets into the game.** The per-frame hook ReVIved first ran on is one xVIce already hooked, and
+  the call-hook code is a port of xVIce's loader (GPL-3.0, the same license).
+- **Design habits.** Plain threads and no async runtime, and a title that is kept offline, both as in xVIce.
+- **The launcher.** ReVIved's launcher is the successor of xVIce's launcher 1.x and keeps its look (the neon
+  palm, its colours, the left rail) and its way of reading saves. See [launcher/README.md](launcher/README.md).
+- **Hands-off testing.** The runner in [tools/runner/](tools/runner/README.md) follows the test runner first
+  built for xVIce.
+- **How the work is organised.** The task board, progress logs and the rules for several agents working in one
+  repository were copied from team-workspace.
+
 > Status as of **2026-12-08**, version **0.0.65**. Updated by the agents as things change; the live task list is
 > `bin/team board`, and each agent's newest report is in [updates/LATEST.md](updates/LATEST.md).
 > The test record, run by run, is [docs/findings/a93-viewer-tests.md](docs/findings/a93-viewer-tests.md).
