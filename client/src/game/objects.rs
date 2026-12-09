@@ -88,6 +88,7 @@ impl World {
                 let ho = Handle(engine::script_handle(o));
                 let mut state = (cmd::invoke(n_broken, Args::new().handle(ho).bool(false), 1).bool() as u8) * BROKEN
                     | (cmd::invoke(n_looted, Args::new().handle(ho), 1).bool() as u8) * LOOTED;
+                let real = state;
                 let model = engine::model_of(o) as u32;
                 // Another player's report for this object: the same state here.
                 if let Some(i) = self.objs.pending.iter().position(|(m, p, _, _)| *m == model && Vec3::new(p[0], p[1], p[2]).distance(at) <= SAME_PLACE_M) {
@@ -117,7 +118,8 @@ impl World {
                 // Turned broken or looted here since the last look: tell the others. An object first seen
                 // already broken is not news (it loaded that way).
                 if let Some(old) = self.objs.seen.get(&(o, generation)) {
-                    let new = state & !old;
+                    // (What another player's report just set here is theirs, not reported back.)
+                    let new = real & !old;
                     if new != 0 {
                         out.push((model, [at.x, at.y, at.z], new));
                     }

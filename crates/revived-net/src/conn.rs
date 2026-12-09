@@ -62,6 +62,11 @@ pub struct Connection {
     pub stats: Stats,
 }
 
+/// Events that go ahead of queued bulk data (see [`Connection::send_event`]).
+fn urgent(ev: &Event) -> bool {
+    matches!(ev, Event::WorldObject { .. } | Event::Shot { .. } | Event::Hit { .. } | Event::Wanted { .. } | Event::Outfit { .. } | Event::Chat { .. })
+}
+
 impl Connection {
     pub fn new(session: u32) -> Self {
         Self {
@@ -81,7 +86,16 @@ impl Connection {
 
     /// Queues a reliable event. It rides in every packet from now until acked.
     pub fn send_event(&mut self, ev: Event) {
-        self.queued.push_back(ev);
+        // A123 (c93-81-dry: a broken display case reached a player who had just walked into the area 5 to
+        // 18 s late, behind the area's ped outfits): what a player does goes ahead of bulk world data still
+        // waiting here. Only events that name their subject on their own (no ambient key, whose meaning
+        // depends on the AmbientHost before it) may jump, and they keep their order among themselves.
+        if urgent(&ev) {
+            let at = self.queued.iter().position(|q| !urgent(q)).unwrap_or(self.queued.len());
+            self.queued.insert(at, ev);
+        } else {
+            self.queued.push_back(ev);
+        }
         self.fill_in_flight();
     }
 
@@ -283,5 +297,19 @@ mod tests {
         assert!(p.encode().unwrap().len() <= MAX_PACKET);
         assert_eq!(p.events.len(), 5, "five 206-byte chats fit beside a ping");
         assert_eq!(a.unacked_events(), 20);
+    }
+
+    #[test]
+    fn urgent_events_go_ahead_of_queued_bulk() {
+        let mut c = Connection::new(1);
+        for k in 0..20u16 {
+            c.send_event(Event::AmbientOutfit { key: k, items: vec![[1, 2]] });
+        }
+        c.send_event(Event::WorldObject { id: 0, model: 7, pos: [1.0, 2.0, 3.0], state: 1 });
+        c.send_event(Event::Wanted { id: 0, level: 2 });
+        // 8 outfits are in flight already; the two urgent events are next, in their own order.
+        assert!(matches!(c.queued[0], Event::WorldObject { .. }));
+        assert!(matches!(c.queued[1], Event::Wanted { .. }));
+        assert!(matches!(c.queued[2], Event::AmbientOutfit { key: 8, .. }));
     }
 }
