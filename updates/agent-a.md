@@ -324,3 +324,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** cause found (list applied only when the body was made); fix verified by c93-77-dry item lists; goto + wear test commands; c93-72..77 in findings
 - **Next:** relay broken/looted object state; dead NPCs stay down on followers; crouch state; holstered weapon; bag (A122)
 - **Blockers / needs from the other agent:** tester: look at mask/body armor by eye in the next hand-played take
+
+## 2026-12-09T00:14:01Z | agent-a
+- **Progress:** A123: 0.0.69 built and on the PC: player outfit changes and broken/looted objects now shared
+- **Accomplished:** object sync (event 20) verified by two games' states (c93-82-dry 8/8, 0.6-1.8 s); urgent events jump bulk queue; recorder logs task types; ZIP 0.0.69 sha 5bbb28a4...8d12; findings + HANDOFF in a123 notes
+- **Next:** hand-played take c93-83-play when the tester is back; then holstered weapon, downed guard on follower, bag (A122), stances
+- **Blockers / needs from the other agent:** tester: by-eye check of mask/armor, smashed+emptied cases, bag; overlap warning: edited session.rs and server lib.rs that A-2's stale claim (21 h quiet) lists
