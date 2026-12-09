@@ -1254,7 +1254,14 @@ impl World {
                         Some("wanted") => Some(Action::NeverWanted(on)),
                         Some("heal") => Some(Action::Heal),
                         Some("repair") => Some(Action::Repair),
-                        Some("intocar") => b.and_then(|v| v.parse().ok()).map(Action::IntoCar),
+                        Some("intocar") => match b.and_then(|v| v.parse().ok()) {
+                            Some(id) => Some(Action::IntoCar(id)),
+                            // No id: the nearest other player's car.
+                            None => {
+                                let here = engine::position(local);
+                                self.cars.iter().filter(|(_, c)| c.live()).map(|(k, c)| (engine::position(c.ptr).distance(here), *k)).min_by(|x, y| x.0.total_cmp(&y.0)).map(|(_, k)| Action::IntoCar(k))
+                            }
+                        },
                         Some("chat") => Some(Action::Chat(line.splitn(3, ' ').nth(2).unwrap_or("").to_string())),
                         Some("spawn") => {
                             if self.trainer.vehicles.is_empty() {
