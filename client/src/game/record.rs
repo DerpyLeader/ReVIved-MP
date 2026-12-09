@@ -56,6 +56,7 @@ pub(super) struct Recorder {
     body_items: BTreeMap<u8, (u32, u32)>,
     npcs_at: Option<Instant>,
     copy_shots: u64,
+    sync: [u64; 7],
     npcs: BTreeMap<(bool, u32), (u8, u8, u32, bool, bool)>,
     tasks: BTreeSet<u16>,
     key_down: bool,
@@ -153,10 +154,13 @@ impl World {
             if self.rec.npcs_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                 self.rec.npcs_at = Some(Instant::now());
                 let mut now: BTreeMap<(bool, u32), (u8, u8, u32, bool, bool)> = BTreeMap::new();
+                let n_cowering = self.native(N_IS_PED_COWERING);
                 for (key, (a, e, _, _)) in self.amb_peds.iter().filter(|(_, (a, _, _, _))| a.live()) {
                     if engine::position(a.ptr).distance(me) <= 30.0 {
                         let host = (e.flags & revived_proto::ambient_flags::DEAD != 0) as u8;
-                        let down = (ped_act(e).flags & act::DOWN != 0) as u8;
+                        // Bit 0 down, bit 1 cowering (host's report); bit 2: the copy cowers here.
+                        let cowers = ped_has_tasks(a.ptr) && n_cowering.is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(a.ptr))), 1).bool());
+                        let down = (ped_act(e).flags & act::DOWN != 0) as u8 | ((ped_act(e).flags & act::COWER != 0) as u8) << 1 | (cowers as u8) << 2;
                         now.insert((true, *key as u32), (host, down, u32::from(engine::death_state(a.ptr)), ped_has_health(a.ptr), ped_has_tasks(a.ptr)));
                     }
                 }
@@ -185,6 +189,15 @@ impl World {
                     }
                 }
                 self.rec.npcs = now;
+                // Object sync counters, when they change.
+                {
+                    use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_GAVE_UP, OBJ_IN, OBJ_SENT, OBJ_TRIES};
+                    let c = [OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), OBJ_TRIES.load(Relaxed), OBJ_GAVE_UP.load(Relaxed), NPC_COWERS.load(Relaxed)];
+                    if c != self.rec.sync {
+                        out.push(format!("rec: objsync sent={} in={} applied={} already={} tries={} gave_up={} pending={} npc_cowers={}", c[0], c[1], c[2], c[3], c[4], c[5], self.objs.pending.len(), c[6]));
+                        self.rec.sync = c;
+                    }
+                }
                 let shots = COPY_DEATH_SHOTS.load(Relaxed) + DOWNED_SHOTS.load(Relaxed);
                 if shots != self.rec.copy_shots {
                     out.push(format!("rec: copy_death_shots={} downed_shots={}", COPY_DEATH_SHOTS.load(Relaxed), DOWNED_SHOTS.load(Relaxed)));

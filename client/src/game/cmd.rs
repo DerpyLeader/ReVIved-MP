@@ -60,6 +60,8 @@ pub(super) struct Cmd {
     /// `wear`: an outfit of ours being streamed for the local player (handle, since).
     wearing: Option<(u32, Instant)>,
     kill_tries: u32,
+    /// `bodyfire`: (body, weapon, ammo before, IS_PED_SHOOTING ticks, since, mode).
+    fire_watch: Option<(usize, u32, Option<i32>, u32, Instant, String)>,
     /// `align`: time zero for `until`.
     zero: Option<Instant>,
 }
@@ -94,6 +96,16 @@ impl World {
         self.record_tick(local, peers);
         unsafe {
             // Things that span ticks.
+            if let Some((bp, weapon, before, ticks, since, mode)) = self.cmd.fire_watch.take() {
+                let live = self.actors.values().any(|x| x.ptr == bp && x.live());
+                let shooting = live && self.native(0x32F8_0E5E_CB9E_97D7).is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(bp))), 1).bool());
+                if !live || since.elapsed() >= Duration::from_millis(1500) {
+                    let after = if live { ammo_of(bp, weapon) } else { None };
+                    self.cmd.log.push(format!("bodyfire: mode={mode} live={live} ammo {before:?} -> {after:?} shooting_ticks={}", ticks + shooting as u32));
+                } else {
+                    self.cmd.fire_watch = Some((bp, weapon, before, ticks + shooting as u32, since, mode));
+                }
+            }
             if let Some((h, since)) = self.cmd.wearing {
                 let req = cmd::call(&g::OUTFIT_REQUEST_ID, Args::new().u32(h), 2);
                 let (lo, hi) = (req.0[0], req.0[1] & 0xffff_ffff);
@@ -325,7 +337,8 @@ impl World {
                                 "shoot" => self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY).map(|n| {
                                     let from = Vec3::new(at.x + (me_at.x - at.x) / d.max(0.5), at.y + (me_at.y - at.y) / d.max(0.5), at.z + 0.6);
                                     let me_h = Handle(engine::script_handle(local));
-                                    cmd::invoke(n, Args::new().vec3(from).vec3(Vec3::new(at.x, at.y, at.z + 0.1)).i32(25).bool(true).u32(0x7f02_43fe).handle(me_h).bool(true).f32(-1.0).bool(false).handle(me_h).handle(Handle::NONE), 0);
+                                    cmd::invoke(n, Args::new().vec3(from).vec3(Vec3::new(at.x, at.y, at.z + 0.1)).i32(25).bool(true).u32(0x7f02_43fe).handle(Handle::NONE).bool(true).f32(-1.0).bool(false).handle(Handle::NONE).handle(Handle::NONE), 0);
+                                    let _ = me_h;
                                     "bullet from 1 m"
                                 }),
                                 "loot" => self.native(0x7001_6772_9430_A0C2).map(|n| {
@@ -561,6 +574,78 @@ impl World {
                             format!("knocked out [{}]", done.join(" "))
                         }
                         None => "no knock-out native".into(),
+                    }
+                }
+                "cower" => {
+                    // cower [N]: our N nearest real NPCs on foot get the title's cower task for 12 s (A123: the
+                    // host's side of a cowering NPC; the report and the copies must follow).
+                    let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                    let me_at = engine::position(local);
+                    let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(self.amb_peds.values().map(|(c, _, _, _)| c.ptr)).collect();
+                    let mut near: Vec<(f32, usize)> = engine::Pool::Peds
+                        .live()
+                        .into_iter()
+                        .filter(|p| *p != local && !ours.contains(p) && crate::game::puppet::human_ped(*p) && engine::ped_vehicle(*p).is_none() && engine::death_state(*p) == 0 && ped_has_tasks(*p))
+                        .map(|p| (engine::position(p).distance(me_at), p))
+                        .collect();
+                    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    match self.native(N_TASK_COWER) {
+                        Some(f) => {
+                            let done: Vec<String> = near.iter().take(n).map(|(d, p)| { cmd::invoke(f, Args::new().handle(Handle(engine::script_handle(*p))).i32(12_000).handle(Handle::NONE).i32(0), 0); format!("#{:04x}@{d:.0}m", engine::entity_id(*p) & 0xffff) }).collect();
+                            format!("cower task on [{}]", done.join(" "))
+                        }
+                        None => "no cower native".into(),
+                    }
+                }
+                "bodyref" => {
+                    // bodyref MODE [inject]: how players' extra outfit asset (the stash bag) is put on their
+                    // bodies here (dedicated::body_ref_mode), and with `inject` every player is treated as
+                    // carrying the bag. Bodies are dressed anew.
+                    let mode = a.and_then(|v| v.parse::<u8>().ok()).filter(|m| *m <= 3).unwrap_or(0);
+                    BODY_REF_TEST.store(mode, Relaxed);
+                    if let Ok(mut g) = BODY_REF_INJECT.lock() {
+                        *g = (b == Some("inject")).then_some([0x38c6_b1c7, 0x44e2_1c90, 0xff0f_0401]);
+                    }
+                    self.body_extra.clear();
+                    self.body_worn.clear();
+                    format!("body ref mode {mode}, inject={}", b == Some("inject"))
+                }
+                "bodyfire" => {
+                    // bodyfire MODE: make the nearest player's body fire its gun 30 m ahead, to find what plays
+                    // the gun's own firing (A123: other players' shooting looks wrong). trig =
+                    // _SHOOT_TRIGGER_AT_COORDS, coord = SET_PED_SHOOTS_AT_COORD, force = the fire task NPC
+                    // copies get, at us. Logged 1.5 s later: ammo before/after and ticks IS_PED_SHOOTING said yes.
+                    let me_at = engine::position(local);
+                    let body = self.actors.values().filter(|x| x.live()).map(|x| (engine::position(x.ptr).distance(me_at), x.ptr, x.weapon_shown)).min_by(|x, y| x.0.total_cmp(&y.0));
+                    match body {
+                        None => "no body".to_string(),
+                        Some((_, bp, weapon)) => {
+                            let hb = Handle(engine::script_handle(bp));
+                            let at = engine::position(bp);
+                            let h = engine::heading(bp);
+                            let target = Vec3::new(at.x - h.sin() * 30.0, at.y + h.cos() * 30.0, at.z + 0.4);
+                            let ammo = ammo_of(bp, weapon);
+                            if let Some(nb) = self.native(0x6DD4_FCE4_5896_28AC) {
+                                cmd::invoke(nb, Args::new().handle(hb).f32(1.0).f32(1.0), 0);
+                            }
+                            let did = match a {
+                                Some("trig") => self.native(0xEAAB_194F_B3A8_0D82).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(hb).vec3(target).bool(true).f32(1.0).i32(0).f32(1.0), 2);
+                                    "_SHOOT_TRIGGER_AT_COORDS"
+                                }),
+                                Some("coord") => {
+                                    cmd::call(&g::SET_PED_SHOOTS_AT_COORD, Args::new().handle(hb).vec3(target).bool(true), 0);
+                                    Some("SET_PED_SHOOTS_AT_COORD")
+                                }
+                                Some("force") => self.native(0xCE08_AD99_DBE9_13D0).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(hb).handle(Handle(engine::script_handle(local))).i32(900).u32(0xD6FF_6D61).bool(false), 0);
+                                    "_TASK_FORCE_FIRE_AT_ENTITY_WHILE_AIMING at us"
+                                }),
+                                _ => None,
+                            };
+                            self.cmd.fire_watch = Some((bp, weapon, ammo, 0, Instant::now(), a.unwrap_or("").to_string()));
+                            format!("{} weapon={weapon:08x} ammo={ammo:?}", did.unwrap_or("nothing"))
+                        }
                     }
                 }
                 "killnpc" => {

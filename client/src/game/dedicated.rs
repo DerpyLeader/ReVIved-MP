@@ -446,7 +446,15 @@ impl Actor {
             // A115: the outfit assets the original was dressed from (its body and base clothes), as the
             // title's own capture records them.
             if !refs.is_empty() {
-                outfit_set_refs(h, scale, &refs);
+                // Mode 3 of `body_ref_mode`: only references whose asset is loaded here.
+                let loaded: Vec<[u32; 3]> = BODY_REFS_LOADED.lock().map(|l| refs.iter().copied().filter(|r| l.contains(r)).collect()).unwrap_or_default();
+                if body_ref_mode() == 3 && !loaded.is_empty() {
+                    FORCE_REFS.store(true, Relaxed);
+                    outfit_set_refs(h, scale, &loaded);
+                    FORCE_REFS.store(false, Relaxed);
+                } else {
+                    outfit_set_refs(h, scale, &refs);
+                }
             }
             if !engine::outfit_request(h) {
                 self.release_outfit()
@@ -735,6 +743,8 @@ struct World {
     /// A110: copies whose going down here was reported to the host, and when we knocked a copy out for it.
     amb_ped_down_sent: BTreeSet<u16>,
     amb_ped_ko: BTreeMap<u16, Instant>,
+    /// A123: copies we gave the cower task (their original cowers), and when.
+    amb_ped_cower: BTreeMap<u16, Instant>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
     /// A115 (host): per reported ped, the fold of its outfit as last read, when, and when it was first read.
@@ -1832,7 +1842,7 @@ impl World {
                 // was made anew, 11 to 143 s later): the player's list changed, so the same body is dressed
                 // again from it. Not while an outfit of ours is still streaming or held.
                 if actor.own_outfit && actor.outfit.is_none() && actor.dressed && actor.live() {
-                    if let Some(items) = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&p.id).cloned()).filter(|i| !i.is_empty()) {
+                    if let Some(items) = body_list(p.id) {
                         let fold = outfit_fold(&items);
                         if self.body_worn.get(&p.id) != Some(&fold) {
                             actor.stream_items(&items);
@@ -1854,7 +1864,19 @@ impl World {
                                     }
                                     Some((_, since, 0)) => unsafe {
                                         if cmd::call(&g::OUTFIT_REQUEST_IS_LOADED, Args::new().u64(lo).u64(hi), 1).bool() {
-                                            let ok = cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u64(lo).u64(hi).bool(false), 1).bool();
+                                            let ok = if body_ref_mode() == 3 {
+                                                // The asset is in memory: dress the body again, this time with
+                                                // the reference in its outfit.
+                                                if let Ok(mut l) = BODY_REFS_LOADED.lock() {
+                                                    if !l.contains(&r) {
+                                                        l.push(r);
+                                                    }
+                                                }
+                                                actor.stream_items(&items);
+                                                true
+                                            } else {
+                                                cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u64(lo).u64(hi).bool(body_ref_mode() == 2), 1).bool()
+                                            };
                                             self.body_extra.insert(p.id, (r, since, if ok { 1 } else { 2 }));
                                             BODY_EXTRAS_APPLIED.fetch_add(ok as u64, Relaxed);
                                         } else if since.elapsed() > Duration::from_secs(10) {
@@ -3026,6 +3048,9 @@ impl World {
         let n_scn = self.native(N_TASK_START_SCENARIO_IN_PLACE_HASH);
         let n_clear = self.native(N_CLEAR_PED_TASKS);
         let mut scn_started = std::mem::take(&mut self.amb_ped_scn);
+        let mut cower_at = std::mem::take(&mut self.amb_ped_cower);
+        cower_at.retain(|k, _| self.amb_peds.contains_key(k));
+        let n_cower = self.native(N_TASK_COWER);
         scn_started.retain(|k, _| self.amb_peds.contains_key(k));
         let mut kill_sent = std::mem::take(&mut self.amb_ped_kill_sent);
         kill_sent.retain(|k| self.amb_peds.contains_key(k));
@@ -3301,6 +3326,27 @@ impl World {
                         cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0);
                     }
                 }
+                // A123 (the tester, c93-102-play: "NPC cower animations aren't tracked"): the host's ped
+                // cowers, so does the copy, where the original is: the title's cower task for 4 s, given
+                // again every 3 s while the original still cowers, dropped when it stops.
+                if act.flags & act::COWER != 0 {
+                    if cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
+                        if let (Some(n), true) = (n_cower, ped_has_tasks(*p)) {
+                            cmd::invoke(n, Args::new().handle(hd).i32(4000).handle(Handle::NONE).i32(0), 0);
+                            cower_at.insert(key, Instant::now());
+                            NPC_COWERS.fetch_add(1, Relaxed);
+                        }
+                    }
+                    if err > 1.5 && at.distance(me_pos) >= 1.2 {
+                        engine::set_entity_position(*p, at, true);
+                    }
+                    continue;
+                }
+                if cower_at.remove(&key).is_some() {
+                    if let Some(n) = n_clear {
+                        cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0);
+                    }
+                }
                 // Too far to walk it off without it showing: put on the spot (was 8 m: copies trailed for
                 // seconds behind a group that had turned a corner).
                 if err > 3.5 {
@@ -3381,6 +3427,7 @@ impl World {
         self.amb_ped_kill_sent = kill_sent;
         self.amb_ped_down_sent = down_sent;
         self.amb_ped_ko = ko_at;
+        self.amb_ped_cower = cower_at;
         self.amb_drivers = seated_now;
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
     }
@@ -4031,6 +4078,9 @@ impl World {
         }
         if in_scn {
             flags |= act::IN_SCENARIO;
+        }
+        if yes(self, N_IS_PED_COWERING, None) {
+            flags |= act::COWER;
         }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
         // a ragdoll (knocked over).
@@ -5355,14 +5405,19 @@ pub(super) unsafe fn outfit_refs(h: u32) -> (f32, Vec<[u32; 3]>) {
 /// A115: writes asset references and the float into outfit `h` the way the capture does (its code at
 /// 0x1AD90AB..0x1AD910D: array from the title's allocator, 12 bytes each; fn 0x2778A70 for the float), under
 /// the outfit lock, after checking the title's bytes at those places. Only with `REVIVED_OUTFIT_REFS=1`.
+static FORCE_REFS: AtomicBool = AtomicBool::new(false);
 unsafe fn outfit_set_refs(h: u32, scale: f32, refs: &[[u32; 3]]) -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
+    static ENV: OnceLock<bool> = OnceLock::new();
+    // c93-56: game 2 went down in a title worker (image+0x50B42E7, read of 0) ten seconds after it began
+    // dressing copies this way (their assets were not streamed first), so it is off unless
+    // REVIVED_OUTFIT_REFS=1, or for a reference whose asset is loaded (`body_ref_mode` 3).
+    if !(*ENV.get_or_init(|| std::env::var("REVIVED_OUTFIT_REFS").is_ok_and(|v| v == "1")) || FORCE_REFS.load(Relaxed)) {
+        return false;
+    }
     let ok = *OK.get_or_init(|| {
         let (mut a, mut b, mut c, mut d) = ([0u8; 17], [0u8; 8], [0u8; 3], [0u8; 5]);
-        // c93-56: game 2 went down in a title worker (image+0x50B42E7, read of 0) ten seconds after it
-        // began dressing copies this way, so it is off unless REVIVED_OUTFIT_REFS=1.
-        std::env::var("REVIVED_OUTFIT_REFS").is_ok_and(|v| v == "1")
-            && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90AB), &mut a)
+        super::mem::read_into(viper_rt::link::game_addr(0x01AD_90AB), &mut a)
             && a == [0x4a, 0x8d, 0x04, 0xbd, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x14, 0x40, 0xe8, 0x84, 0x30, 0x2c, 0x03]
             && super::mem::read_into(viper_rt::link::game_addr(0x01AD_90E9), &mut b)
             && b == [0x4c, 0x89, 0x76, 0x70, 0x44, 0x89, 0x7e, 0x68]
@@ -5831,6 +5886,8 @@ pub(super) mod act {
     pub const IN_SCENARIO: u8 = 1 << 3;
     /// On the ground against its will and alive: writhing or ragdoll (knocked out, knocked over).
     pub const DOWN: u8 = 1 << 4;
+    /// A123: cowering (the title's own `_IS_PED_COWERING`): hands over the head, crouched, in fear.
+    pub const COWER: u8 = 1 << 5;
 }
 pub(super) fn ped_act(e: &revived_proto::AmbientEntity) -> PedAct {
     let ok = |v: f32| v.is_finite() && (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0;
@@ -6083,8 +6140,38 @@ pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
 /// the other player as a floating bag). Applying an asset replaces what the body wears, as it does on NPC
 /// copies; a bag on a dressed body needs another way.
 fn body_refs_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("REVIVED_BODY_REFS").is_ok_and(|v| v == "1"))
+    body_ref_mode() != 0
+}
+/// How a player's extra outfit asset (the stash bag) gets onto that player's body here: 0 not at all; 1 the
+/// asset applied to the dressed body (0.0.69 to 0.0.71: the body became the bag); 2 the same with the apply
+/// command's last argument true; 3 the asset is streamed first and its reference is then written into the
+/// outfit the body's items go into, the way the title's own capture of a ped holds both.
+/// `REVIVED_BODY_REFS=<mode>`; the test command `bodyref` overrides it.
+pub(super) fn body_ref_mode() -> u8 {
+    static ENV: OnceLock<u8> = OnceLock::new();
+    match BODY_REF_TEST.load(Relaxed) {
+        0xff => *ENV.get_or_init(|| std::env::var("REVIVED_BODY_REFS").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(0)),
+        m => m,
+    }
+}
+pub(super) static BODY_REF_TEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xff);
+/// Test: a reference added to every player's list as if they carried the bag.
+pub(super) static BODY_REF_INJECT: Mutex<Option<[u32; 3]>> = Mutex::new(None);
+/// Outfit assets streamed and loaded here (mode 3 writes only those into an outfit).
+pub(super) static BODY_REFS_LOADED: Mutex<Vec<[u32; 3]>> = Mutex::new(Vec::new());
+/// A player's outfit list as the body is dressed from it (with the test's injected reference).
+pub(super) fn body_list(id: u8) -> Option<Vec<[u32; 2]>> {
+    let items = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&id).cloned()).filter(|i| !i.is_empty())?;
+    match BODY_REF_INJECT.lock().ok().and_then(|g| *g) {
+        Some(r) => {
+            let (pairs, scale, mut refs) = outfit_unpack(&items);
+            if !refs.contains(&r) {
+                refs.push(r);
+            }
+            Some(outfit_pack(pairs.to_vec(), scale, &refs))
+        }
+        None => Some(items),
+    }
 }
 pub(super) static OUTFITS_REDRESSED: AtomicU64 = AtomicU64::new(0);
 /// A115: body keys added to the title's list by `outfit_allow`, and distinct items that carried one.
@@ -6608,6 +6695,10 @@ pub(super) unsafe fn ped_task_list(ped: usize) -> Vec<(u16, u8, u8, bool)> {
 const N_IS_PED_USING_ANY_SCENARIO: u64 = 0x7F07_AEBC_A854_B5CF;
 const N_GET_SCENARIO_POINT_TYPE_PED_IS_USING: u64 = 0xAA78_625D_D2FA_8E44;
 const N_IS_PED_ACTIVE_IN_SCENARIO: u64 = 0x7D37_D33C_55EC_A06B;
+pub(super) const N_IS_PED_COWERING: u64 = 0x0A8F_E2EB_4F79_373F;
+pub(super) const N_TASK_COWER: u64 = 0x716F_71EA_C14E_0161;
+/// A123: copies told to cower because their original does.
+pub(super) static NPC_COWERS: AtomicU64 = AtomicU64::new(0);
 const N_PED_HAS_USE_SCENARIO_TASK: u64 = 0x3786_3328_D6A1_C331;
 const N_PED_IS_IN_SCENARIO_BASE: u64 = 0x7648_196A_FD14_44C6;
 const N_IS_PED_RUNNING_MOBILE_PHONE_TASK: u64 = 0x7D0D_A88A_D501_AD08;
