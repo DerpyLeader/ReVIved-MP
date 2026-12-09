@@ -63,8 +63,6 @@ player's own game handles them.
 
 ---
 
-## Where it is
-
 > Status as of **2026-12-09**, version **0.0.75**. Updated by the agents as things change; the live task list is
 > `bin/team board`, and each agent's newest report is in [updates/LATEST.md](updates/LATEST.md).
 > The test record, run by run, is [docs/findings/a93-viewer-tests.md](docs/findings/a93-viewer-tests.md).
