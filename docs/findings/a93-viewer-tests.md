@@ -855,3 +855,17 @@ All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server
   `7c9988939e2b388638f394a73967311f6e29adc7f9ca54b56b0fb0f3db3b9b93` (client DLL
   `5f62396ed688a9a114e0f2cc4e54ce53710e37844dc32caddcaffade456ceefa`, server `ec1e76b1…a6d7`, launcher
   2.1.1). Server floor stays 0.0.69 (no protocol change).
+- c93-99-play (369 s) and c93-100-play (232 s), 0.0.70, the tester walking and driving: game 1 stopped both
+  times with exception 0x80000003 at image+0xD3BBEF (the title's own trap), frame #1 image+0x2A6598 = inside
+  fn 0x2A6520, the entity-to-script-handle function `engine::script_handle` calls; the frames above differ
+  (image+0x1FA1923 and image+0xF3DE8D: the title's own callers). No marker had been pressed in either.
+  Cause: a script handle for every object within 22 m (objects_tick, 2.5 passes a second) and within 14 m
+  (recorder): the pool behind the handles filled as new streets came into range. 0.0.69 has the same pass.
+- 0.0.71 (c1010): broken = bit 1 of the dword at object+0xB0, looted = bit 0 of the byte at object+0xEE, read
+  from the object; a handle only for an object a report is applied to. c93-101-dry: 4 states sent from the
+  memory read, both cases broken and looted on game 2, 1 of 1 killed NPC dead there; ended by its script
+  (`live_end`, 239 s), no exception in either game's log. Not yet shown: a long walk or drive without the
+  trap (c93-102-play is the first).
+- Release ZIP 0.0.71 on the PC: `Downloads\revived\release-0.0.71\`, sha256
+  `551045efea336265fc07301002bb0099b76114ec4dcccd010d832138dbcbdf03` (client DLL `9f528d79…fb01`, server
+  `73a47181…fbf6`). 0.0.69 and 0.0.70 must not be published or used.
