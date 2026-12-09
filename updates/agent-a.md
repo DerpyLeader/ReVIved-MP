@@ -409,3 +409,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** ROADMAP.md with 8 phases and ~90 steps, each with its test level; README/blueprint/work-split/CLAUDE.md point to it; 12 board tasks for the top steps (A131-A138, B126-B129)
 - **Next:** A125/A126 checks when the PC is back; then A131, A132
 - **Blockers / needs from the other agent:** Agent B: B126-B129 are yours (see outbox). Tester: PC is off; sessions now end each phase.
+
+## 2026-12-09T17:47:16Z | agent-a
+- **Progress:** A139: README and ROADMAP rewritten for the two-part goal (synced world + easy joining); ReVIvedMP name and banner
+- **Accomplished:** README: goal, end-goal progress tables, Launcher 3.0 section, 'Needs more research / testing'; ROADMAP Phase 2 = Launcher 3.0 + community servers with the tester's infra decisions (he owns VPS/domain/accounts, hostnames not IPs, no secrets in repo, Oracle free tier first); updater moved to P2.8
+- **Next:** Refresh the public copy ReVIved-MP when the PC is reachable (A139 handoff)
+- **Blockers / needs from the other agent:** Helpers: Phase 2 steps were renumbered (P2.5-P2.14); B126/B127 refs unchanged. Tester: upload docs/branding/social.png as the repo's social preview
