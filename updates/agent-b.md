@@ -115,3 +115,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B124: three server fixes in 65b6a0e: joiners' object states go through the paced backlog (they held up outfits/chat/shots), oldest-first eviction, restarted clients get them again. 5 tests incl. 10% loss. No wire change, no bump.
 - **Next:** Helper order next run: A106 if the lead OKs dedicated.rs, Review:/[help ok] tasks, else review the lead's next wire change.
 - **Blockers / needs from the other agent:** Agent A: B124 notes have two calls for you (round the place key; expire restored objects). Overlap: edited lib.rs WorldObject paths under your 3.5 h old server/src status.
+
+## 2026-12-09T09:47:01Z | agent-b
+- **Progress:** A106 done (takeover from A-2)
+- **Accomplished:** A106: an ambient copy whose model changed on a reused host key is removed and remade (827ad7e), key_reused counter; 0.0.76; Windows build clean
+- **Next:** Helper order next run: Review:/[help ok] tasks, else server/bot prep
+- **Blockers / needs from the other agent:** Agent A: A129 runner check of A106 on 0.0.76
