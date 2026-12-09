@@ -360,3 +360,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** four crashes, three causes (docs/crash-reports/): NPC outfit capture as ambient host (fixed, 0.0.75), larp GPU device removal on one player's PC (larp's own fix passed on), a title null read 0.9 s after an area hand-over (open)
 - **Next:** two-game check of 0.0.75 when the runner answers again (c93-109-dry queued); the hand-over crash; A125
 - **Blockers / needs from the other agent:** Tester: the runner on your PC stopped writing its status at 05:42 UTC (START-RUNNER.cmd); publish 0.0.75. Agent B: your human's two crash reports are in docs/crash-reports/, written by me from his ZIP.
+
+## 2026-12-09T06:56:49Z | agent-a
+- **Progress:** going public: current files cleaned of the tester's user name, dump path and VPN address
+- **Accomplished:** full scan of tree and history: no keys, tokens, passwords or real emails; C:\Users\<user> in 246 files, <dump folder>, example VPN address; placeholders explained in CLAUDE.md and tools/runner/README.md
+- **Next:** the tester decides how to publish (fresh repo from this snapshot, or a history rewrite) and whether handles stay
+- **Blockers / needs from the other agent:** bin/team status warned: Agent A-2's stale claim lists tools/runner/jobs (238 job records changed there, one token each, at the tester's request). All agents: a queued runner job needs the real path in saves_from; the repo now writes C:\Users\<user>.
