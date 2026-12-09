@@ -14,8 +14,6 @@
 
 use super::*;
 
-const N_HAS_OBJECT_BEEN_BROKEN: u64 = 0xB633_BC1D_7540_48F3;
-const N_IS_ENTITY_FULLY_LOOTED: u64 = 0xFD17_A8A9_721B_E166;
 const N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX: u64 = 0x4064_66F5_5553_0CC3;
 const N_SET_ENTITY_FULLY_LOOTED: u64 = 0x7001_6772_9430_A0C2;
 
@@ -35,6 +33,23 @@ pub(super) static OBJ_GAVE_UP: AtomicU64 = AtomicU64::new(0);
 /// Objects looked at in the last pass, and the longest pass so far in microseconds.
 pub(super) static OBJ_SCANNED: AtomicU64 = AtomicU64::new(0);
 pub(super) static OBJ_PASS_US_MAX: AtomicU64 = AtomicU64::new(0);
+
+/// An object's state bits read from the object itself, as the two script commands read them
+/// (`HAS_OBJECT_BEEN_BROKEN`, fn 0x4C1EB80: bit 1 of the dword at +0xB0; `_IS_ENTITY_FULLY_LOOTED`,
+/// fn 0x3C2C6D0: bit 0 of the byte at +0xEE), without a script handle.
+///
+/// c93-99-play and c93-100-play (the tester walking and driving, 0.0.70): game 1 stopped in the title's own
+/// trap at image+0xD3BBEF, both times under the title's entity-to-handle function (fn 0x2A6520, the one
+/// `engine::script_handle` calls), from two different callers of the title's own: the pool its handle
+/// objects come from was full. This pass had asked for a handle for every object within 22 m, 2.5 times a
+/// second, and the recorder for every object within 14 m: a new few hundred with every street. A handle is
+/// now only made for an object a report is applied to.
+///
+/// # Safety
+/// `o` must be a live object of the title's object pool.
+pub(super) unsafe fn obj_state(o: usize) -> u8 {
+    ((crate::game::mem::read::<u32>(o + 0xB0) & 2 != 0) as u8) * BROKEN | (crate::game::mem::read::<u8>(o + 0xEE) & 1) * LOOTED
+}
 
 #[derive(Default)]
 pub(super) struct ObjSync {
@@ -75,7 +90,6 @@ impl World {
             let cut = self.objs.pending.len() - 2048;
             self.objs.pending.drain(..cut);
         }
-        let (Some(n_broken), Some(n_looted)) = (self.native(N_HAS_OBJECT_BEEN_BROKEN), self.native(N_IS_ENTITY_FULLY_LOOTED)) else { return };
         let (n_frag, n_set_looted) = (self.native(N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX), self.native(N_SET_ENTITY_FULLY_LOOTED));
         // SAFETY: live objects of the title's pool, script commands as its own scripts call them.
         unsafe {
@@ -91,9 +105,7 @@ impl World {
                     continue;
                 }
                 let Some(generation) = engine::Pool::Objects.slot_of(o) else { continue };
-                let ho = Handle(engine::script_handle(o));
-                let state = (cmd::invoke(n_broken, Args::new().handle(ho).bool(false), 1).bool() as u8) * BROKEN
-                    | (cmd::invoke(n_looted, Args::new().handle(ho), 1).bool() as u8) * LOOTED;
+                let state = obj_state(o);
                 let real = state;
                 let model = engine::model_of(o) as u32;
                 // Another player's report for this object: the same state here. The report stays until the
@@ -113,6 +125,8 @@ impl World {
                     } else {
                         let t = self.objs.tried.entry(key).or_insert((Instant::now() - Duration::from_secs(10), 0));
                         if t.0.elapsed() >= Duration::from_secs(2) {
+                            // A handle only for the few objects a report is applied to (see `obj_state`).
+                            let ho = Handle(engine::script_handle(o));
                             *t = (Instant::now(), t.1 + 1);
                             OBJ_TRIES.fetch_add(1, Relaxed);
                             if todo & BROKEN != 0 {

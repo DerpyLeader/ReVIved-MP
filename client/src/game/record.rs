@@ -223,17 +223,23 @@ impl World {
                     continue;
                 }
                 let Some(generation) = engine::Pool::Objects.slot_of(p) else { continue };
-                let ho = Handle(engine::script_handle(p));
-                let b = |n: Option<usize>| n.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).bool());
-                let o = Obj {
-                    model: engine::model_of(p) as u32,
-                    at: [(at.x * 2.0) as i32, (at.y * 2.0) as i32, (at.z * 2.0) as i32],
-                    broken: n_broken.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho).bool(false), 1).bool()),
-                    frag: n_frag.map_or(-1, |n| (cmd::invoke(n, Args::new().handle(ho).bool(true).bool(false), 1).f32() * 100.0) as i32),
-                    looted: b(n_looted),
-                    looter: n_looter.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).u32() != 0),
-                    pickup: b(n_pick),
+                // Broken and looted are read from the object; a script handle (and the three commands that need
+                // one) only for an object that is one or the other (c93-99/100-play: handles for every object
+                // near the player filled the title's handle pool, see objects::obj_state).
+                let bits = objects::obj_state(p);
+                let (broken, looted) = (bits & objects::BROKEN != 0, bits & objects::LOOTED != 0);
+                let _ = (n_broken, n_looted);
+                let (frag, looter, pickup) = if broken || looted {
+                    let ho = Handle(engine::script_handle(p));
+                    (
+                        n_frag.map_or(-1, |n| (cmd::invoke(n, Args::new().handle(ho).bool(true).bool(false), 1).f32() * 100.0) as i32),
+                        n_looter.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).u32() != 0),
+                        n_pick.is_some_and(|n| cmd::invoke(n, Args::new().handle(ho), 1).bool()),
+                    )
+                } else {
+                    (-1, false, false)
                 };
+                let o = Obj { model: engine::model_of(p) as u32, at: [(at.x * 2.0) as i32, (at.y * 2.0) as i32, (at.z * 2.0) as i32], broken, frag, looted, looter, pickup };
                 seen.insert((p, generation), o);
             }
             let line = |tag: &str, k: &(usize, u32), o: &Obj| {
@@ -295,7 +301,7 @@ impl World {
             if let Some(n) = self.native(N_IS_VEHICLE_ALARM_ACTIVATED) {
                 let mut on: BTreeSet<usize> = BTreeSet::new();
                 for v in engine::Pool::Vehicles.live() {
-                    if engine::position(v).distance(me) < 30.0 && cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(v))), 1).bool() {
+                    if engine::position(v).distance(me) < 12.0 && cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(v))), 1).bool() {
                         on.insert(v);
                     }
                 }
