@@ -1785,7 +1785,7 @@ impl App {
                         ui.add_space(10.0);
                         ui.label(strong(format!("ReVIved Launcher {}", revived_launcher::VERSION), 22.0, INK));
                         ui.label(text("The successor of xVIce 1.x: its look, now the front end for ReVIved multiplayer on larp.", 14.5, SILVER));
-                        ui.label(text("Free software, GPL-3.0-or-later. github.com/DerpyLeader/ReVIved-multiplayer", 13.5, MUTED));
+                        ui.label(text("Free software, GPL-3.0-or-later, no warranty. github.com/DerpyLeader/ReVIved-MP", 13.5, MUTED));
                     });
                 });
             });
@@ -1827,10 +1827,23 @@ impl App {
             });
             section(ui, "Private sessions only", "");
             ui.label(text(
-                "ReVIved runs its own server and never connects the game to Rockstar or Xbox services. No game files are included: you use your own.",
+                "ReVIved runs its own server and never connects the game to Rockstar Games, GTA Online or Xbox network services. It is not a way to cheat in anyone else's game.",
                 14.5,
                 MUTED,
             ));
+            section(ui, "Legal", "The full notices are in LEGAL.md in the ReVIved repository.");
+            card(ui, |ui| {
+                for line in [
+                    "ReVIved is an unofficial fan project. It is not affiliated with, endorsed, sponsored or approved by Rockstar Games, Take-Two Interactive, Microsoft or Xbox.",
+                    "Grand Theft Auto, GTA, Grand Theft Auto VI and Rockstar Games are trademarks of Take-Two Interactive Software, Inc. Xbox is a trademark of Microsoft. Other names belong to their owners and are used only to say what ReVIved works with.",
+                    "No game files, game code, game assets, keys or decryption tools are included, linked or provided. ReVIved does not help anyone get a copy of any game. Do not use it with a copy you have no right to use.",
+                    "Free software, given without any warranty (GPL-3.0-or-later). Use it at your own risk and keep backups of your saves.",
+                    "Rights holders: open an issue titled \"Rights holder request\" on the ReVIved repository and the material will be taken down promptly.",
+                ] {
+                    ui.label(text(format!("•  {line}"), 13.5, MUTED));
+                    ui.add_space(2.0);
+                }
+            });
         });
     }
 }

@@ -13,3 +13,7 @@ GPL-3.0-or-later), and takes its look from it:
 No code is taken from xVIce or Kelvaroq: the launcher is written in Rust with egui/eframe (MIT or Apache-2.0).
 The save-title rule (UTF-16 title at byte 40 of an `ASAV` "Save Game Data" blob) is xVIce's `src/Saves.cs`,
 re-implemented in `src/saves.rs`.
+
+ReVIved and its launcher are an unofficial fan project, not affiliated with or endorsed by Rockstar Games,
+Take-Two Interactive, Microsoft or Xbox; their names are their owners' trademarks. No game files are included.
+Provided without warranty. Full notices: [LEGAL.md](../LEGAL.md).
