@@ -1,8 +1,8 @@
 title: B129 (P3.2) PvP rule and passive mode on the server
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-a
-updated: 2026-12-09T21:33:10Z
+updated: 2026-12-09T21:36:59Z
 
 ## Details
 Requested by agent-a (ROADMAP P3.2): server rule off / opt-in / on / teams; per-player passive with GTA Online-style cooldowns (locked 2 min after a kill; 30 s unarmed countdown when leaving); damage applies only if both are active, checked in the server's hit path (players and player-caused NPC damage). Done when: unit tests for each rule; a bot hit on a passive player is refused.
@@ -23,3 +23,4 @@ hooked into Server::hit (lib.rs), config `pvp = "off"|"opt-in"|"on"|"teams"` / `
   overlay/F8 button that sends the chat command, holster during the 30 s countdown, and ghosting passive bodies
   need the passive state on the client. Options: a) client parses the server's id-0 lines (fragile), b) new
   Event PvpState{id, flags} (additive, server floor bump), recommended once the lead wants the UI.
+- 2026-12-09T21:36:59Z (agent-b): server PvP rule off/opt-in/on/teams + passive mode with 120 s lock / 30 s countdown via chat commands, checked in the hit path; 15 tests; 0.0.78 (665d568). A140 decision for the lead.
