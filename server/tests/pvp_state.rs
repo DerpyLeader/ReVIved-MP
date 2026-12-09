@@ -187,3 +187,17 @@ fn older_clients_never_get_it() {
     // The old client still works: it got the other player's Join.
     assert!(w.clients[old].events.iter().any(|e| matches!(e, LinkEvent::Event(Event::Join { id: 2, .. }))));
 }
+
+#[test]
+fn status_answer_lists_the_server() {
+    let mut c = Config::default();
+    c.name = "Test nights".into();
+    c.tags = vec!["freeroam".into()];
+    c.password = "pw".into();
+    let mut w = World::new(c);
+    let now = w.now;
+    let info = w.server.info(now);
+    assert_eq!((info.name.as_str(), info.players, info.max_players, info.password, info.pvp), ("Test nights", 0, 16, true, 2));
+    let (nonce, back) = revived_net::proto::info::ServerInfo::parse(&info.answer(42)).unwrap();
+    assert_eq!((nonce, back), (42, info));
+}

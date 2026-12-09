@@ -13,11 +13,15 @@
 //! ambient = false             # B99/A80: share one player's traffic and pedestrians with everyone
 //! record = ""                 # B107: folder to record every player's path into ("" = off)
 //! pvp = "on"                  # B129: "off", "opt-in", "on" or "teams" (see pvp.rs)
+//! name = "My server"          # A139: shown in the launcher's server list (48 characters)
+//! description = ""            # A139: 200 characters
+//! tags = "freeroam, pvp"      # A139: up to 5 tags of 20 characters, comma-separated
+//! lobby = "local"             # A139: "local" (address / VPN), "private" (code), "public" (listed)
 //! ```
 
 use std::fmt;
 
-use revived_net::proto::parse_hex32;
+use revived_net::proto::{info, parse_hex32};
 
 use crate::pvp::Rule;
 
@@ -38,6 +42,11 @@ pub struct Config {
     pub record: String,
     /// B129: who may hurt whom (players' passive mode works under every rule but `off`).
     pub pvp: Rule,
+    /// A139: how the launcher lists this server (see `revived_proto::info`).
+    pub name: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    pub lobby: u8,
 }
 
 impl Default for Config {
@@ -55,6 +64,10 @@ impl Default for Config {
             ambient: false,
             record: String::new(),
             pvp: Rule::On,
+            name: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+            lobby: 0,
         }
     }
 }
@@ -139,6 +152,19 @@ impl Config {
                     }
                 }
                 "motd" => c.motd = string()?,
+                "name" => c.name = info::clean(&string()?, info::MAX_SERVER_NAME),
+                "description" => c.description = info::clean(&string()?, info::MAX_DESCRIPTION),
+                "tags" => {
+                    c.tags = string()?.split(',').map(|t| info::clean(t, info::MAX_TAG)).filter(|t| !t.is_empty()).take(info::MAX_TAGS).collect();
+                }
+                "lobby" => {
+                    c.lobby = match string()?.as_str() {
+                        "local" => info::lobby::LOCAL,
+                        "private" => info::lobby::PRIVATE,
+                        "public" => info::lobby::PUBLIC,
+                        other => return Err(err(format!("lobby: expected \"local\", \"private\" or \"public\", got {other:?}"))),
+                    }
+                }
                 "record" => c.record = string()?,
                 "pvp" => {
                     let v = string()?;
@@ -223,5 +249,14 @@ mod tests {
         assert_eq!(Config::parse("max_players = 0").unwrap_err().line, 1);
         assert_eq!(Config::parse("exe_sha256 = \"12\"").unwrap_err().line, 1);
         assert_eq!(Config::parse("port").unwrap_err().line, 1);
+    }
+
+    #[test]
+    fn listing_keys() {
+        let c = Config::parse("name = \"Vice nights\"\ndescription = \"chill\"\ntags = \"freeroam, pvp ,, crime,a,b,c\"\nlobby = \"private\"").unwrap();
+        assert_eq!(c.name, "Vice nights");
+        assert_eq!(c.tags, vec!["freeroam", "pvp", "crime", "a", "b"]);
+        assert_eq!(c.lobby, info::lobby::PRIVATE);
+        assert!(Config::parse("lobby = \"open\"").is_err());
     }
 }

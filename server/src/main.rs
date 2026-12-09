@@ -120,6 +120,7 @@ fn main() -> ExitCode {
     };
     let mut next_tick = now_us();
     let mut next_status = 60_000_000;
+    let (mut query_window, mut query_seen): ((u64, u32), Vec<SocketAddr>) = ((0, 0), Vec::new());
     while !STOP.load(Ordering::Relaxed) {
         loop {
             match sock.recv() {
@@ -132,6 +133,24 @@ fn main() -> ExitCode {
                     log(format!("recv error: {e}"));
                     break;
                 }
+            }
+        }
+        // A139: status queries (the launcher's server list), at most 20 answers a second in all, one per address
+        // per second.
+        if !sock.queries.is_empty() {
+            let t = now_us();
+            if t.saturating_sub(query_window.0) >= 1_000_000 {
+                query_window = (t, 0);
+                query_seen.clear();
+            }
+            let info = server.info(t);
+            for (nonce, from) in std::mem::take(&mut sock.queries) {
+                if query_window.1 >= 20 || query_seen.contains(&from) {
+                    continue;
+                }
+                query_window.1 += 1;
+                query_seen.push(from);
+                let _ = sock.send_raw(&info.answer(nonce), from);
             }
         }
         let t = now_us();

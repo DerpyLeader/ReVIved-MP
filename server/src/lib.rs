@@ -130,6 +130,8 @@ pub struct Server {
     last_clock_us: u64,
     /// A137: when PvP states were last checked.
     last_pvp_us: u64,
+    /// A139: the first time the server saw (its first tick or packet), for the uptime in status answers.
+    started_us: u64,
     /// Things worth a log line, drained by the caller.
     pub log: Vec<LogLine>,
     /// Events the server doesn't relay (Enter/ExitVehicle, and anything only the server sends).
@@ -167,6 +169,7 @@ impl Server {
             pending: Vec::new(),
             last_clock_us: 0,
             last_pvp_us: 0,
+            started_us: 0,
             log: Vec::new(),
             dropped_events: 0,
             weather_now: None,
@@ -710,7 +713,37 @@ impl Server {
 
     /// The 20 Hz relay: drops silent players, sends Clock every 30 s, and one or more Snapshots to every
     /// player with the newest state of everyone else.
+    /// A139: what a status query is answered with (the launcher's server list).
+    pub fn info(&mut self, now_us: u64) -> revived_net::proto::info::ServerInfo {
+        if self.started_us == 0 {
+            self.started_us = now_us;
+        }
+        let rule = match self.pvp.rule {
+            pvp::Rule::Off => 0,
+            pvp::Rule::OptIn => 1,
+            pvp::Rule::On => 2,
+            pvp::Rule::Teams => 3,
+        };
+        revived_net::proto::info::ServerInfo {
+            name: if self.cfg.name.is_empty() { "ReVIvedMP server".into() } else { self.cfg.name.clone() },
+            description: self.cfg.description.clone(),
+            tags: self.cfg.tags.clone(),
+            players: self.players.len().min(255) as u8,
+            max_players: self.cfg.max_players,
+            uptime_s: (now_us.saturating_sub(self.started_us) / 1_000_000).min(u32::MAX as u64) as u32,
+            version: self.version,
+            lobby: self.cfg.lobby,
+            password: !self.cfg.password.is_empty(),
+            pvp: rule,
+            ambient: self.cfg.ambient,
+            player_names: self.players.values().map(|p| p.name.clone()).collect(),
+        }
+    }
+
     pub fn tick(&mut self, now_us: u64) -> Vec<(Packet, SocketAddr)> {
+        if self.started_us == 0 {
+            self.started_us = now_us;
+        }
         let silent: Vec<u8> = self
             .players
             .values()

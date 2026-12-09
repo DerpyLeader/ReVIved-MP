@@ -9,6 +9,7 @@ mod codec;
 mod packet;
 mod state;
 
+pub mod info;
 pub use ambient::{ambient_flags, AmbientEntity, AmbientKind, AMBIENT_ENTITY_LEN, AMBIENT_RADIUS_M, MAX_AMBIENT_PER_MSG};
 pub use auth::{hex32, parse_hex32, password_hash, sha256};
 pub use codec::{Error, Reader, Result, Writer};

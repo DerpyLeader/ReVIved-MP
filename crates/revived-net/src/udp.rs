@@ -10,13 +10,16 @@ pub struct Socket {
     buf: Box<[u8; MAX_PACKET + 1]>,
     /// Datagrams dropped because they weren't valid packets of our `PROTO`.
     pub rejected: u64,
+    /// A139: status queries (`info::query`) waiting for an answer: (nonce, from). At most 64 kept; a client
+    /// socket never answers them (the server drains them).
+    pub queries: Vec<(u32, SocketAddr)>,
 }
 
 impl Socket {
     pub fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let inner = UdpSocket::bind(addr)?;
         inner.set_nonblocking(true)?;
-        Ok(Self { inner, buf: Box::new([0; MAX_PACKET + 1]), rejected: 0 })
+        Ok(Self { inner, buf: Box::new([0; MAX_PACKET + 1]), rejected: 0, queries: Vec::new() })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -34,6 +37,11 @@ impl Socket {
         self.inner.send_to(&bytes, to)
     }
 
+    /// A139: a raw datagram (a status answer).
+    pub fn send_raw(&self, bytes: &[u8], to: SocketAddr) -> io::Result<usize> {
+        self.inner.send_to(bytes, to)
+    }
+
     /// The next valid packet, or `None` when nothing is waiting. Invalid datagrams are counted
     /// in `rejected` and skipped.
     pub fn recv(&mut self) -> io::Result<Option<(Packet, SocketAddr)>> {
@@ -41,7 +49,15 @@ impl Socket {
             match self.inner.recv_from(&mut self.buf[..]) {
                 Ok((n, from)) => match Packet::decode(&self.buf[..n]) {
                     Ok(p) => return Ok(Some((p, from))),
-                    Err(_) => self.rejected += 1,
+                    Err(_) => match revived_proto::info::parse_query(&self.buf[..n]) {
+                        Some(nonce) => {
+                            if self.queries.len() >= 64 {
+                                self.queries.remove(0);
+                            }
+                            self.queries.push((nonce, from));
+                        }
+                        None => self.rejected += 1,
+                    },
                 },
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
                 // Windows reports an ICMP port-unreachable from an earlier send as a recv error.
