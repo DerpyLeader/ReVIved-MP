@@ -17,8 +17,10 @@ pub mod record;
 /// Applies once the
 /// server itself is at least this version.
 pub const MIN_PATCH_0_0: u16 = 69;
-/// A123: most world object states kept for joiners (the oldest key goes first).
+/// A123: most world object states kept for joiners (B124: the least recently reported goes first).
 pub const MAX_OBJECTS: usize = 2000;
+/// A123: object states a joiner (or a restarted client) gets: the newest this many, through its paced backlog (B124).
+pub const JOIN_OBJECTS: usize = 300;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -122,8 +124,10 @@ pub struct Server {
     pub dropped_events: u64,
     /// A113: the weather authority's last report (prev type, next type, blend), for relays and joiners.
     pub weather_now: Option<(u32, u32, f32)>,
-    /// A123: world objects reported broken / looted: (model, the place's bits) -> (place, state bits).
-    pub objects: std::collections::BTreeMap<(u32, [u32; 3]), ([f32; 3], u8)>,
+    /// A123: world objects reported broken / looted: (model, the place's bits) -> (place, state bits, B124: the
+    /// report's number, for dropping the oldest and sending joiners the newest).
+    pub objects: std::collections::BTreeMap<(u32, [u32; 3]), ([f32; 3], u8, u64)>,
+    objects_seq: u64,
     /// Shots and hits relayed or refused (B98).
     pub combat: combat::CombatStats,
     /// B99: ambient sync (host choice, the host's entities, relay).
@@ -151,6 +155,7 @@ impl Server {
             dropped_events: 0,
             weather_now: None,
             objects: std::collections::BTreeMap::new(),
+            objects_seq: 0,
             combat: combat::CombatStats::default(),
             ambient: ambient::Ambient::default(),
         }
@@ -312,10 +317,16 @@ impl Server {
                 Event::WorldObject { model, pos, state, .. } => {
                     if pos.iter().all(|c| c.is_finite()) && self.players.get_mut(&id).is_some_and(|p| p.objects.take(now_us, combat::OBJECT_RATE, combat::OBJECT_BURST)) {
                         let key = (model, [pos[0].to_bits(), pos[1].to_bits(), pos[2].to_bits()]);
-                        let s = self.objects.entry(key).or_insert((pos, 0));
+                        self.objects_seq += 1;
+                        let s = self.objects.entry(key).or_insert((pos, 0, 0));
                         s.1 |= state & 3;
+                        s.2 = self.objects_seq;
+                        // B124: drop the least recently reported (the map's own order is by model hash, so its
+                        // first entry could be the one just added).
                         if self.objects.len() > MAX_OBJECTS {
-                            self.objects.pop_first();
+                            if let Some(old) = self.objects.iter().min_by_key(|(_, v)| v.2).map(|(k, _)| *k) {
+                                self.objects.remove(&old);
+                            }
                         }
                         self.broadcast(Event::WorldObject { id, model, pos, state: state & 3 }, Some(id));
                     } else {
@@ -428,7 +439,9 @@ impl Server {
                 if self.players[&id].conn.heard_from_peer() {
                     let session = self.new_session();
                     let mut conn = Connection::new(session);
-                    let backlog = self.queue_outfits(&mut conn, id);
+                    let mut backlog = self.queue_outfits(&mut conn, id);
+                    // B124: a restarted game is a fresh world: its broken and looted objects again.
+                    self.prepend_objects(&mut backlog);
                     let roster = self.roster_for(id);
                     let pl = self.players.get_mut(&id).unwrap();
                     pl.conn = conn;
@@ -481,10 +494,6 @@ impl Server {
         if let Some((prev, next, blend)) = self.weather_now {
             conn.send_event(Event::WorldWeather { prev, next, blend });
         }
-        // A123: what was broken or looted before they came (at most 300 at once).
-        for ((model, _), (pos, state)) in self.objects.iter().take(300) {
-            conn.send_event(Event::WorldObject { id: 0, model: *model, pos: *pos, state: *state });
-        }
         // A118: known to ambient sync from now on (it follows the first host until its first State says where
         // it is); queue_outfits tells it.
         if self.cfg.ambient {
@@ -492,7 +501,8 @@ impl Server {
                 self.log.push(LogLine::AmbientSource { id: p, source });
             }
         }
-        let backlog = self.queue_outfits(&mut conn, id);
+        let mut backlog = self.queue_outfits(&mut conn, id);
+        self.prepend_objects(&mut backlog);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
         self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST) });
@@ -527,6 +537,18 @@ impl Server {
         backlog
     }
 
+    /// A123/B124: what was broken or looted before a player came (the newest [`JOIN_OBJECTS`], oldest first),
+    /// ahead of its backlog. Sent through the paced backlog, not straight into the connection: WorldObject is
+    /// an urgent event (it jumps queued bulk), so 300 of them queued at once would hold up every other player's
+    /// outfit, chat, shot and hit to this player until they drained.
+    fn prepend_objects(&self, backlog: &mut VecDeque<Event>) {
+        let mut newest: Vec<_> = self.objects.iter().collect();
+        newest.sort_by_key(|(_, v)| std::cmp::Reverse(v.2));
+        for ((model, _), (pos, state, _)) in newest.into_iter().take(JOIN_OBJECTS) {
+            backlog.push_front(Event::WorldObject { id: 0, model: *model, pos: *pos, state: *state });
+        }
+    }
+
     /// A118: tell each player in `changed` (player, its new ambient source) who it gets the world from now
     /// (its own id: it hosts its area), with that host's ped outfits when it starts following one.
     fn tell_sources(&mut self, changed: &[(u8, u8)]) {
@@ -536,8 +558,9 @@ impl Server {
             let looks = if following { self.ambient.looks_for_joiner(*source) } else { Vec::new() };
             if let Some(p) = self.players.get_mut(id) {
                 p.conn.send_event(Event::AmbientHost { id: *source });
-                // B121: a new source makes the old one's keys meaningless, pending ones too.
-                p.backlog.clear();
+                // B121: a new source makes the old one's keys meaningless, pending ones too. B124: object
+                // states name their object by model and place, so they stay.
+                p.backlog.retain(|e| matches!(e, Event::WorldObject { .. }));
                 p.backlog.extend(outfits.into_iter().map(|(key, items)| Event::AmbientOutfit { key, items }));
                 p.backlog.extend(looks.into_iter().map(|(key, items)| Event::VehicleLook { id: 0, key, items }));
             }
