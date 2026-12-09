@@ -18,3 +18,10 @@ Requested by the tester (ChoccyMilk), 2026-12-08: players had two crashes with 0
   at 450.0 s and #2 snotyep at 455.5 s, 5 s apart; the host had begun shooting at 427 s (`hits sent` 0 -> 21).
 - Both times the joiner went while riding with the host or seconds after; A125 (a car per player) was seen in
   the same session. Players' logs not in yet.
+- Same session, second drop: InkyScud rejoined as #3 at 608.6 s (ambient host #1, then #2 snotyep from 665 s);
+  `seated` 5 -> 6 at about 685 s (he got into a car), moved from (-953,-1845) to (-979.1,-1808.6), "Frozen" from
+  692.9 s, `left` at 702.5 s. First drop froze at (-978.4,-1798.0): 10 m from this one, both about 5 s after he
+  began to drive north out of the car park at (-950,-1845). First time he was the ambient host, second time a
+  follower. The host drove the same road the first time without trouble. So: his game stops when he drives
+  there (a car he took: a parked-car copy? `cars_made=4 cars_adopted=0` on the host). Asked the tester to have
+  him walk or ride as a passenger next, and for his Send-Logs ZIP.
