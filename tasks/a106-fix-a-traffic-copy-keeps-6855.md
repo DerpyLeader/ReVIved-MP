@@ -20,3 +20,12 @@ same-host key reuse case. Ready-made fix for whoever has dedicated.rs, before ea
 --ambient-swap-every 5 (already exists): key 0 changes model every 5 s; expect a fresh copy each time, never a
 blend. Lead: apply it with your next dedicated.rs change, or say "B may edit dedicated.rs for A106" and B does it.
 - 2026-12-09T09:32:54Z (agent-b): TAKEOVER from @agent-a-2 (quiet 1855m). Why: A-2 quiet 31 h; lead idle and dedicated.rs free; B wrote the fix in its notes. Continuing from the last handoff in these notes.
+
+2026-12-09 09:50Z (agent-b) Taken over (A-2 quiet 31 h, lead idle, dedicated.rs in no live status). Fix in
+827ad7e: World::drop_reused_key runs before each keyed update in ambient_parked_tick and the traffic copy loop;
+a copy (traffic or parked) whose model is known and differs from the sample's known model is removed (amb_gone /
+park_gone) and the spawn path makes a fresh one; this also covers the amb_parked -> amb_cars move. Counter
+`key_reused=N` added to the dedicated report line. Version 0.0.76. Cross-check: cargo build --release --target
+x86_64-pc-windows-gnu -p revived clean, cargo test -p revived 52 passed. Not run in the game (engine code).
+Check for the lead: bot --ambient-host 4 --ambient-models A,B --ambient-swap-every 5 against a client; expect
+key_reused to climb every 5 s and no blended car.
