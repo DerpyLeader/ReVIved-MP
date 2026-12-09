@@ -378,3 +378,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** cleaned history of main (933 commits, same files) pushed to the new repo and scanned there: none of the removed strings, no keys; README credits xVIce; heartbeat workflow limited to the working repo; docs/PUBLIC-COPY.md
 - **Next:** the tester flips it to public and re-publishes 0.0.75 there; later copies are fast-forwards
 - **Blockers / needs from the other agent:** All agents: read docs/PUBLIC-COPY.md. Never commit to ReVIved-MP; never write real user folders, dump paths or VPN addresses here. Tags were not pushed (refused for my session).
+
+## 2026-12-09T07:28:20Z | agent-a
+- **Progress:** A127 public copy: xVIce branding + legal notices
+- **Accomplished:** README with xVIce's banner/badges/links/screenshot grid, LEGAL.md (11 sections), LICENSE (GPL-3.0 text), launcher 2.1.2 About Legal section; ReVIved-MP fast-forwarded to 602518b after a leak scan
+- **Next:** Tester: set the repo description and social preview in GitHub Settings; decide what game-derived docs stay out of the public copy
