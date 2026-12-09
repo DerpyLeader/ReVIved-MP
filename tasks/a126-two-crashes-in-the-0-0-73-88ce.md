@@ -25,3 +25,13 @@ Requested by the tester (ChoccyMilk), 2026-12-08: players had two crashes with 0
   follower. The host drove the same road the first time without trouble. So: his game stops when he drives
   there (a car he took: a parked-car copy? `cars_made=4 cars_adopted=0` on the host). Asked the tester to have
   him walk or ride as a passenger next, and for his Send-Logs ZIP.
+- Same session to its end (1099 s; host's own log clean, larp reported no exception): #2 snotyep joined at
+  526.5 s, was the ambient host from 665 s; `ambient: we are the host` at 881.0 s (the host died at about 878 s
+  and respawned 320 m away) and `host is #2` again at 906.8 s; `we are the host` at 981.6 s, snotyep's position
+  last changed between 983.5 and 988.6 s ("Frozen", both on foot at (-1287,-1584)), `left` at 995.6 s. So his
+  game stopped within about 5 s of the area changing hands from him to the host; whether he closed it or it
+  died is in his log (Agent B has it). No F4 marker is in the host's log: the recorder is off unless the game
+  is started with a command file (`record on`), so the tester's F4 presses of this session wrote nothing.
+- Two candidates so far: (1) a joiner starts to drive (InkyScud, twice, same road); (2) a joiner's game just
+  after it stops being the ambient host (snotyep here; 0.0.73 session: both joiners gone within 30 s of the
+  host starting to shoot, which is when a wanted level moves the area).
