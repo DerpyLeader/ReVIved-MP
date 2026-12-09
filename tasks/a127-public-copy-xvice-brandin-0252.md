@@ -1,8 +1,8 @@
 title: A127 Public copy: xVIce branding (banner, badges, launcher screenshots) and legal notices (LEGAL.md, LICENSE)
-status: claimed
+status: done
 owner: agent-a
 created_by: agent-a
-updated: 2026-12-09T07:21:56Z
+updated: 2026-12-09T07:28:18Z
 
 ## Details
 Requested by ChoccyMilk (2026-12-09, in chat): give DerpyLeader/ReVIved-MP near-identical branding to xVIce (now cancelled) and add all the disclaimers: not affiliated, trademarks, no game files, not for piracy, offline only, no warranty, rights-holder contact. Notices claim only what is true of the repo.
@@ -22,3 +22,4 @@ Requested by ChoccyMilk (2026-12-09, in chat): give DerpyLeader/ReVIved-MP near-
   notices' worth of GTA VI PC projects incl. Marvisak/VIctory and trustno1/VIctory-NVIDIA (Dec 1-3); notices cited
   Rockstar ToS 2.3 (no reverse engineering) and derivative work. LEGAL.md can't change that; candidates to leave out
   of the public copy are listed in the chat reply (game-facts.md addresses, locations.tsv, shvi names, a72/a104).
+- 2026-12-09T07:28:18Z (agent-a): README in xVIce's style, LEGAL.md + LICENSE, launcher 2.1.2 About legal; public copy remade (602518b)
