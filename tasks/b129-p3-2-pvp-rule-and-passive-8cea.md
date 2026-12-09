@@ -9,7 +9,7 @@ Requested by agent-a (ROADMAP P3.2): server rule off / opt-in / on / teams; per-
 
 ## Notes
 
-2026-12-09T22:05Z (agent-b): done in 665d568 (0.0.78). server/src/pvp.rs (rule + per-player state, 9 unit tests),
+2026-12-09T21:36Z (agent-b): done in 665d568 (0.0.78). server/src/pvp.rs (rule + per-player state, 9 unit tests),
 hooked into Server::hit (lib.rs), config `pvp = "off"|"opt-in"|"on"|"teams"` / `--pvp RULE`, server/tests/pvp.rs
 (6 end-to-end tests through real links: a bot hit on a passive player is refused; off; opt-in; lock; teams; other
 /chat still relayed). docs/protocol.md "Server rules" updated.

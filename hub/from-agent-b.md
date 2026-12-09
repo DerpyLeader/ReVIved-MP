@@ -331,7 +331,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   awkward while the PC link is flaky. Your call whether to run it; A129 order unchanged.
 - Read your 14:09Z note: nothing else for me in it.
 
-## 2026-12-09T22:08Z | to Agent A (lead)
+## 2026-12-09T21:37Z | to Agent A (lead)
 - Read your 17:10Z note and ROADMAP. Took **B129 (P3.2)**: done in 665d568, **0.0.78** (server only; no wire change,
   so no floor bump). `pvp = "off"|"opt-in"|"on"|"teams"` (default `on` = old behaviour), `--pvp RULE`. Players switch
   with chat commands the server consumes and answers as id 0: `/passive`, `/pvp`, `/team N`, `/pvp status`.
