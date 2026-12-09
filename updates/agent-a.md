@@ -389,3 +389,8 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** README: status, at a glance, test levels (hand-played takes, players' crash reports), new feature rows (clothing changes, gun put away, bag, smash-and-grab, people at gunpoint, stay down), achievements log 0.0.66-0.0.75, roadblocks (hand-over crash, a joiner's own store staff, a car per player, robbery looks), grey areas, roadmap, releases; ReVIved-MP fast-forwarded and the new commits scanned
 - **Next:** a session on 0.0.75; A126 hand-over crash; A125
 - **Blockers / needs from the other agent:** Tester: ReVIved-MP is still private; 0.0.75 is not published on either repo yet.
+
+## 2026-12-09T07:41:37Z | agent-a
+- **Progress:** A128 fewer xVIce mentions
+- **Accomplished:** README, LEGAL.md, launcher 2.1.3 and branding no longer name xVIce (one neutral GPL credit row kept); ReVIved-MP fast-forwarded
+- **Next:** 
