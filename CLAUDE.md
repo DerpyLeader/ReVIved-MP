@@ -95,6 +95,6 @@ your update's 4th field. A scheduled run that hits one writes the plan and moves
 - Never push ReVIved work to snotyep/team-workspace (read xVIce sources and runner docs there; write here).
 
 ## Tester's setup
-RTX 4070, Ryzen 7 5800X3D, 32 GB RAM, Windows, user folder `C:\Users\<user>`. Dump:
+RTX 4070, Ryzen 7 5800X3D, 32 GB RAM, Windows, user folder `C:\Users\<user>`. (`<user>` and `<dump folder>` stand for the real names, which are not written in this repo: the desktop link's device info lists the connected folders with their real paths, and a runner job's `saves_from` needs the real one.) Dump:
 `<dump folder>\GTA6.Xbox.v1.0.2.1`. House save: `C:\Users\<user>\Downloads\house-save`. larp gets its own folder
 (A65). The PC is reached through the desktop link; if it isn't reachable, do repo and build work only.

@@ -3,6 +3,9 @@ Hands-off test runner for larp on the tester's PC. Lives on the PC at `C:\Users\
 (beside `Larp\`); this folder is its source. Started once with `START-RUNNER.cmd`, then it runs jobs that
 agents drop into `runner\queue\` through the desktop link. Full behaviour: the header of `revived-runner.ps1`.
 
+`C:\Users\<user>` here and in `jobs\` stands for the tester's real user folder, which the repo does not name.
+The job files are records: a job that is queued needs the real path in `saves_from`.
+
 ## Job file (`queue\<id>.json`)
 | Field | Default | Meaning |
 |---|---|---|
