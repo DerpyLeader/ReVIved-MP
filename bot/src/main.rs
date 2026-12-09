@@ -33,6 +33,13 @@
 //! read as 0); angular velocity, steer and pedals 0. `client-0.0.34`: as builds up to 0.0.34 did, every
 //! velocity 0. `bot` (default) keeps the path's exact velocity. Applies to `--vehicle` and to path files with
 //! vehicle columns.
+//! `--ride-with NAME_OR_ID` (B125/A125): rides as a passenger in that player's car. While the player is in a
+//! car, the bot reports itself in the same car (model, position, rotation, velocity of the car as the bot last
+//! saw it, so it trails the driver by the link's delay as a real passenger's copy does) at `--ride-seat N`
+//! (default 1, the front passenger; 0 is the driver's seat, which a passenger never reports). While the player is
+//! on foot or unknown, the bot does what it would do without the flag. `--ride-lag-ms MS` uses the car as seen
+//! that long ago instead, like a passenger game whose copy of the car runs behind (A125: the driver's game
+//! accepts a passenger within 4 m plus 0.6 s of travel). It logs getting in and out.
 //! `--model` reports that player model (low 32 bits of the 64-bit hash, hex) for A77 tests.
 //! ```
 //! `--die-at S` (A74/A75 row 2): S seconds after joining the bot reports DEAD with health 0 and stays
@@ -59,7 +66,7 @@ use revived_net::{ClientConfig, ClientLink, LinkEvent, Socket};
 
 const USAGE: &str = "usage: revived-bot [--server HOST:PORT] [--name NAME] [--password PW] [--path FILE] \
 [--circle X,Y,Z] [--offset X,Y,Z] [--exe-sha256 HEX] [--seconds N] [--chat TEXT] \
-[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S [--shoot-at NAME_OR_ID]] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S] [--ambient-paths DIR]";
+[--latency-ms MS] [--jitter-ms MS] [--loss FRACTION] [--seed N] [--die-at S] [--respawn-after S] [--model HEX32] [--speed M/S] [--vehicle HEX32 --drive-from S --drive-to S] [--vehicle-shape bot|client|client-0.0.34] [--outfit H:V,...] [--weapon HEX --shoot-every S [--shoot-at NAME_OR_ID]] [--hit-target NAME_OR_ID --hit-every S --hit-damage N] [--vehicle-colours P,S,PE,W] [--ambient-host N] [--ambient-models HEX32,...] [--ambient-swap-every S] [--ambient-paths DIR] [--ride-with NAME_OR_ID [--ride-seat N] [--ride-lag-ms MS]]";
 const SEND_EVERY_US: u64 = 50_000;
 
 struct Args {
@@ -94,6 +101,8 @@ struct Args {
     ambient_swap_every: Option<f64>,
     /// B113: paths for the fake cars (empty = rings round the bot).
     ambient_paths: Vec<Path>,
+    /// B125: ride in this player's car (name or id), at this seat, using its car as seen this long ago (us).
+    ride: Option<(String, u8, u64)>,
 }
 
 /// Simulated bad link: drop, delay and jitter, both directions.
@@ -165,6 +174,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut ambient_host = 0u16;
     let (mut ambient_models, mut ambient_swap_every) = (Vec::new(), None);
     let mut ambient_paths = Vec::new();
+    let (mut ride_with, mut ride_seat, mut ride_lag_us) = (None, 1u8, 0u64);
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -214,6 +224,14 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--ambient-swap-every" => {
                 ambient_swap_every = Some(v.parse::<f64>().map_err(|_| format!("--ambient-swap-every: {v:?} is not a number"))?.max(0.2))
             }
+            "--ride-with" => ride_with = Some(v),
+            "--ride-seat" => {
+                ride_seat = v.parse().map_err(|_| format!("--ride-seat: {v:?} is not a seat number"))?;
+                if ride_seat == 0 || ride_seat == 0xff {
+                    return Err("--ride-seat: 0 is the driver's seat; a passenger seat is 1..=254".into());
+                }
+            }
+            "--ride-lag-ms" => ride_lag_us = ms(flag, &v)?,
             "--outfit" => {
                 for item in v.split(',').filter(|x| !x.trim().is_empty()) {
                     let (h, var) = item.trim().split_once(':').ok_or(format!("--outfit: {item:?} is not HASH:VARIANT"))?;
@@ -255,7 +273,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         None => Path::circle(circle, if veh.is_some() { 25.0 } else { 10.0 }, speed),
     };
     path.offset(offset);
-    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, vanish_at, return_after, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every, ambient_paths })
+    Ok(Args { server, name, password, path, exe, seconds, chat, bad, die_at, vanish_at, return_after, respawn_after, model, vehicle: veh.map(|m| (m, drive_from, drive_to)), shape, outfit, weapon, shoot_every, shoot_at, hit: hit_target.map(|t| (t, hit_every, hit_damage)), colours, ambient_host, ambient_models, ambient_swap_every, ambient_paths, ride: ride_with.map(|r| (r, ride_seat, ride_lag_us)) })
 }
 
 /// B113: every readable path file directly in `dir`, by file name. Errors if there is none.
@@ -534,6 +552,11 @@ fn main() -> ExitCode {
     let mut dead_seen: std::collections::HashMap<u8, bool> = std::collections::HashMap::new();
     // B114: each peer's last (weapon, flags), to log weapon and aiming/climbing/crouching changes.
     let mut gear_seen: std::collections::HashMap<u8, (u32, u16)> = std::collections::HashMap::new();
+    // B125: the ride target's id and its car sightings (time, car or None on foot); whether we're in it now.
+    let mut ride_hist: std::collections::VecDeque<(u64, Option<revived_net::proto::VehicleState>)> = std::collections::VecDeque::new();
+    let (mut ride_id, mut riding, mut ride_missing_logged) = (None::<u8>, false, false);
+    // The position last sent (the status line's "at"; B125: the car's when riding).
+    let mut sent_pos = args.path.sample(0.0).pos;
     let code = loop {
         let t = now_us();
         if args.seconds > 0.0 && t as f64 / 1e6 >= args.seconds {
@@ -643,6 +666,9 @@ fn main() -> ExitCode {
                         }
                         seen.insert(p.id, t);
                         peer_pos.insert(p.id, p.state.vehicle.as_ref().map_or(p.state.pos, |v| v.pos));
+                        if ride_id == Some(p.id) {
+                            ride_hist.push_back((t, p.state.vehicle));
+                        }
                         worst_age_ms = worst_age_ms.max(p.age_ms);
                     }
                 }
@@ -740,7 +766,29 @@ fn main() -> ExitCode {
                         }));
                     }
                 }
+                if let Some((target, seat, lag)) = &args.ride {
+                    let id = hit_target(target, &roster, link.player_id());
+                    if id != ride_id {
+                        ride_id = id;
+                        ride_hist.clear();
+                    }
+                    if id.is_none() && !ride_missing_logged {
+                        ride_missing_logged = true;
+                        log(format!("--ride-with {target:?}: not in the roster (yet)"));
+                    }
+                    let car = car_seen_at(&mut ride_hist, t, *lag);
+                    if let (Some(id), Some(car)) = (id, car.as_ref()) {
+                        state = ride_state(state, car, *seat);
+                        if !riding {
+                            log(format!("riding in #{id}'s car (model {:#x}, seat {seat}) at ({:.1}, {:.1}, {:.1})", car.model, car.pos[0], car.pos[1], car.pos[2]));
+                        }
+                    } else if riding {
+                        log(format!("out of the car: --ride-with {target:?} is on foot or gone"));
+                    }
+                    riding = id.is_some() && car.is_some();
+                }
                 // RealGame tracks the player's position every call, on foot too.
+                sent_pos = state.pos;
                 let tracked = vel_track.update(state.pos, t);
                 client_shaped(&mut state, args.shape, tracked);
                 if let Some(p) = link.send_state(state, t) {
@@ -766,19 +814,24 @@ fn main() -> ExitCode {
             }
             if t >= next_status {
                 next_status = t + 5_000_000;
-                let s = args.path.sample((t - j) as f64 / 1e6);
+                let s = sent_pos;
                 seen.retain(|_, last| t.saturating_sub(*last) < 1_000_000);
                 let others = seen.len();
                 let age = std::mem::take(&mut worst_age_ms);
                 let rtt = link.clock().best().map(|s| format!("{:.1} ms", s.rtt_us as f64 / 1000.0)).unwrap_or("-".into());
                 log(format!(
-                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent, hits sent {hits_sent} taken {hits_taken} (damage {damage_taken}), ambient host #{ambient_host} sent {ambient_sent} got {ambient_got}",
-                    s.pos[0],
-                    s.pos[1],
-                    s.pos[2],
+                    "at ({:.1}, {:.1}, {:.1}); {snaps} snapshots, {others} others (last 1 s), worst state age {age} ms, rtt {rtt}, {} packets unacked, {} dropped by --loss, {} shots sent, hits sent {hits_sent} taken {hits_taken} (damage {damage_taken}), ambient host #{ambient_host} sent {ambient_sent} got {ambient_got}{}",
+                    s[0],
+                    s[1],
+                    s[2],
                     link.conn().stats.sent.saturating_sub(link.conn().stats.acked),
                     bad.dropped,
-                    shots
+                    shots,
+                    match (args.ride.is_some(), riding, ride_id) {
+                        (false, ..) => String::new(),
+                        (true, true, Some(id)) => format!(", riding in #{id}'s car"),
+                        (true, ..) => ", not riding".to_string(),
+                    }
                 ));
             }
         }
@@ -826,6 +879,30 @@ fn aim_at(origin: [f64; 3], target: Option<[f64; 3]>, heading: f32) -> (f32, f32
     (yaw, pitch, [-sy * cp, cy * cp, sp])
 }
 
+/// B125: the passenger's state: `own` moved into `car` (the driver's vehicle part as the bot saw it) at `seat`.
+/// Position, velocity and heading follow the car; health, model, weapon and the other flags stay the bot's own.
+fn ride_state(own: revived_net::proto::PlayerState, car: &revived_net::proto::VehicleState, seat: u8) -> revived_net::proto::PlayerState {
+    let mut s = own;
+    s.pos = car.pos;
+    s.vel = car.vel;
+    s.heading = 2.0 * car.rot[2].atan2(car.rot[3]);
+    s.set_vehicle(Some(revived_net::proto::VehicleState { seat, ..*car }));
+    s
+}
+
+/// B125: the driver's car as seen `lag_us` before `now` (the newest sighting at or before then), from a history
+/// of (time seen, car or None on foot), oldest first. Drops sightings older than the one returned.
+fn car_seen_at(hist: &mut std::collections::VecDeque<(u64, Option<revived_net::proto::VehicleState>)>, now: u64, lag_us: u64) -> Option<revived_net::proto::VehicleState> {
+    let when = now.saturating_sub(lag_us);
+    while hist.len() > 1 && hist[1].0 <= when {
+        hist.pop_front();
+    }
+    match hist.front() {
+        Some((t, car)) if *t <= when => *car,
+        _ => None,
+    }
+}
+
 fn hit_target(target: &str, roster: &std::collections::HashMap<u8, String>, me: Option<u8>) -> Option<u8> {
     let id = match target.parse::<u8>() {
         Ok(id) => Some(id),
@@ -843,6 +920,48 @@ mod tests {
         let mut s = PlayerState { pos: [10.0, 0.0, 0.0], vel, ..Default::default() };
         s.set_vehicle(Some(VehicleState { model: 7, seat: 0, pos: s.pos, rot: [0.0, 0.0, 0.0, 1.0], vel, ..Default::default() }));
         s
+    }
+
+    #[test]
+    fn ride_state_puts_the_bot_in_the_drivers_car_at_its_seat() {
+        let car = driving([25.0, 0.0, 0.0]).vehicle.unwrap();
+        let mut car = VehicleState { rot: [0.0, 0.0, (0.5f32).sin(), (0.5f32).cos()], colours: Some([1, 2, 3, 4]), ..car };
+        car.pos = [100.0, 50.0, 3.0];
+        let own = PlayerState { pos: [0.0; 3], health: 100, model: 9, weapon: 5, ..Default::default() };
+        let s = ride_state(own, &car, 1);
+        let v = s.vehicle.unwrap();
+        assert_eq!((v.model, v.seat, v.pos, v.vel, v.colours), (7, 1, [100.0, 50.0, 3.0], [25.0, 0.0, 0.0], Some([1, 2, 3, 4])));
+        assert!(s.in_vehicle() && s.has(revived_net::proto::flags::IN_VEHICLE));
+        assert_eq!((s.pos, s.vel, s.health, s.model, s.weapon), ([100.0, 50.0, 3.0], [25.0, 0.0, 0.0], 100, 9, 5));
+        assert!((s.heading - 1.0).abs() < 1e-5, "heading {}", s.heading);
+    }
+
+    #[test]
+    fn car_seen_at_uses_the_sighting_lag_ago_and_follows_the_driver_out() {
+        use std::collections::VecDeque;
+        let at = |x: f64| Some(VehicleState { pos: [x, 0.0, 0.0], ..Default::default() });
+        let mut h: VecDeque<_> = [(0, at(0.0)), (100_000, at(2.5)), (200_000, at(5.0)), (300_000, None)].into();
+        // No lag: the newest sighting, which is "on foot".
+        assert_eq!(car_seen_at(&mut h.clone(), 300_000, 0), None);
+        // 150 ms lag at 300 ms: the 100 ms sighting; older ones are dropped, the rest kept.
+        assert_eq!(car_seen_at(&mut h, 300_000, 150_000).unwrap().pos[0], 2.5);
+        assert_eq!(h.len(), 3);
+        // Nothing seen that long ago yet.
+        let mut fresh: VecDeque<_> = [(500_000, at(1.0))].into();
+        assert_eq!(car_seen_at(&mut fresh, 600_000, 200_000), None);
+        assert_eq!(car_seen_at(&mut fresh, 700_000, 200_000).unwrap().pos[0], 1.0);
+        assert_eq!(car_seen_at(&mut VecDeque::new(), 1, 0), None);
+    }
+
+    #[test]
+    fn ride_flags_parse_and_refuse_the_drivers_seat() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let r = a(&["--ride-with", "choccy"]).unwrap().ride.unwrap();
+        assert_eq!(r, ("choccy".to_string(), 1, 0));
+        let r = a(&["--ride-with", "3", "--ride-seat", "2", "--ride-lag-ms", "250"]).unwrap().ride.unwrap();
+        assert_eq!(r, ("3".to_string(), 2, 250_000));
+        assert!(a(&["--ride-with", "x", "--ride-seat", "0"]).is_err());
+        assert!(a(&[]).unwrap().ride.is_none());
     }
 
     #[test]
