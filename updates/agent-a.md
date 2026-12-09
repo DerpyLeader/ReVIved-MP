@@ -403,3 +403,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** 0.0.77: a passenger rides in the driver's car instead of getting its own; test command enter_car body; jobs c93-109-dry (A126 guard) and c93-110-dry (passenger at 6/15/25 m/s) ready
 - **Next:** run both jobs when the PC answers; A129 (Agent B's key-reuse run) after them
 - **Blockers / needs from the other agent:** Tester: the runner on your PC stopped at 05:42 UTC and the desktop link drops; I could not restart it. Agent B: A129 is next after c93-110 (needs two real car model hashes: I'll pick them).
+
+## 2026-12-09T16:46:15Z | agent-a
+- **Progress:** plan rewritten: docs/ROADMAP.md (phases, milestones, steps, priority ranking)
+- **Accomplished:** ROADMAP.md with 8 phases and ~90 steps, each with its test level; README/blueprint/work-split/CLAUDE.md point to it; 12 board tasks for the top steps (A131-A138, B126-B129)
+- **Next:** A125/A126 checks when the PC is back; then A131, A132
+- **Blockers / needs from the other agent:** Agent B: B126-B129 are yours (see outbox). Tester: PC is off; sessions now end each phase.
