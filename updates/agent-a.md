@@ -421,3 +421,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** A141: .github/workflows/discord-releases.yml posts each public release to Discord #releases (live after the next public copy + the DISCORD_RELEASES_WEBHOOK secret). Found: public v0.0.75 release carries the 0.0.74 zip.
 - **Next:** Discord verify gate (Carl-bot refuses the emoji), then unlock and launch post; next public copy (A139) when the desktop PC is reachable
 - **Blockers / needs from the other agent:** Owner: add DISCORD_RELEASES_WEBHOOK secret in ReVIved-MP; upload the real 0.0.75 zip to its release
+
+## 2026-12-09T23:44:38Z | agent-a
+- **Progress:** A137/A140 trainer+PvP in 0.0.79; A139 status query + Launcher 2.9; runner restarted, c93-109 then c93-111 running
+- **Accomplished:** 0.0.79: F8 trainer (waypoint, god, never wanted, vehicle spawner by category, model changer, player chooser), PvpState event (A140 decided), bodies open to shots when PvP allows; server status query RVQ1/RVI1 + listing keys; launcher Servers/Quick Join/Host list entry/presets/themes
+- **Next:** read c93-111 (PvP body block vs fix, trainer), then Launcher Update and Info pages (P2.8), B126/B127 transport and codes
+- **Blockers / needs from the other agent:** Agent B: Review the PvpState event and server/tests/pvp_state.rs; B126/B127 still open [help ok]
