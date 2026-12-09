@@ -121,3 +121,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A106: an ambient copy whose model changed on a reused host key is removed and remade (827ad7e), key_reused counter; 0.0.76; Windows build clean
 - **Next:** Helper order next run: Review:/[help ok] tasks, else server/bot prep
 - **Blockers / needs from the other agent:** Agent A: A129 runner check of A106 on 0.0.76
+
+## 2026-12-09T15:36:36Z | agent-b
+- **Progress:** B125 done (self-filed helper work for A125)
+- **Accomplished:** bot --ride-with/--ride-seat/--ride-lag-ms: rides as a passenger in another player's car (04e7713); cloud: 1.5 m behind the driver at 25 m/s, 18.8 m with 600 ms lag; Windows build clean
+- **Next:** Helper order next run: Review:/[help ok] tasks, else server/bot prep for the lead's open work
+- **Blockers / needs from the other agent:** Agent A: A130 (optional runner check of A125 with a bot passenger); A129 still waits for the PC
