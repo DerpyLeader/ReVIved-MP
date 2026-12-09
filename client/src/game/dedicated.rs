@@ -745,6 +745,8 @@ struct World {
     amb_ped_ko: BTreeMap<u16, Instant>,
     /// A123: copies we gave the cower task (their original cowers), and when.
     amb_ped_cower: BTreeMap<u16, Instant>,
+    /// Copies the intimidated task was given to and that did not have it at the next look: how many times.
+    amb_ped_intim_miss: BTreeMap<u16, u8>,
     /// Test only (`reactcopy`): act flags a copy is treated as having on top of what its host reports.
     pub(super) test_act: BTreeMap<u16, u8>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
@@ -3057,6 +3059,9 @@ impl World {
         cower_at.retain(|k, _| self.amb_peds.contains_key(k));
         let n_cower = self.native(N_TASK_COWER);
         let (n_hands, n_intim) = (self.native(N_TASK_HANDS_UP), self.native(N_TASK_INTIMIDATED));
+        let mut intim_miss = std::mem::take(&mut self.amb_ped_intim_miss);
+        intim_miss.retain(|k, _| self.amb_peds.contains_key(k));
+        let bodies_here: Vec<usize> = self.actors.values().filter(|b| b.live()).map(|b| b.ptr).collect();
         let test_act = self.test_act.clone();
         // Who a frightened copy is frightened of: the players' bodies here and our own ped.
         let players_here: Vec<usize> = self.actors.values().filter(|b| b.live()).map(|b| b.ptr).chain(std::iter::once(engine::local_ped())).collect();
@@ -3316,7 +3321,11 @@ impl World {
                 let hd = Handle(engine::script_handle(*p));
                 // A109: the host's ped uses a scenario (leaning, sitting, on the phone at a spot...): the copy
                 // is put on its spot and given the same scenario type, in place, once; the title plays it.
-                if act_on && act.scenario != 0 && at.distance(me_pos) >= 1.5 {
+                // A123 (c93-106-dry): a clerk at his counter is in a scenario and intimidated at once. His copy
+                // was given the scenario here and never got as far as the reaction below (20 tries, none
+                // held: the scenario was started again over each one). Frightened comes first.
+                let react = (act.flags | test_act.get(&key).copied().unwrap_or(0)) & (act::COWER | act::SURRENDER);
+                if react == 0 && act_on && act.scenario != 0 && at.distance(me_pos) >= 1.5 {
                     if scn_started.get(&key) != Some(&act.scenario) {
                         if let (Some(n), true) = (n_scn, ped_has_tasks(*p)) {
                             engine::set_entity_position(*p, at, true);
@@ -3338,21 +3347,33 @@ impl World {
                 // A123 (the tester, c93-102-play: "NPC cower animations aren't tracked"): the host's ped
                 // cowers, so does the copy, where the original is: the title's cower task for 4 s, given
                 // again every 3 s while the original still cowers, dropped when it stops.
-                let react = (act.flags | test_act.get(&key).copied().unwrap_or(0)) & (act::COWER | act::SURRENDER);
                 if react != 0 {
                     // Intimidated: the title's own task towards the nearest player, so the copy does what its
                     // kind does (a guard kneels, a clerk crouches). The task stays until it is cleared, so it
                     // is given once and again only if the copy has lost it; cower and hands-up run 4 s and
                     // are given again every 3 s.
-                    let mode = SURRENDER_MODE.load(Relaxed);
+                    // c93-106-dry (the tester played game 1): two of three copies took the intimidated task
+                    // (the guard and one clerk: 366 and 367 in their lists, `_IS_PED_INTIMIDATED` yes); the
+                    // third never did in 20 tries (the tester: "guard is cowering now but normal npcs are
+                    // not"). A copy that does not have the task 2 s after it was given gets it once more
+                    // towards a player's body, and after two misses the cower task instead.
+                    let misses = intim_miss.get(&key).copied().unwrap_or(0);
+                    let mode = if SURRENDER_MODE.load(Relaxed) == 0 && misses >= 2 { 2 } else { SURRENDER_MODE.load(Relaxed) };
                     let intim = react & act::SURRENDER != 0 && mode == 0;
+                    let has_intim = ped_task_list(*p).iter().any(|t| t.0 == TASK_TYPE_INTIMIDATED);
                     let due = if intim {
-                        cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) && !ped_task_list(*p).iter().any(|t| t.0 == TASK_TYPE_INTIMIDATED)
+                        cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) && !has_intim
                     } else {
                         cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
                     };
                     if due && ped_has_tasks(*p) {
-                        let from = players_here.iter().copied().filter(|b| engine::death_state(*b) < g::death_state::DYING).min_by(|x, y| engine::position(*x).distance(cur).total_cmp(&engine::position(*y).distance(cur)));
+                        if intim && cower_at.contains_key(&key) {
+                            intim_miss.insert(key, misses + 1);
+                            INTIM_MISSES.fetch_add(1, Relaxed);
+                        }
+                        let alive = |b: &usize| engine::death_state(*b) < g::death_state::DYING;
+                        let nearest = |l: &[usize]| l.iter().copied().filter(alive).min_by(|x, y| engine::position(*x).distance(cur).total_cmp(&engine::position(*y).distance(cur)));
+                        let from = if misses == 0 { nearest(&players_here) } else { nearest(&bodies_here).or_else(|| nearest(&players_here)) };
                         let from_h = from.map_or(Handle::NONE, |b| Handle(engine::script_handle(b)));
                         let given = if react & act::SURRENDER != 0 && mode != 2 {
                             match (mode, n_intim, n_hands, from) {
@@ -3382,6 +3403,7 @@ impl World {
                     }
                     continue;
                 }
+                intim_miss.remove(&key);
                 if cower_at.remove(&key).is_some() {
                     if let Some(n) = n_clear {
                         cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0);
@@ -3468,6 +3490,7 @@ impl World {
         self.amb_ped_down_sent = down_sent;
         self.amb_ped_ko = ko_at;
         self.amb_ped_cower = cower_at;
+        self.amb_ped_intim_miss = intim_miss;
         self.amb_drivers = seated_now;
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
     }
@@ -6202,11 +6225,13 @@ fn body_refs_on() -> bool {
 /// asset applied to the dressed body (0.0.69 to 0.0.71: the body became the bag); 2 the same with the apply
 /// command's last argument true; 3 the asset is streamed first and its reference is then written into the
 /// outfit the body's items go into, the way the title's own capture of a ped holds both.
-/// `REVIVED_BODY_REFS=<mode>`; the test command `bodyref` overrides it.
+/// `REVIVED_BODY_REFS=<mode>`; the test command `bodyref` overrides it. Mode 2 is the default since 0.0.73:
+/// c93-106-dry, shot bag2: the other player's body, dressed as before, with the bag on its back and the red
+/// strap across its chest; mode 3 (shot bag3) drew no bag.
 pub(super) fn body_ref_mode() -> u8 {
     static ENV: OnceLock<u8> = OnceLock::new();
     match BODY_REF_TEST.load(Relaxed) {
-        0xff => *ENV.get_or_init(|| std::env::var("REVIVED_BODY_REFS").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(0)),
+        0xff => *ENV.get_or_init(|| std::env::var("REVIVED_BODY_REFS").ok().and_then(|v| v.trim().parse().ok()).filter(|m| *m <= 3).unwrap_or(2)),
         m => m,
     }
 }
@@ -6775,6 +6800,8 @@ pub(super) const TASK_TYPE_INTIMIDATED: u16 = 366;
 pub(super) static SURRENDER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// Copies given the intimidated (or hands-up) task because their original is intimidated.
 pub(super) static NPC_SURRENDERS: AtomicU64 = AtomicU64::new(0);
+/// Times a copy did not have the intimidated task 2 s after it was given.
+pub(super) static INTIM_MISSES: AtomicU64 = AtomicU64::new(0);
 /// A123: copies told to cower because their original does.
 pub(super) static NPC_COWERS: AtomicU64 = AtomicU64::new(0);
 const N_PED_HAS_USE_SCENARIO_TASK: u64 = 0x3786_3328_D6A1_C331;

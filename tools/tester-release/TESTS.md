@@ -1,4 +1,4 @@
-# ReVIved 0.0.72 multi-player tests
+# ReVIved 0.0.73 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -113,6 +113,18 @@ read it dropped (or it died) in 5 of 6 cases.
 4. Things to do once each, pressing F4 first (they are recorded, not fixed yet): crouch; take cover; peek;
    hold the gun behind the back; a melee hit; grab from a case; open the till and take bills; get the stash
    bag, die with it, come back and pick it up.
+
+## T4i. Hold-ups, the bag, glass (new in 0.0.73)
+1. One player points a gun at the guard and at a clerk in a jewellery store until they give in. The others:
+   is the guard on his knees and the clerk giving in (or cowering) on your screen too, and do they stop when
+   the gun is put away? Machine result: 3 of 3 copies followed (2 with the same pose task, 1 cowering).
+2. One player takes something so the stash bag appears on them. The others: bag on the back and strap across
+   the chest, the player otherwise dressed as before? Seen in one screenshot of the second game.
+3. One player smashes a wall display and empties it; then a counter case. The others: is the wall display's
+   glass broken? Can anything be taken twice (it should not)? Known: the counter case's glass top stays whole
+   and the jewels of a wall display still lie there on the other screens.
+4. Known and not fixed, say if it gets in the way: two clerks in one spot on a joiner's screen for up to half
+   a minute; staff telling a player off behind the counter only on that player's screen.
 
 ## T5. Jumping and climbing (new)
 Jump, climb a wall, stand on a car. Others: does the body go up and stay up (not sink into the car)?

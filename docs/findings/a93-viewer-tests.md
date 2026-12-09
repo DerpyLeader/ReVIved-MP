@@ -888,3 +888,54 @@ All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server
 - Release ZIP 0.0.72 on the PC: `Downloads\revived\release-0.0.72\`, sha256
   `cc9ac0fe662d7537572a8146e272fbb67d0ea6b86c1f0c7ec91a00ff48d17dd2` (client DLL `7c4bb91f…fa51`).
   0.0.69, 0.0.70 and 0.0.71 must not be published or used.
+
+### c93-103..107-dry, 0.0.73: "fix all in one batch" (2026-12-08 night, tester at his PC, playing in the check runs)
+- c93-103: port 52914 is refused by Windows (os error 10013), the server did not start. c93-104: fragment
+  damage leaves the wall display's pane 0bf59581 whole; `BREAK_ENTITY_GLASS(entity, at, 3.0, (0,0,-1), 1000.0,
+  0, true)` after it turned "broken" on with fragment health 99, as the tester's own smash had.
+- c93-105 (client c1013; the tester took over game 1 and pressed F4 at a guard on his knees and a clerk in a
+  corner; both stood on game 2):
+  - `_IS_PED_COWERING` answered no for every NPC, also for two given `TASK_COWER`: no copy was ever told to
+    cower. The cower task is type **130** in the ped's task list; the guard under the gun ran **366**, 358, 367.
+  - The stash bag: an object of model **037e818d** appears 0.5 m from the player 1.2 s before the bag's
+    reference shows in his outfit and travels with him. The debd5461 objects of c93-71 are the store's ceiling
+    lights (ten at z = 10), not a dropped bag.
+  - The bullet path for a dead original's copy without the health component ran for the first time: copy
+    #007d, death state 0 -> 3 -> 5 -> 6 in 3.5 s after one shot.
+- Disassembly: `_IS_PED_INTIMIDATED` (0x47C1D415A88864AA, fn 0x5E8F0E0) looks for task type 366 in the task
+  component's list (null-checked). `_TASK_INTIMIDATED_2` (0xE88E5D776CC533E5, fn 0x44E3D10): cells 0-1 the
+  ped that gets the task, cells 2-3 the one it is intimidated by (refused when dying), an int, five flags.
+  `_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH` (0x19A22EB794602C16): two floats, used by the new `view`
+  test command. `_DAMAGE_OBJECT_FRAGMENT_BY_INDEX` refuses an index past the object's last fragment.
+- c93-106 (c1014; the tester played game 1 again): host reports COWER from task 130 and the new bit 6
+  SURRENDER from task 366; copies get `_TASK_INTIMIDATED_2` towards the nearest player.
+  - Guard #00f6 and clerk #00e1: copies ran 366 + 367, `_IS_PED_INTIMIDATED` yes on game 2. Clerk #0108 at his
+    counter: no task held in 20 tries (not the intimidated, hands-up or cower task): his copy is also in a
+    scenario and that branch came first and restarted the scenario over each try.
+  - Shot bag2 (game 2, `bodyref 2 inject`): the other player's body dressed as before, with the bag on its
+    back and the red strap across the chest. Shot bag3 (mode 3): no bag.
+  - Wall display panes 0bf59581 and 2ef90805 that the tester smashed: visibly broken on game 2 (shots bag3,
+    case0, copies1), fragment health 99 on both games.
+  - Counter cases: ed86c391 host 88 / game 2 98, 9614e598 73 / 75; a44eb498 12, ed341bb8 50, 154ed3dc 50,
+    1757566a 60 equal. Game 2 still offers "SMASH" at a counter case. Necklaces of emptied wall displays
+    still lie there on game 2 (the stands fell over on the host). 30 of 39 reports applied, 6 pending.
+  - Game 2 has NPCs of its own in the store next to the copies (`rec: npc`, intimidated too), for about 33 s.
+  - The tester: "guard is cowering now but normal npcs are not"; "loot sync happens like a good 80% of the
+    time"; "2 clerks on clients pc"; staff telling a player off behind the counter is not shown to others.
+- 0.0.73 (c1015): the reaction is handled before the scenario; a copy that does not hold the intimidated task
+  after two tries (the second towards a player's body) cowers; reports name an object by where it first
+  stood (a looted stand falls over); fragment damage over every fragment (0..96); bag mode 2 is the default.
+- c93-107 (c1015, nobody at the controls; `react intim` on the host's three nearest): copies #0070 (the
+  clerk at the counter) and #0090 ran 366 with `_IS_PED_INTIMIDATED` yes; #00be (copy model 0bddff4b, host's
+  b24ea25d) missed twice and cowered (130). Object reports 2 of 2 applied in 0.6 s. Fragment damage 0..96
+  leaves ed86c391 at 98 on the host as well: the player's smash (88) is not reproduced by that command.
+  Bag: reference on the body with its 45 items kept (the camera missed the body in that shot).
+- Release ZIP 0.0.73 on the PC: `Downloads\revived\release-0.0.73\`, sha256
+  `6e5d9499428ed77701bdbcdcfad3cbfcc017029575a2d9fc5406661b3ec84401` (client DLL `703bd687…97db`, the bytes
+  c93-107 ran; server `c3e1d86b…be5d`; bot `d356157a…a66f`; server and bot also in
+  `runner\bin\revived-0.0.73-c1015\`). Launcher and Host-Server.cmd / Join-Larp.cmd are both in it.
+- Open after 0.0.73: a joiner's own store NPCs beside the copies; staff confronting a player (task types
+  18, 338, 343, 398, 402 seen on such peds, not identified); the counter case's glass top and the visible
+  jewels of emptied wall displays; other players' guns firing (`_SHOOT_TRIGGER_AT_COORDS` not yet run on a
+  live body; force-fire and shoots-at-coord left ammo unchanged); the bag object 037e818d on the floor
+  after a death (A122).

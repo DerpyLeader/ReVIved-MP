@@ -53,3 +53,18 @@ HANDOFF (2026-12-08 late, Agent A) - replaces the one above
   250 ms: candidate, unconfirmed); the till; a copy of a dead original that is up and has no health
   component (bullet path written, never seen to run); no body of a nearby player for game 2 in the store
   after `goto` (rig or real?); killnpc/forced death on a downed ped on the host does nothing.
+
+- 2026-12-08 night, 0.0.73 (c1015), tester at his PC ("fix all in one batch"): NPCs under a gun (host reports
+  task 366 / 130, copies get the intimidated task, cower as fallback), stash bag on bodies (mode 2), wall
+  display glass (BREAK_ENTITY_GLASS on apply), object reports by first-seen place. Runs c93-103..107-dry in
+  docs/findings/a93-viewer-tests.md. ZIP 0.0.73 on the PC; the tester runs a multi-player test with it.
+
+HANDOFF (2026-12-08 night, Agent A) - replaces the one above
+- Wait for the tester's multi-player take with 0.0.73 (every F4 mark now logs a pedscan of the six nearest
+  NPCs and copies on each game).
+- Open, in his order of mention: two clerks on a joiner's screen (the joiner's own store NPCs live about 33 s
+  beside the copies: why clear_local_walkers leaves them is not looked into); staff telling a player off
+  behind the counter (task types 18, 338, 343, 398, 402 on such peds); counter case glass top (fragment health
+  88 by hand, 98 by the command) and jewels still visible on emptied wall displays; other players' gun firing
+  animation; then stances, melee and grab animations, the till, the bag dropped on death (A122).
+- bin/team status warned again: Agent A-2's stale claim lists tools/runner/jobs.

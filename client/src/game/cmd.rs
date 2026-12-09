@@ -332,10 +332,10 @@ impl World {
                                     "BREAK_ENTITY_GLASS"
                                 }),
                                 "frag" => self.native(0x4064_66F5_5553_0CC3).map(|n| {
-                                    for i in 0..16 {
+                                    for i in 0..96 {
                                         cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
                                     }
-                                    "_DAMAGE_OBJECT_FRAGMENT_BY_INDEX 0..16"
+                                    "_DAMAGE_OBJECT_FRAGMENT_BY_INDEX 0..96"
                                 }),
                                 "shoot" => self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY).map(|n| {
                                     let from = Vec3::new(at.x + (me_at.x - at.x) / d.max(0.5), at.y + (me_at.y - at.y) / d.max(0.5), at.z + 0.6);

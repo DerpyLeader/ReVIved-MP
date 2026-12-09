@@ -63,6 +63,12 @@ pub(super) struct ObjSync {
     tried: BTreeMap<(usize, u32), (Instant, u32)>,
     /// State bits other players' reports asked for, per object here.
     theirs: BTreeMap<(usize, u32), u8>,
+    /// Where each object stood when it was first seen here. Reports name an object by its model and this
+    /// place, and are matched against it: a necklace stand a player loots falls over (c93-106-dry: the
+    /// host's stands lay on their sides), so where it lies when its state changes is not where the other
+    /// game has it (the tester: "loot sync happens like a good 80% of the time"; 6 of 39 reports never
+    /// found their object).
+    origin: BTreeMap<(usize, u32), Vec3>,
 }
 
 fn sync_on() -> bool {
@@ -107,6 +113,7 @@ impl World {
                     continue;
                 }
                 let Some(generation) = engine::Pool::Objects.slot_of(o) else { continue };
+                let at = *self.objs.origin.entry((o, generation)).or_insert(at);
                 let state = obj_state(o);
                 let real = state;
                 let model = engine::model_of(o) as u32;
@@ -132,8 +139,11 @@ impl World {
                             *t = (Instant::now(), t.1 + 1);
                             OBJ_TRIES.fetch_add(1, Relaxed);
                             if todo & BROKEN != 0 {
+                                // Every fragment the object has (the command refuses an index past the last one,
+                                // fn 0x4C20410). Up to 16 left a counter case's pane at fragment health 98 where
+                                // the player's own smash leaves 88 (c93-105/106), and "SMASH" still on offer.
                                 if let Some(n) = n_frag {
-                                    for i in 0..16 {
+                                    for i in 0..96 {
                                         cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
                                     }
                                 }
@@ -175,6 +185,7 @@ impl World {
             OBJ_PASS_US_MAX.fetch_max(self.objs.last.map_or(0, |t| t.elapsed().as_micros() as u64), Relaxed);
             self.objs.tried.retain(|k, _| now.contains_key(k));
             self.objs.theirs.retain(|k, _| now.contains_key(k));
+            self.objs.origin.retain(|k, _| now.contains_key(k));
             self.objs.seen = now;
             if !out.is_empty() {
                 if let Ok(mut q) = crate::game::OBJECTS_OUT.lock() {

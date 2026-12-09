@@ -210,7 +210,7 @@ impl World {
                     use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_GAVE_UP, OBJ_IN, OBJ_SENT, OBJ_TRIES};
                     let c = [OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), OBJ_TRIES.load(Relaxed), OBJ_GAVE_UP.load(Relaxed), NPC_COWERS.load(Relaxed) + (NPC_SURRENDERS.load(Relaxed) << 32)];
                     if c != self.rec.sync {
-                        out.push(format!("rec: objsync sent={} in={} applied={} already={} tries={} gave_up={} pending={} npc_cowers={} npc_surrenders={}", c[0], c[1], c[2], c[3], c[4], c[5], self.objs.pending.len(), c[6] & 0xffff_ffff, c[6] >> 32));
+                        out.push(format!("rec: objsync sent={} in={} applied={} already={} tries={} gave_up={} pending={} npc_cowers={} npc_surrenders={} intim_misses={}", c[0], c[1], c[2], c[3], c[4], c[5], self.objs.pending.len(), c[6] & 0xffff_ffff, c[6] >> 32, INTIM_MISSES.load(Relaxed)));
                         self.rec.sync = c;
                     }
                 }
