@@ -1,7 +1,7 @@
 //! revived-server: UDP relay and session owner. Owner: Agent B (B91).
 //!
 //! ```text
-//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR]
+//! revived-server [--config revived-server.toml] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR] [--pvp off|opt-in|on|teams]
 //! ```
 //! With no `--config`, `revived-server.toml` next to the working directory is read if it exists.
 //! Logs go to stdout, one line each, prefixed with seconds since start.
@@ -15,7 +15,7 @@ use revived_net::Socket;
 use revived_server::record::{Rec, Recorder};
 use revived_server::{Config, LogLine, Server, TICK_US};
 
-const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR]";
+const USAGE: &str = "usage: revived-server [--config FILE] [--port N] [--bind ADDR] [--password PW] [--ambient] [--record DIR] [--pvp off|opt-in|on|teams]";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -39,7 +39,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
                 i += 1;
                 continue;
             }
-            "--port" | "--bind" | "--password" | "--record" => over.push((flag, val()?)),
+            "--port" | "--bind" | "--password" | "--record" | "--pvp" => over.push((flag, val()?)),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
@@ -61,6 +61,7 @@ fn load_config(args: &[String]) -> Result<Config, String> {
             "--bind" => cfg.bind = v.to_string(),
             "--password" => cfg.password = v.to_string(),
             "--record" => cfg.record = v.to_string(),
+            "--pvp" => cfg.pvp = revived_server::pvp::Rule::parse(v).ok_or(format!("--pvp: {v:?} is not off, opt-in, on or teams"))?,
             "--ambient" => cfg.ambient = true,
             _ => unreachable!(),
         }

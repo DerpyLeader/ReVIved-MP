@@ -12,11 +12,14 @@
 //! weather = 0                 # weather type hash sent to joiners; 0 = leave the weather alone
 //! ambient = false             # B99/A80: share one player's traffic and pedestrians with everyone
 //! record = ""                 # B107: folder to record every player's path into ("" = off)
+//! pvp = "on"                  # B129: "off", "opt-in", "on" or "teams" (see pvp.rs)
 //! ```
 
 use std::fmt;
 
 use revived_net::proto::parse_hex32;
+
+use crate::pvp::Rule;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -33,6 +36,8 @@ pub struct Config {
     pub ambient: bool,
     /// B107: record each player's path into this folder (empty = off).
     pub record: String,
+    /// B129: who may hurt whom (players' passive mode works under every rule but `off`).
+    pub pvp: Rule,
 }
 
 impl Default for Config {
@@ -49,6 +54,7 @@ impl Default for Config {
             weather: 0,
             ambient: false,
             record: String::new(),
+            pvp: Rule::On,
         }
     }
 }
@@ -134,6 +140,10 @@ impl Config {
                 }
                 "motd" => c.motd = string()?,
                 "record" => c.record = string()?,
+                "pvp" => {
+                    let v = string()?;
+                    c.pvp = Rule::parse(&v).ok_or_else(|| err(format!("pvp: expected \"off\", \"opt-in\", \"on\" or \"teams\", got {v:?}")))?;
+                }
                 "exe_sha256" => {
                     let s = string()?;
                     c.exe_sha256 = if s.is_empty() {
@@ -189,6 +199,7 @@ mod tests {
             seconds_per_minute = 0.5
             weather = 12345
             ambient = true
+            pvp = "teams"
             "#,
         )
         .unwrap();
@@ -199,7 +210,9 @@ mod tests {
         assert_eq!(c.exe_sha256.unwrap()[0], 0xba);
         assert_eq!((c.clock_start, c.seconds_per_minute, c.weather), (90, 0.5, 12345));
         assert!(c.ambient);
+        assert_eq!(c.pvp, Rule::Teams);
         assert!(Config::parse("ambient = yes").is_err());
+        assert!(Config::parse("pvp = \"sometimes\"").is_err());
     }
 
     #[test]

@@ -229,13 +229,22 @@ Packets before Welcome have `session` 0, `seq`/`ack` 0 and no reliable part.
   shooter's last position, or over 20/s (burst 30). Hit goes to its target only; dropped for a self-hit, an unknown
   target, shooter and target more than 1000 m apart, or over 20/s (burst 30); damage above 250 is cut to 250.
   Both carry the shooter's id. The target's client applies the damage to its own player (A79).
+- **PvP rule and passive mode (B129, ROADMAP P3.2, `server/src/pvp.rs`; no wire change):** server `pvp` = `off`
+  (no player hurts another), `opt-in` (players join passive), `on` (default, as before; players join active) or
+  `teams` (as `on`, and teammates can't hurt each other). A Hit is also dropped unless both players are PvP-active.
+  Players switch with chat commands, which the server takes out of the chat and answers with a Chat from id 0
+  (others get one line when someone's state changes): `/passive` (refused for 120 s after the player delivered a
+  hit: the server sees hits, not deaths), `/pvp` or `/passive off` (active after a 30 s countdown, passive until
+  then; the client should keep the weapon away), `/team N` (1-8, 0 = none; `teams` only), `/pvp status`. Other
+  chat starting with `/` is relayed as before. State is kept by name, so a quick rejoin keeps an unfinished lock.
 - The client gives up on a server silent for 10 s.
 - **Client, snapshots (B97):** batches of one tick can arrive out of order. The client keeps each entry that is
   newer (`server_time_us`) than the last one it passed on for that player, from any packet; per player, times only
   go forward.
 - Config file `revived-server.toml` (flat `key = value`): `port` (7777), `bind` ("0.0.0.0"),
   `password` (""), `max_players` (16, valid range 1–16), `motd`, `exe_sha256` (""),
-  `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none), `ambient` (false), `record` ("" = off;
+  `clock_start` (720), `seconds_per_minute` (2.0), `weather` (0 = none), `ambient` (false), `pvp` ("on"; also
+  `--pvp RULE`, B129), `record` ("" = off;
   B107: a folder; each run writes `session-<unix time>/<nn>-<name>.path`, one path file per player stint at
   10 Hz, replayed with `bot/replay/replay.py`; also `--record DIR`). Example:
   `server/revived-server.example.toml`.

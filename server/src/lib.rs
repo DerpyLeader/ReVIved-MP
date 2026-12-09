@@ -6,6 +6,7 @@
 pub mod ambient;
 pub mod combat;
 pub mod config;
+pub mod pvp;
 pub mod record;
 
 /// Oldest 0.0.x client this server accepts (0.0.33: Outfit event; 0.0.35: shooter id in Shot/Hit, B98;
@@ -132,6 +133,8 @@ pub struct Server {
     pub combat: combat::CombatStats,
     /// B99: ambient sync (host choice, the host's entities, relay).
     pub ambient: ambient::Ambient,
+    /// B129: the PvP rule and each player's passive mode (pvp.rs).
+    pub pvp: pvp::Pvp,
 }
 
 fn random_u64() -> u64 {
@@ -144,6 +147,7 @@ fn random_u64() -> u64 {
 impl Server {
     /// `version` is this server's ReVIved version; clients must match its first two numbers.
     pub fn new(cfg: Config, version: [u16; 3]) -> Self {
+        let rule = cfg.pvp;
         Self {
             cfg,
             version,
@@ -158,6 +162,7 @@ impl Server {
             objects_seq: 0,
             combat: combat::CombatStats::default(),
             ambient: ambient::Ambient::default(),
+            pvp: pvp::Pvp::new(rule),
         }
     }
 
@@ -212,7 +217,7 @@ impl Server {
                 out.push((pong, from));
             }
             Message::Bye { .. } => {
-                self.remove(id, "bye");
+                self.remove(id, "bye", now_us);
                 return out;
             }
             Message::Ambient { time_us, entities } => {
@@ -227,6 +232,19 @@ impl Server {
         for ev in r.events {
             match ev {
                 Event::Chat { text, .. } => {
+                    // B129: /passive, /pvp, /team are for the server, not the chat.
+                    if text.starts_with('/') {
+                        let name = self.players.get(&id).map(|p| p.name.clone()).unwrap_or_default();
+                        if let Some(r) = self.pvp.command(&name, &text, now_us) {
+                            if let Some(p) = self.players.get_mut(&id) {
+                                p.conn.send_event(Event::Chat { id: 0, text: r.to_sender });
+                            }
+                            if let Some(o) = r.to_others {
+                                self.broadcast(Event::Chat { id: 0, text: o }, Some(id));
+                            }
+                            continue;
+                        }
+                    }
                     self.log.push(LogLine::Chat { id, text: text.clone() });
                     self.broadcast(Event::Chat { id, text }, Some(id));
                 }
@@ -454,7 +472,7 @@ impl Server {
                 out.push(self.welcome(id, now_us));
                 return;
             }
-            self.remove(id, "rejoined under a new name");
+            self.remove(id, "rejoined under a new name", now_us);
         }
         // B106: a client that crashed (larp killed, no Bye) and restarted comes back from a new port under
         // the same name while its old self is still waiting out PLAYER_TIMEOUT_US. Same IP and the old one
@@ -467,7 +485,7 @@ impl Server {
                     && now_us.saturating_sub(p.last_heard_us) >= TAKEOVER_SILENT_US
             });
             if let Some(id) = stale.map(|p| p.id) {
-                self.remove(id, "restarted (same name, same IP)");
+                self.remove(id, "restarted (same name, same IP)", now_us);
             }
         }
         if self.players.len() >= self.cfg.max_players as usize {
@@ -507,6 +525,7 @@ impl Server {
         let roster = self.roster_for(id);
         self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST) });
         self.by_addr.insert(from, id);
+        self.pvp.join(&name, now_us);
         self.log.push(LogLine::Joined { id, name, addr: from });
         out.push(self.welcome(id, now_us));
     }
@@ -628,6 +647,13 @@ impl Server {
             self.combat.hits_dropped += 1;
             return;
         }
+        // B129: both players must be PvP-active (rule, passive mode, teams).
+        let (shooter, victim) = (self.players[&id].name.clone(), self.players[&target].name.clone());
+        if self.pvp.may_damage(&shooter, &victim, now_us).is_err() {
+            self.combat.hits_dropped += 1;
+            return;
+        }
+        self.pvp.hurt_someone(&shooter, now_us);
         if damage > DAMAGE_CAP {
             self.combat.damage_capped += 1;
         }
@@ -643,9 +669,10 @@ impl Server {
         }
     }
 
-    fn remove(&mut self, id: u8, why: &'static str) {
+    fn remove(&mut self, id: u8, why: &'static str, now_us: u64) {
         if let Some(p) = self.players.remove(&id) {
             self.by_addr.remove(&p.addr);
+            self.pvp.leave(&p.name, now_us);
             self.log.push(LogLine::Left { id, name: p.name, why });
             self.broadcast(Event::Leave { id }, None);
             let changed = self.ambient.remove(id);
@@ -663,7 +690,7 @@ impl Server {
             .map(|p| p.id)
             .collect();
         for id in silent {
-            self.remove(id, "timed out");
+            self.remove(id, "timed out", now_us);
         }
         if now_us.saturating_sub(self.last_clock_us) >= CLOCK_EVERY_US {
             self.last_clock_us = now_us;
