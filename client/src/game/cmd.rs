@@ -402,10 +402,42 @@ impl World {
                     }
                     None => "bad hash".into(),
                 },
-                "unarm" => {
-                    cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(me).u32(0xA271_9263).bool(true), 0);
-                    "sent".into()
-                }
+                "unarm" => match a {
+                    // c93-84-dry: the plain call left the pistol in the player's hand. Other ways, to find the
+                    // one that puts a weapon away (a body must be able to do what its player did).
+                    Some("hide") => match self.native(0x21C3_9C13_0333_7791) {
+                        Some(n) => {
+                            let how = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(2);
+                            cmd::invoke(n, Args::new().handle(me).i32(how).bool(true), 0);
+                            format!("_HIDE_PED_WEAPONS {how} true")
+                        }
+                        None => "no native".into(),
+                    },
+                    Some("draw") => {
+                        let inv = engine::inventory(local);
+                        let item = if inv == 0 { 0 } else { engine::find_item(inv, 0xA271_9263) };
+                        if item != 0 {
+                            engine::draw_item(local, item);
+                        }
+                        format!("draw_item(unarmed) item_found={}", item != 0)
+                    }
+                    Some("full") => {
+                        let at = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                        cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(me).u32(0xA271_9263).bool(true).i32(at).bool(false).bool(false).i32(0), 0);
+                        format!("SET_CURRENT_PED_WEAPON unarmed true {at} false false 0")
+                    }
+                    Some("visible") => match self.native(0x0212_658F_F8DA_5B33) {
+                        Some(n) => {
+                            cmd::invoke(n, Args::new().handle(me).bool(false).bool(true).bool(true), 0);
+                            "SET_PED_CURRENT_WEAPON_VISIBLE false true true".into()
+                        }
+                        None => "no native".into(),
+                    },
+                    _ => {
+                        cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(me).u32(0xA271_9263).bool(true), 0);
+                        "sent".into()
+                    }
+                },
                 "aim" | "aim2" => {
                     let on = a == Some("on");
                     let hash = if verb == "aim" { N_SET_PLAYER_SIMULATE_AIMING } else { N_SET_PLAYER_FORCED_AIM };
@@ -529,6 +561,37 @@ impl World {
                         }
                         None => "no knock-out native".into(),
                     }
+                }
+                "killnpc" => {
+                    // killnpc [N]: kill our N nearest real NPCs on foot (the host's side of a death; A123).
+                    let n = a.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                    let me_at = engine::position(local);
+                    let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(self.amb_peds.values().map(|(c, _, _, _)| c.ptr)).collect();
+                    let mut near: Vec<(f32, usize)> = engine::Pool::Peds
+                        .live()
+                        .into_iter()
+                        .filter(|p| *p != local && !ours.contains(p) && crate::game::puppet::human_ped(*p) && engine::ped_vehicle(*p).is_none() && engine::death_state(*p) < g::death_state::DYING)
+                        .map(|p| (engine::position(p).distance(me_at), p))
+                        .collect();
+                    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let (n_force, n_bullet) = (self.native(N_FORCE_PED_DEATH), self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY));
+                    let done: Vec<String> = near
+                        .iter()
+                        .take(n)
+                        .map(|(d, p)| {
+                            let how = if kill_npc(*p, n_force) {
+                                "health"
+                            } else if let Some(f) = n_bullet {
+                                let c = engine::position(*p);
+                                cmd::invoke(f, Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(me).bool(true).f32(-1.0).bool(false).handle(me).handle(Handle::NONE), 0);
+                                "bullet"
+                            } else {
+                                "nothing"
+                            };
+                            format!("#{:04x}@{d:.0}m({how},health_comp={})", engine::entity_id(*p) & 0xffff, ped_has_health(*p))
+                        })
+                        .collect();
+                    format!("killed [{}]", done.join(" "))
                 }
                 "killcopy" => {
                     // killcopy [N]: kill our N nearest copies of the host's peds (A110: the host's must die too).

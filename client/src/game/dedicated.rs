@@ -1194,6 +1194,11 @@ impl World {
             self.weather_sync();
             self.scare_npcs(local);
             crumb("npc-combat");
+            if N_HIDE_AT.load(Relaxed) == 0 {
+                if let Some(n) = self.native(N_HIDE_PED_WEAPONS) {
+                    N_HIDE_AT.store(n, Relaxed);
+                }
+            }
             self.wanted_tick(local);
             self.objects_tick(local);
             self.npc_combat_host(local);
@@ -1873,6 +1878,22 @@ impl World {
                         // check what the body really holds every 1.5 s and ask again, up to 6 times.
                         Arm::Same => {
                             let want = actor.weapon_shown;
+                            // A123 (c93-74 m3: the body still showed the pistol 41 s after its player had put
+                            // it away): the same check for "nothing in hand", which was never looked at.
+                            if want == 0 && actor.arm_check.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
+                                actor.arm_check = Some(Instant::now());
+                                let have = unsafe { held_item(actor.ptr) };
+                                if have == 0 || have == UNARMED || !engine::weapon_exists(have) {
+                                    actor.arm_retries = 0;
+                                } else if actor.arm_retries < 6 {
+                                    actor.arm_retries += 1;
+                                    UNARM_RETRIES.fetch_add(1, Relaxed);
+                                    unsafe {
+                                        cmd::call(&g::SET_CURRENT_PED_WEAPON, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u32(UNARMED).bool(true), 0);
+                                        put_away(actor.ptr);
+                                    }
+                                }
+                            }
                             if want != 0 && engine::weapon_exists(want) && actor.arm_check.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
                                 actor.arm_check = Some(Instant::now());
                                 let have = unsafe { held_item(actor.ptr) };
@@ -2991,6 +3012,8 @@ impl World {
         static ACT_ENV: OnceLock<bool> = OnceLock::new();
         let act_on = ACT_ON.load(Relaxed) && *ACT_ENV.get_or_init(|| std::env::var("REVIVED_NPC_ACT").map_or(true, |v| v != "0"));
         let n_force_death = self.native(N_FORCE_PED_DEATH);
+        let n_copy_bullet = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY);
+        let killer_body: Option<usize> = self.actors.values().find(|b| b.live()).map(|b| b.ptr);
         let me_pos = unsafe { engine::position(engine::local_ped()) };
         let me_handle = Handle(unsafe { engine::script_handle(engine::local_ped()) });
         static NO_COLLIDE: OnceLock<bool> = OnceLock::new();
@@ -3207,7 +3230,23 @@ impl World {
                     // Once a second until it takes (dying shows a frame or two after the call).
                     if last_nav.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
                         *last_nav = Some(Instant::now());
-                        kill_npc(*p, n_force_death);
+                        // A123 (c93-71 m26, c93-74 m5-6: a guard the host had killed stood on the
+                        // follower): a copy without the health component cannot be set to 0 and stayed alive
+                        // for good. It gets what the host's originals get (c93-64): a deadly bullet from
+                        // half a metre, once a second until it is dying, owned by another player's body
+                        // (never by our own player: that would be our murder).
+                        if !kill_npc(*p, n_force_death) && engine::death_state(*p) < g::death_state::DYING && !ped_has_health(*p) {
+                            if let Some(f) = n_copy_bullet {
+                                let c = engine::position(*p);
+                                let owner = killer_body.map_or(Handle::NONE, |b| Handle(engine::script_handle(b)));
+                                cmd::invoke(
+                                    f,
+                                    Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(owner).bool(true).f32(-1.0).bool(false).handle(owner).handle(Handle::NONE),
+                                    0,
+                                );
+                                COPY_DEATH_SHOTS.fetch_add(1, Relaxed);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -6002,6 +6041,10 @@ pub(super) fn outfit_fold(items: &[[u32; 2]]) -> u32 {
 pub(super) static OUTFITS_RESENT: AtomicU64 = AtomicU64::new(0);
 /// A123: remote players' bodies dressed anew for a changed outfit list, and extra outfit assets (bags) applied.
 pub(super) static BODIES_REDRESSED: AtomicU64 = AtomicU64::new(0);
+/// A123: a body that should hold nothing still held a weapon: asked again.
+pub(super) static UNARM_RETRIES: AtomicU64 = AtomicU64::new(0);
+/// A123: deadly bullets fired at copies whose original is dead and that have no health component.
+pub(super) static COPY_DEATH_SHOTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
 /// `REVIVED_BODY_REFS=0` turns the extra outfit asset on players' bodies off.
 fn body_refs_on() -> bool {
@@ -6704,6 +6747,19 @@ fn stand_in_pistol() -> Option<u32> {
 
 static WEAPON_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// `_HIDE_PED_WEAPONS(ped, 2, true)`: what puts a drawn weapon away. c93-86-dry: on the local player it
+/// (and `SET_PED_CURRENT_WEAPON_VISIBLE(false)`) made the held item "unarmed"; `SET_CURRENT_PED_WEAPON`
+/// with the unarmed hash, in 3 or 7 arguments, and equipping the unarmed item left the pistol in the hand,
+/// and a body told to hold nothing kept showing it (`rec: body#1 item=362c337e meant=00000000`).
+const N_HIDE_PED_WEAPONS: u64 = 0x21C3_9C13_0333_7791;
+static N_HIDE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+unsafe fn put_away(ped: usize) {
+    let n = N_HIDE_AT.load(Relaxed);
+    if n != 0 {
+        cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ped))).i32(2).bool(true), 0);
+    }
+}
+
 unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
     let want = if want == UNARMED { 0 } else { want };
     let want = if want != 0 && !engine::weapon_exists(want) { stand_in_pistol().unwrap_or(want) } else { want };
@@ -6716,6 +6772,7 @@ unsafe fn arm(actor: &mut Actor, want: u32) -> Arm {
             Args::new().handle(Handle(engine::script_handle(actor.ptr))).u32(UNARMED).bool(true),
             0,
         );
+        put_away(actor.ptr);
         actor.weapon_shown = 0;
         actor.arming = None;
         return Arm::Drawn;

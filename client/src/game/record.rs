@@ -53,6 +53,9 @@ pub(super) struct Recorder {
     bodies: BTreeMap<u8, Vec<[u32; 2]>>,
     marks: u32,
     tasks_at: Option<Instant>,
+    body_items: BTreeMap<u8, (u32, u32)>,
+    npcs_at: Option<Instant>,
+    npcs: BTreeMap<(bool, u32), (u8, u8, u32, bool, bool)>,
     tasks: BTreeSet<u16>,
     key_down: bool,
 }
@@ -112,6 +115,12 @@ impl World {
                     self.rec.outfit = now;
                 }
                 for (id, a) in self.actors.iter().filter(|(_, a)| a.live()) {
+                    // What the body of another player really holds, next to what we mean it to hold.
+                    let held = (held_item(a.ptr), a.weapon_shown);
+                    if self.rec.body_items.get(id) != Some(&held) {
+                        out.push(format!("rec: body#{id} item={:08x} meant={:08x} unarm_retries={} redressed={}", held.0, held.1, UNARM_RETRIES.load(Relaxed), BODIES_REDRESSED.load(Relaxed)));
+                        self.rec.body_items.insert(*id, held);
+                    }
                     let now = read_outfit(a.ptr).unwrap_or_default();
                     if self.rec.bodies.get(id) != Some(&now) {
                         out.push(format!("rec: body#{id} outfit {}", diff(self.rec.bodies.get(id).map_or(&[][..], |v| v), &now)));
@@ -136,6 +145,45 @@ impl World {
             if flags != self.rec.flags {
                 out.push(format!("rec: me {flags} at=({:.1},{:.1},{:.1})", me.x, me.y, me.z));
                 self.rec.flags = flags;
+            }
+            // People near us, twice a second: our copies of the host's (what the host says: dead, down; what
+            // the copy is here) and, when the people here are our own, each one's death state. c93-71 m26 and
+            // c93-74 m5-6: a guard the host killed stood, or stood up again, on the other screen.
+            if self.rec.npcs_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                self.rec.npcs_at = Some(Instant::now());
+                let mut now: BTreeMap<(bool, u32), (u8, u8, u32, bool, bool)> = BTreeMap::new();
+                for (key, (a, e, _, _)) in self.amb_peds.iter().filter(|(_, (a, _, _, _))| a.live()) {
+                    if engine::position(a.ptr).distance(me) <= 30.0 {
+                        let host = (e.flags & revived_proto::ambient_flags::DEAD != 0) as u8;
+                        let down = (ped_act(e).flags & act::DOWN != 0) as u8;
+                        now.insert((true, *key as u32), (host, down, u32::from(engine::death_state(a.ptr)), ped_has_health(a.ptr), ped_has_tasks(a.ptr)));
+                    }
+                }
+                let ours: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
+                for p in engine::Pool::Peds.live() {
+                    if p == local || ours.contains(&p) || !crate::game::puppet::human_ped(p) || engine::position(p).distance(me) > 30.0 {
+                        continue;
+                    }
+                    now.insert((false, engine::entity_id(p) & 0xffff), (0, 0, u32::from(engine::death_state(p)), ped_has_health(p), ped_has_tasks(p)));
+                }
+                for (k, v) in &now {
+                    let old = self.rec.npcs.get(k);
+                    // New people are only news when they are not plainly alive.
+                    if old != Some(v) && (old.is_some() || v.0 != 0 || v.1 != 0 || v.2 != 0) {
+                        let what = if k.0 { "copy" } else { "npc" };
+                        out.push(format!(
+                            "rec: {what} #{:04x} host_dead={} host_down={} death_state={} health_comp={} tasks_comp={} was={:?} copy_death_shots={}",
+                            k.1, v.0, v.1, v.2, v.3, v.4, old.map(|o| (o.0, o.1, o.2)), COPY_DEATH_SHOTS.load(Relaxed)
+                        ));
+                    }
+                }
+                for k in self.rec.npcs.keys().filter(|k| !now.contains_key(k)) {
+                    let o = self.rec.npcs[k];
+                    if o.0 != 0 || o.1 != 0 || o.2 != 0 {
+                        out.push(format!("rec: {} #{:04x} gone (was host_dead={} host_down={} death_state={})", if k.0 { "copy" } else { "npc" }, k.1, o.0, o.1, o.2));
+                    }
+                }
+                self.rec.npcs = now;
             }
             // The tasks the title runs on the player (c93-74: crouching, cover, peeking, the gun held behind
             // the back, melee and grabbing all left the flags above unchanged): which of the first 512 task
