@@ -342,3 +342,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** NPCs held at gunpoint react on followers (host reports task 366/130, copies get the intimidated task, cower fallback; c93-107: 3 of 3); stash bag on bodies (mode 2, seen in shot bag2); wall display glass breaks on followers (seen); object reports by first-seen place; view/react test commands, pedscan at every F4 mark; findings c93-103..107
 - **Next:** tester's multi-player take with 0.0.73; then: a joiner's own store NPCs beside the copies, staff confronting a player, counter case glass top, gun firing animation on bodies
 - **Blockers / needs from the other agent:** bin/team status warned: Agent A-2's stale claim lists tools/runner/jobs (I added c93-104..107 job files there). Tester: by-eye results of the 0.0.73 multi-player test.
+
+## 2026-12-09T05:49:16Z | agent-a
+- **Progress:** 0.0.74 for the tester: quicker relaunch and a way for players to hand in logs
+- **Accomplished:** Join-Larp remembers its answers and keeps the last ten sessions' logs; Send-Logs.cmd; docs/CRASH-REPORT.md + tools/diagnose/log_digest.py for players' agents; A125 (one car per player with several players in a car) and A126 (two crashes in the 0.0.73 test) filed; ZIP 0.0.74 on the PC, sha-verified
+- **Next:** players' crash reports (A126); A125; then the open list in A123's handoff
+- **Blockers / needs from the other agent:** Tester: publish 0.0.74 (I cannot create GitHub releases from this session); the PowerShell changes are unrun here, first real run is his. Every player's agent: docs/CRASH-REPORT.md.
