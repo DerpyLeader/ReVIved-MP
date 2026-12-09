@@ -342,8 +342,8 @@ impl World {
                     }
                 }
                 "objs" => {
-                    use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_IN, OBJ_PASS_US_MAX, OBJ_SCANNED, OBJ_SENT};
-                    self.cmd.log.push(format!("objsync: label={} scanned={} pass_us_max={} sent={} in={} applied={} already={} pending={}", a.unwrap_or(""), OBJ_SCANNED.load(Relaxed), OBJ_PASS_US_MAX.load(Relaxed), OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), self.objs.pending.len()));
+                    use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_GAVE_UP, OBJ_IN, OBJ_PASS_US_MAX, OBJ_SCANNED, OBJ_SENT, OBJ_TRIES};
+                    self.cmd.log.push(format!("objsync: label={} scanned={} pass_us_max={} sent={} in={} applied={} already={} tries={} gave_up={} pending={}", a.unwrap_or(""), OBJ_SCANNED.load(Relaxed), OBJ_PASS_US_MAX.load(Relaxed), OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), OBJ_TRIES.load(Relaxed), OBJ_GAVE_UP.load(Relaxed), self.objs.pending.len()));
                     "logged".to_string()
                 }
                 "enter_car" => {
@@ -583,7 +583,7 @@ impl World {
                                 "health"
                             } else if let Some(f) = n_bullet {
                                 let c = engine::position(*p);
-                                cmd::invoke(f, Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(me).bool(true).f32(-1.0).bool(false).handle(me).handle(Handle::NONE), 0);
+                                cmd::invoke(f, Args::new().vec3(Vec3::new(c.x + 0.5, c.y, c.z + 0.35)).vec3(Vec3::new(c.x, c.y, c.z + 0.3)).i32(1000).bool(true).u32(0x7f02_43fe).handle(Handle::NONE).bool(true).f32(-1.0).bool(false).handle(Handle::NONE).handle(Handle::NONE), 0);
                                 "bullet"
                             } else {
                                 "nothing"

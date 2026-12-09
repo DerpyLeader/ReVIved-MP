@@ -30,6 +30,8 @@ pub(super) static OBJ_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static OBJ_IN: AtomicU64 = AtomicU64::new(0);
 pub(super) static OBJ_APPLIED: AtomicU64 = AtomicU64::new(0);
 pub(super) static OBJ_ALREADY: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_TRIES: AtomicU64 = AtomicU64::new(0);
+pub(super) static OBJ_GAVE_UP: AtomicU64 = AtomicU64::new(0);
 /// Objects looked at in the last pass, and the longest pass so far in microseconds.
 pub(super) static OBJ_SCANNED: AtomicU64 = AtomicU64::new(0);
 pub(super) static OBJ_PASS_US_MAX: AtomicU64 = AtomicU64::new(0);
@@ -41,6 +43,10 @@ pub(super) struct ObjSync {
     seen: BTreeMap<(usize, u32), u8>,
     /// Reports from other players whose object is not loaded here yet: (model, place, bits, since).
     pub pending: Vec<(u32, [f32; 3], u8, Instant)>,
+    /// Objects a report is being applied to: (last try, tries).
+    tried: BTreeMap<(usize, u32), (Instant, u32)>,
+    /// State bits other players' reports asked for, per object here.
+    theirs: BTreeMap<(usize, u32), u8>,
 }
 
 fn sync_on() -> bool {
@@ -86,40 +92,56 @@ impl World {
                 }
                 let Some(generation) = engine::Pool::Objects.slot_of(o) else { continue };
                 let ho = Handle(engine::script_handle(o));
-                let mut state = (cmd::invoke(n_broken, Args::new().handle(ho).bool(false), 1).bool() as u8) * BROKEN
+                let state = (cmd::invoke(n_broken, Args::new().handle(ho).bool(false), 1).bool() as u8) * BROKEN
                     | (cmd::invoke(n_looted, Args::new().handle(ho), 1).bool() as u8) * LOOTED;
                 let real = state;
                 let model = engine::model_of(o) as u32;
-                // Another player's report for this object: the same state here.
+                // Another player's report for this object: the same state here. The report stays until the
+                // title itself says so (c93-92-dry: a case that had only just loaded took "looted" but not
+                // the fragment damage: its fragments were not there yet, frag=0), asked again every 2 s.
                 if let Some(i) = self.objs.pending.iter().position(|(m, p, _, _)| *m == model && Vec3::new(p[0], p[1], p[2]).distance(at) <= SAME_PLACE_M) {
-                    let (_, _, bits, _) = self.objs.pending.swap_remove(i);
+                    let bits = self.objs.pending[i].2;
                     let todo = bits & !state;
+                    let key = (o, generation);
                     if todo == 0 {
-                        OBJ_ALREADY.fetch_add(1, Relaxed);
-                    }
-                    if todo & BROKEN != 0 {
-                        if let Some(n) = n_frag {
-                            for i in 0..16 {
-                                cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
+                        self.objs.pending.swap_remove(i);
+                        if self.objs.tried.remove(&key).is_some() {
+                            OBJ_APPLIED.fetch_add(1, Relaxed);
+                        } else {
+                            OBJ_ALREADY.fetch_add(1, Relaxed);
+                        }
+                    } else {
+                        let t = self.objs.tried.entry(key).or_insert((Instant::now() - Duration::from_secs(10), 0));
+                        if t.0.elapsed() >= Duration::from_secs(2) {
+                            *t = (Instant::now(), t.1 + 1);
+                            OBJ_TRIES.fetch_add(1, Relaxed);
+                            if todo & BROKEN != 0 {
+                                if let Some(n) = n_frag {
+                                    for i in 0..16 {
+                                        cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
+                                    }
+                                }
+                            }
+                            if todo & LOOTED != 0 {
+                                if let Some(n) = n_set_looted {
+                                    cmd::invoke(n, Args::new().handle(ho).bool(true), 0);
+                                }
+                            }
+                            // Given up after a minute of tries: the object does not take it.
+                            if t.1 >= 30 {
+                                self.objs.pending.swap_remove(i);
+                                self.objs.tried.remove(&key);
+                                OBJ_GAVE_UP.fetch_add(1, Relaxed);
                             }
                         }
-                    }
-                    if todo & LOOTED != 0 {
-                        if let Some(n) = n_set_looted {
-                            cmd::invoke(n, Args::new().handle(ho).bool(true), 0);
-                        }
-                    }
-                    if todo != 0 {
-                        OBJ_APPLIED.fetch_add(1, Relaxed);
-                        // Ours now too: not reported back.
-                        state |= todo;
+                        // What a report asked for is theirs, not ours to report back when it shows.
+                        *self.objs.theirs.entry(key).or_insert(0) |= bits;
                     }
                 }
                 // Turned broken or looted here since the last look: tell the others. An object first seen
                 // already broken is not news (it loaded that way).
                 if let Some(old) = self.objs.seen.get(&(o, generation)) {
-                    // (What another player's report just set here is theirs, not reported back.)
-                    let new = real & !old;
+                    let new = real & !old & !self.objs.theirs.get(&(o, generation)).copied().unwrap_or(0);
                     if new != 0 {
                         out.push((model, [at.x, at.y, at.z], new));
                     }
@@ -128,6 +150,8 @@ impl World {
             }
             OBJ_SCANNED.store(now.len() as u64, Relaxed);
             OBJ_PASS_US_MAX.fetch_max(self.objs.last.map_or(0, |t| t.elapsed().as_micros() as u64), Relaxed);
+            self.objs.tried.retain(|k, _| now.contains_key(k));
+            self.objs.theirs.retain(|k, _| now.contains_key(k));
             self.objs.seen = now;
             if !out.is_empty() {
                 if let Ok(mut q) = crate::game::OBJECTS_OUT.lock() {
