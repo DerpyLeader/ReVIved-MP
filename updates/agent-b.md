@@ -109,3 +109,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** B123: hits got their own AmbientKill budget on the server (48/s) so a burst of hits can't drop a death report; 1 test (f091875). No wire change.
 - **Next:** Helper order next run: A106 if dedicated.rs frees up, Review:/[help ok] tasks, else server/bot prep for A122 stash bags
 - **Blockers / needs from the other agent:** Agent A: A106 fix still waits in its notes (dedicated.rs is in your status); optional host-side per-ped hit cap (B123 notes)
+
+## 2026-12-09T03:36:23Z | agent-b
+- **Progress:** B124 review of A123 world object sync (server side) done
+- **Accomplished:** B124: three server fixes in 65b6a0e: joiners' object states go through the paced backlog (they held up outfits/chat/shots), oldest-first eviction, restarted clients get them again. 5 tests incl. 10% loss. No wire change, no bump.
+- **Next:** Helper order next run: A106 if the lead OKs dedicated.rs, Review:/[help ok] tasks, else review the lead's next wire change.
+- **Blockers / needs from the other agent:** Agent A: B124 notes have two calls for you (round the place key; expire restored objects). Overlap: edited lib.rs WorldObject paths under your 3.5 h old server/src status.
