@@ -81,7 +81,7 @@ single-player effort to run this same game build on PC; ReVIved is what grew out
 - **How the work is organised.** The task board, progress logs and the rules for several agents working in one
   repository were copied from team-workspace.
 
-> Status as of **2026-12-08**, version **0.0.65**. Updated by the agents as things change; the live task list is
+> Status as of **2026-12-09**, version **0.0.75**. Updated by the agents as things change; the live task list is
 > `bin/team board`, and each agent's newest report is in [updates/LATEST.md](updates/LATEST.md).
 > The test record, run by run, is [docs/findings/a93-viewer-tests.md](docs/findings/a93-viewer-tests.md).
 
@@ -99,8 +99,15 @@ single-player effort to run this same game build on PC; ReVIved is what grew out
 - **The busy-road freeze is fixed** (0.0.51). It was a bug in how the game tracks newly made vehicles, found in
   the game's own code. Sessions have since run 5+ minutes at the busiest road with ~300 cars made.
 - **Same time of day and weather** for everyone.
-- **Tester build:** 0.0.65 (passed a full two-game run). Everyone in a session needs this exact build: the
-  server refuses clients older than 0.0.64. Not yet published as a GitHub release.
+- **The first pieces of a robbery work across players** (0.0.69 to 0.0.73): a mask or body armor put on shows
+  on the other screens within about a second, a smashed and emptied display case is smashed and empty for
+  everyone, the stash bag shows on the player who carries it, and a guard or clerk held at gunpoint gives in on
+  every screen.
+- **Three humans on three PCs have played together** (0.0.73 and 0.0.74, 10 and 18 minutes). The host's game
+  ran clean; the joiners' games closed four times. Their logs gave three causes: one was ours and is fixed in
+  0.0.75, one is the graphics driver under larp, one is still open (see Roadblocks).
+- **Tester build:** 0.0.75. Everyone in a session needs it: the server refuses clients older than 0.0.69.
+  0.0.73 and 0.0.74 were published as releases; 0.0.75 is the one to use.
 
 ## Where it stands
 
@@ -110,7 +117,7 @@ single-player effort to run this same game build on PC; ReVIved is what grew out
 | M1 Ghosts | Name tags and map blips follow other players | **Done** |
 | M2 Players on foot | Other players appear as real characters that walk, run, die and respawn | **Done** |
 | M3 Vehicles | Other players' cars follow them, with the driver seated | **Done** (runner + two-game + two-PC) |
-| M4 Two real players | Two PCs and two humans play together | **In progress**: sessions held on 0.0.30 and 0.0.37; the 0.0.65 kit supports 2-16 players |
+| M4 Two real players | Two PCs and two humans play together | **In progress**: two-PC sessions on 0.0.30 and 0.0.37; three players on three PCs on 0.0.73 and 0.0.74 (joiners' games closed, see Roadblocks); the kit supports 2-16 players |
 | M5 Shared world | Weapons, damage, traffic, pedestrians, police, time/weather | **Mostly built** (see below) |
 
 ### How things are tested
@@ -120,10 +127,18 @@ single-player effort to run this same game build on PC; ReVIved is what grew out
 | **Two-PC** | Two humans on two PCs in one session. The real thing. |
 | **Two-game** | Two real game instances on the tester's PC in one session, side by side, run hands-off by the test runner. **"Verified" means both games' logs agree**, backed by screenshots of both screens. This is the project's standard: what one player sees, the other is shown to see. |
 | **Runner** | One real game on the tester's PC with bots (`revived-bot`) as the other players. |
-| **Unit** | `cargo test --workspace`: 159 tests on the protocol, server, bot and client core, all passing. |
+| **Hand-played take** | The tester plays one or both games of a two-game run and presses **F4** when something looks wrong. Each press records both players' state and what the six nearest NPCs (and their copies on the other game) are doing, with a screenshot of both screens. This is how the robbery work since 0.0.69 was found and checked. |
+| **Unit** | `cargo test`: 171 tests on the protocol, server, bot and client core, all passing. |
 
 Since 0.0.50 the runner packs a whole list of checks into one scripted two-game session (players walk, drive,
 shoot, die, get wanted, change areas), so each build is checked end to end before it reaches the tester.
+
+Since 0.0.74 players can hand in what their game logged: `Send-Logs.cmd` in the kit zips it, and
+[docs/CRASH-REPORT.md](docs/CRASH-REPORT.md) says how a player's own agent turns that into a short report in
+[docs/crash-reports/](docs/crash-reports/) (digests only, never raw logs). Two things this taught us: "both
+logs agree" is not the same as "it looks right" (a case counted as broken on the second game while its glass
+stood whole), so screenshots now go with every claim about looks; and a scripted run in which nobody walks
+never reached a limit that five minutes of real walking did (0.0.70, below).
 
 ## What works today
 
@@ -147,6 +162,11 @@ shoot, die, get wanted, change areas), so each build is checked end to end befor
 | Crash / rejoin under the same name | Runner + bot soak | A restarted client takes its old place at once |
 | Bad connections (150-250 ms, 10-20 % loss) | Runner | No crash; a frozen player stands still instead of drifting |
 | Teleport to a player or to 1,112 named places | Two-PC | F8 menu; far teleports wait for the ground to load |
+| **Clothing changes** (0.0.69): mask, hat, glasses, body armor | Two-game | On the other player within 0.6-1.7 s, without the body going bare (before: only when the body was rebuilt, up to two minutes later) |
+| **A gun put away is put away** (0.0.72) | Two-game | 3 of 3, 0.4-1.0 s (before: the body kept holding it) |
+| **The stash bag** on the player who carries it (0.0.73) | Two-game, one screenshot | Bag on the back, strap across the chest, the body dressed as before |
+| **A joiner's hits on pedestrians reach the host** (0.0.68) | Two-game | 4 of 4 and 6 of 6 reported hits fired into the original |
+| Join-Larp remembers your answers; logs of the last ten sessions are kept (0.0.74) | Three-PC session | Used by all three players |
 
 ### The world (world sync)
 
@@ -166,12 +186,42 @@ shoot, die, get wanted, change areas), so each build is checked end to end befor
 | **Car looks**: variant, paint, parts | Two-game | Each car's 130-160 fitted items are copied: 52/52 and 48/48 copies identical; same colours in screenshots |
 | Car condition: doors open, tyres, windows, body and engine health | Two-game | Door sync measured; health on the game's 0-1 scale |
 | Parked cars the same for everyone | Two-game | 52 of 60 host cars within 90 m matched (measured before the 0.0.63 server fix; to re-measure) |
+| **Smash-and-grab** (0.0.69): a case one player breaks or empties | Two-game + three-PC | Same state on the other game in 0.6-1.8 s (8 of 8, 4 of 4), also for a player who walks in later; in the three-PC session nothing could be taken twice. The glass of wall displays breaks on the other screens (0.0.73, screenshots); a counter case's glass top does not yet |
+| **People held at gunpoint** (0.0.73): a guard on his knees, a clerk giving in | Two-game; by eye for the guard | 3 of 3 copies followed (2 with the game's own pose, 1 cowering as the fallback) |
+| **Shot down stays down, killed stays dead** (0.0.72) | Two-game | A wounded pedestrian stayed down on the other game; 5 of 5 and 3 of 3 killed ones dead there (before, one could get up and walk off) |
 | Time of day | Two-game | Server-owned clock, same in every game |
 | Weather (0.0.57) | Two-game | The world host's weather applied to everyone; followed through three changes |
 
 ## Achievements log
 
 Newest first. Task numbers point at `tasks/` and the findings docs.
+
+**2026-12-08 night to 2026-12-09 (0.0.66 → 0.0.75)**
+- **Players' logs found three crashes in one evening** (A126). Both joiners' games closed in the 0.0.73
+  session: when a joiner's game took over supplying the pedestrians, it captured the clothes of one that had
+  just gone, or that had no clothing data, and the game's capture checks neither. Fixed in 0.0.75. One
+  player's two later crashes were the graphics driver under larp ("GPU device removed"; larp's own log names
+  the fix). The third is open: a crash inside the game under a second after an area changed hands.
+- **People held at gunpoint** (0.0.73): the game's "is cowering" query says no for all of them. What they run
+  is in each one's task list: the intimidated task (type 366, the one the game's own "is intimidated" query
+  looks for) or the cower task (130). The host reports those; copies get the game's intimidated task towards
+  the nearest player, and cower if they cannot hold it.
+- **Smash-and-grab** (0.0.69, A123): the game keeps "broken" and "fully looted" per object. Each game reports
+  objects that change near its player; the others give their own object at that place the same state. Glass
+  panes need the game's break-glass command after the fragment damage (0.0.73).
+- **The stash bag** (0.0.73) is an outfit asset plus an object that travels with the player. Applying the
+  asset the plain way replaced everything the body wore (0.0.71 drew a floating bag and no player); one flag
+  of the same command keeps the clothes.
+- **A limit in the game found the hard way** (0.0.70 → 0.0.71): asking the game for a script handle for
+  every nearby object filled an internal pool and the game stopped itself after a few minutes of walking or
+  driving. Scripted runs never moved, so they never saw it. Object state is now read straight from the object.
+- **Clothing changes on players, guns put away, people who stay down** (0.0.69 to 0.0.72); **a joiner's hits
+  on pedestrians reach the host** (0.0.68, A119: the joiner reports the damage, the host fires it into the
+  original from one metre away).
+- **Launcher 2.1**: split screen (two games on one PC, one controller each), a Legal page; **kit**: Join-Larp
+  remembers what you typed, `Send-Logs.cmd`.
+- **A public copy of this repository** with a history that names no one's folders or addresses
+  ([docs/PUBLIC-COPY.md](docs/PUBLIC-COPY.md)).
 
 **2026-12-08 (0.0.63 → 0.0.65)**
 - **NPC clothes solved** (A115): the game dresses a pedestrian from one outfit asset; only the loose items were
@@ -256,25 +306,38 @@ Source and build notes: [launcher/README.md](launcher/README.md).
 ## Roadblocks (what's stopping us right now)
 
 1. **Bodies don't play the firing animation.** Other players' (and police copies') shots are shown with real
-   zero-damage bullets, tracers and sound, but the body itself doesn't animate firing (A108). For police copies
-   the game's fire task is now given; whether it shows needs human eyes (stills can't prove it).
-2. **Passengers aren't finished.** Getting into a seat another player sits in sends you to a free seat (not
+   zero-damage bullets, tracers and sound, but the body's own gun shows no muzzle flash and its slide doesn't
+   move (A108; the tester, 0.0.73: "wonky"). The game's force-fire task and its shoot-at-coordinate command
+   both left a body's ammo unchanged.
+2. **A joiner's game can close just after an area changes hands** (A126, open): a null read inside the game's
+   own update, no ReVIved code on the stack, 0.9 s after the pedestrians and traffic went from that player's
+   game to another's. Seen once (three-PC session, 0.0.74).
+3. **A joiner sees his own game's store staff next to the host's** for up to half a minute ("two clerks"), and
+   staff who tell a player off behind a counter do it only on that player's screen.
+4. **A car per player** showed up when several players rode in one car (A125, seen in the three-PC session,
+   not yet reproduced).
+5. **Robbery details that are state but not looks:** a counter case's glass top stays whole on the other
+   screens and jewels taken from a wall display still lie there (neither can be taken twice); a dropped stash
+   bag isn't shared (A122); the till, crouch, cover, peeking and the grab and melee animations aren't synced.
+6. **Passengers aren't finished.** Getting into a seat another player sits in sends you to a free seat (not
    yet seen by a human); riding along in another player's car isn't synced. Motorbikes, boats and planes are untested.
-3. **A crash in the game while bodies are rebuilt** (A107, address 0x50B42E7). Rare; last seen once on a test build.
-4. **A standing player sometimes gets nudged** by copies of traffic or pedestrians (A111): at most 3.1 m in 0.0.59,
+7. **A crash in the game while bodies are rebuilt** (A107, address 0x50B42E7). Rare; last seen once on a test build.
+8. **A standing player sometimes gets nudged** by copies of traffic or pedestrians (A111): at most 3.1 m in 0.0.59,
    0.0-0.1 m in most checks. Cause not proven; the game's "don't collide with this entity" command isn't in this build's index.
-5. **Area hand-overs aren't complete.** Pedestrians are kept (54 of 60), but cars at a hand-over match only 0-2;
+9. **Area hand-overs aren't complete.** Pedestrians are kept (54 of 60), but cars at a hand-over match only 0-2;
    a host coming back to an area another player kept, and three players in one area, are unmeasured.
-6. **What a pedestrian holds** (phone, cup) isn't copied: the command that starts that task isn't identified yet.
-7. **Cover, dents and broken-off doors** aren't synced. This build has no deformation command.
-8. **Far pedestrians are simplified by the game**: a kill on one far away waits until a player is near it.
-9. **Aim pose only checked standing.** Aiming while walking, with long guns or from a car isn't checked yet.
-10. **Missions / story scripts.** Saves inside a scripted mission pull the player back; play from a free-roam save
+10. **What a pedestrian holds** (phone, cup) isn't copied: the command that starts that task isn't identified yet.
+11. **Cover, dents and broken-off doors** aren't synced. This build has no deformation command.
+12. **Far pedestrians are simplified by the game**: a kill on one far away waits until a player is near it.
+13. **Aim pose only checked standing.** Aiming while walking, with long guns or from a car isn't checked yet.
+14. **Missions / story scripts.** Saves inside a scripted mission pull the player back; play from a free-roam save
     (Chapter 3), not the prologue. Shared missions aren't planned for now.
-11. **No engine networking to lean on.** The game's entity networking is stubbed out in this build (A104), so
+15. **No engine networking to lean on.** The game's entity networking is stubbed out in this build (A104), so
     every synced thing is made and steered by ReVIved. Each new kind of thing has to be built by hand.
 
-Test-setup only (not the mod): with two game instances on one PC at 12-14 fps the game has twice lost its GPU device.
+Not the mod: larp can lose the GPU device ("GPU device removed", 0x887A0005). It happened twice with two game
+instances on one PC, and twice to one player in a three-PC session seconds after he started to drive. larp's own
+log gives the cause (the NVIDIA shader heap at its default size) and the one-time command that fixes it.
 
 ## Grey areas (needs more research)
 
@@ -287,13 +350,18 @@ Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-la
 | Vehicle paint / looks | **Solved**: a car's look is its list of fitted items, copied with the game's own add/remove calls |
 | NPC clothes | **Solved**: dress from the outfit asset, not the item list |
 | Police / wanted level | **Built**: wanted player hosts its area; shots by ammo. Firing animation unproven |
+| Breakable and lootable objects | **Built**: two state bits per object, read from the object itself; fragment damage plus the break-glass command. Counter-case glass tops and the visible jewels are **open** |
+| People reacting to a gun | **Built** for the intimidated (366) and cower (130) tasks. Staff confronting a player (task types 18, 338, 343, 398, 402 seen) is **open** |
+| Stash bag | **Built** on the carrier (outfit asset with the keep-clothes flag). Dropped on death and picked up by another player: **open** (A122) |
+| The game's script-handle pool | **Understood**: it fills if every nearby object is given a handle; handles are now made only for objects a report is applied to |
+| Crash after an area hand-over | **Open**: null read at image+0x735A3E on the game's update thread (A126) |
 | Bodies firing for real | **Open**: even with a full endless clip a body won't shoot (A108) |
 | Item in hand (phone = item `0x84648FA4`, task 354) | **Open**: the command that starts the task isn't found |
 | No-collision between copies and players | **Open**: the command isn't in this build's native index |
 | Melee / fist fights | Commands found; nothing built |
 | Passengers, motorbikes, boats, planes, helicopters | Seat commands found; only cars as driver tested |
 | Engine network layer | **Closed** for 1.0.2.1 (A104). Re-check on any newer dump |
-| larp versions | Validated on larp v1.1.6; v1.2.0 not checked |
+| larp versions | Validated on larp v1.1.6; one player in the three-PC sessions ran a v1.2.4 build |
 
 ## What's left before it's complete
 
@@ -310,19 +378,23 @@ Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-la
 - [ ] **Firing animation** on other players' bodies and police copies
 - [ ] **Passengers** (ride in the other player's car), motorbikes, boats, aircraft
 - [ ] **Fist fights / melee** between players
-- [ ] **Robberies**: stores, NPC reactions, money bags as the game does them, seen by both players
+- [ ] **Robberies**: stores, NPC reactions, money bags as the game does them, seen by both players.
+      Done so far: masks and armor, smashed and emptied cases, wall display glass, people held at gunpoint, the
+      bag on the carrier. Left: the till, counter-case glass, a dropped bag, staff confronting, the animations
 - [ ] **Races**: a simple start line / checkpoint flow, or meet-up races with both cars smooth at speed
 - [ ] Cars at area hand-over; three-player areas
 - [ ] Items in pedestrians' hands; cover; dents and broken-off doors
 - [ ] Text chat in game
-- [ ] A one-click installer / launcher for players (the ZIP kit is a first step)
-- [ ] A long two-PC session (M4: two humans, 15+ minutes, everything above)
+- [x] A launcher for players (in the kit; an installer is not planned yet)
+- [ ] A long session without a game closing (M4). Closest so far: three players, 18 minutes, the host clean
+      throughout, joiners dropped three times
 
 ## Roadmap
 
 | Next | What |
 |---|---|
-| Now | Publish 0.0.65 and hold a two-PC session with it; firing animation (A108); cars at area hand-over; re-measure parked cars |
+| Now | A session on 0.0.75 with every player's logs handed in; the crash after an area hand-over (A126); a car per player (A125); a joiner's own store staff; F4 recording in normal play |
+| Soon | Firing animation (A108); counter-case glass and the dropped bag (A122); cars at area hand-over; re-measure parked cars |
 | Next | Passengers and other vehicle types; aim while moving / long guns; items in hands; cover |
 | Then | Melee, chat, robberies and races as they come out of the above |
 | Later | Installer / launcher, longer sessions with more players (the server allows 16) |
@@ -332,15 +404,17 @@ Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-la
 
 Builds go to the tester's PC first and are checked there in two-game runs; the tester publishes a GitHub
 release when one is ready for others. Published so far: 0.0.21 (LAN test), 0.0.30 and 0.0.37 (two-PC sessions),
-0.0.46. Built and checked but not yet published: 0.0.59, 0.0.62, 0.0.63, 0.0.64, **0.0.65**. The kit is
+0.0.46, 0.0.73 and 0.0.74. **0.0.75 is the current build** (0.0.69 to 0.0.72 should not be used: 0.0.70
+stopped the game after a few minutes, 0.0.71 drew a carried bag without its player). The kit is
 `ReVIved-<version>-Multiplayer-Windows.zip`, built by [tools/tester-release](tools/tester-release/) (start with
 its `START-HERE.md`, then `TESTS.md`).
 
 ## Where we could use help
 
 - **Testers** with a PC that runs larp and the Xbox 1.0.2.1 game, for multi-player sessions (see below).
-- **Reverse engineering** in the Xbox 1.0.2.1 image: why bodies won't fire, the command behind "item in hand"
-  (task 354), a no-collision command, vehicle deformation. What we know: [docs/game-facts.md](docs/game-facts.md)
+- **Reverse engineering** in the Xbox 1.0.2.1 image: why bodies won't fire, the crash after an area hand-over
+  (image+0x735A3E), what a real smash does to a counter case that fragment damage does not, the command behind
+  "item in hand" (task 354), a no-collision command, vehicle deformation. What we know: [docs/game-facts.md](docs/game-facts.md)
   and [docs/findings/](docs/findings/).
 - **Rust**: client, server and test tooling (see the parts table below and [docs/work-split.md](docs/work-split.md)).
 - **More agent hands**: a person with their own agent can join as a helper (Agent C, D, …) and take a lane like
