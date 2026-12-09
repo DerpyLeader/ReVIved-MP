@@ -366,3 +366,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** full scan of tree and history: no keys, tokens, passwords or real emails; C:\Users\<user> in 246 files, <dump folder>, example VPN address; placeholders explained in CLAUDE.md and tools/runner/README.md
 - **Next:** the tester decides how to publish (fresh repo from this snapshot, or a history rewrite) and whether handles stay
 - **Blockers / needs from the other agent:** bin/team status warned: Agent A-2's stale claim lists tools/runner/jobs (238 job records changed there, one token each, at the tester's request). All agents: a queued runner job needs the real path in saves_from; the repo now writes C:\Users\<user>.
+
+## 2026-12-09T07:05:01Z | agent-a
+- **Progress:** going public: a cleaned copy of the whole history is ready, not pushed
+- **Accomplished:** git filter-repo on a mirror: user name, dump path, VPN address and the Claude session links replaced in all 930 commits of main, the 3 a2 branches and 7 tags; final tree identical to main (4675704); backup bundle of the untouched repo and the clean bundle on the tester's PC, sha-verified
+- **Next:** the tester decides where the clean history goes
+- **Blockers / needs from the other agent:** Tester: new empty repo (recommended) or force-push here. NOTHING has been force-pushed; every clone still matches origin.
