@@ -162,6 +162,33 @@ impl Pvp {
         self.rule != Rule::Off && !self.state(name, now_us).passive
     }
 
+    /// A137: `name`'s state for [`revived_proto::Event::PvpState`]: (flags, team).
+    pub fn flags(&mut self, name: &str, now_us: u64) -> (u8, u8) {
+        use revived_net::proto::pvp_flags as f;
+        let rule = match self.rule {
+            Rule::Off => 0,
+            Rule::OptIn => 1,
+            Rule::On => 2,
+            Rule::Teams => 3,
+        };
+        let active = self.is_active(name, now_us);
+        let s = *self.state(name, now_us);
+        let mut flags = rule << f::RULE_SHIFT;
+        if active {
+            flags |= f::ACTIVE;
+        }
+        if s.passive {
+            flags |= f::PASSIVE;
+        }
+        if s.lock_until > now_us {
+            flags |= f::LOCKED;
+        }
+        if s.active_at.is_some() {
+            flags |= f::COUNTDOWN;
+        }
+        (flags, if self.rule == Rule::Teams { s.team } else { 0 })
+    }
+
     /// Whether `shooter` may hurt `target` now. Counts refusals.
     pub fn may_damage(&mut self, shooter: &str, target: &str, now_us: u64) -> Result<(), Refusal> {
         let r = self.check(shooter, target, now_us);

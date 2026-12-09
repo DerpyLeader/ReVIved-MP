@@ -129,7 +129,7 @@ screen shows the same thing, checked in two games side by side or between real P
 | **Time, weather and world objects** | `▰▰▰▰▰▱▱▱▱▱` 50 % | Same time of day, same weather, breakable and lootable objects | Weather by region and storms, doors and gates in general, pickups, parked cars re-measured |
 | **Stable, long sessions** | `▰▰▰▱▱▱▱▱▱▱` 30 % | Three humans on three PCs for 18 minutes; the host's game ran clean; one crash cause fixed | The crash after an area changes hands; 30 minutes with 3–4 players and no game closing; an hour-long soak |
 | **Session basics**: chat, player list, feed, version check | `▰▰▰▰▱▱▱▱▱▱` 40 % | Player list with ping, death feed, rejoin after a crash, refusing builds that are too old | Text chat and commands, join/leave feed, clear wrong-version messages |
-| **Server rules, trainer and PvP** (Phase 3) | `▰▱▱▱▱▱▱▱▱▱` 10 % | Teleport to players and 1,112 places (F8) | Roles and permissions, PvP off/opt-in/on with a passive mode, a trainer (vehicles, models, weapons, wanted, time, weather) |
+| **Server rules, trainer and PvP** (Phase 3) | `▰▰▰▰▱▱▱▱▱▱` 40 % | Teleport to players, their car, the waypoint and 1,112 places; god mode, never wanted, vehicle spawner by category, model changer (F8, 0.0.79); server PvP rule with passive mode (0.0.78) and shooting other players' bodies (0.0.79), not yet tested in game | Roles and permissions, weapons and time/weather pages, safe zones |
 | **The rest of the world** (Phase 6) | `▱▱▱▱▱▱▱▱▱▱` 0 % | — | Wildlife, interiors, vehicle fuel and trunks, shops, player-made jobs and races, a phone overlay, voice |
 
 ### 2. Joining as easy as any big community-server mod
@@ -306,10 +306,10 @@ Newest first. Task numbers point at `tasks/` and the findings docs.
 | Key | What it does |
 |---|---|
 | **F8** | Open / close the ReVIvedMP menu |
-| **F7** | Next tab: **Players**, **Presets** (teleport places), **Diagnostics** |
-| **F9 / F10** | Browse the list (Diagnostics: F9 writes a log snapshot, F10 turns name tags on/off) |
-| **F11** | Do it: teleport to the selected player or place (Diagnostics: return to your saved spot) |
-| **F6** | Presets: skip 25 places. Diagnostics: save your current position |
+| **F7** | Next page: **Players**, **Self**, **Vehicles**, **Model**, **Teleport**, **PvP**, **Diagnostics** |
+| **F9 / F10** | Up / down the list (hold **Shift** for 10 at a time). Diagnostics: F9 log snapshot, F10 name tags |
+| **F11** | Do it: teleport to the player or place, switch god mode / never wanted, spawn the vehicle, change model, passive on/off |
+| **F6** | Players: into their car. Vehicles: next category. PvP: next team. Diagnostics: save your position |
 
 Everything else is the normal game controls.
 

@@ -16,6 +16,8 @@
 //!   aim on|off                SET_PLAYER_SIMULATE_AIMING (player 0)
 //!   aim2 on|off               SET_PLAYER_FORCED_AIM (player 0)
 //!   clock H M                 SET_CLOCK_TIME
+//!   trainer ACTION ..         A137: god/wanted on|off, heal, repair, waypoint, spawn, model, intocar, chat, state
+//!   bodypvp 0|1|2 / bodydmg LABEL / bodyshot [none]   A140: bodies open to our shots, report, one bullet
 //!   strict on|off             A96 test: the old in_world rule (any non-gameplay camera = out of the world)
 //!   kill                      local health to 0 (death and respawn checks)
 //!   report LABEL              one `state:` line in the log: us, and every other player as this client has them
@@ -1241,6 +1243,75 @@ impl World {
                     self.cmd.log.push(format!("track: label={} vel_drives={} {}", a.unwrap_or("-"), VEL_DRIVES.load(Relaxed), line.join(" ")));
                     "logged".into()
                 }
+                "trainer" => {
+                    // A137: the F8 menu's trainer actions, for runner jobs. trainer god on|off, wanted on|off, heal,
+                    // repair, waypoint, spawn HASH | spawn CATEGORY N, model HASH | model own | model near N,
+                    // intocar ID, chat TEXT.., state LABEL.
+                    use crate::game::menu::Action;
+                    let on = b == Some("on");
+                    let action = match a {
+                        Some("god") => Some(Action::God(on)),
+                        Some("wanted") => Some(Action::NeverWanted(on)),
+                        Some("heal") => Some(Action::Heal),
+                        Some("repair") => Some(Action::Repair),
+                        Some("intocar") => b.and_then(|v| v.parse().ok()).map(Action::IntoCar),
+                        Some("chat") => Some(Action::Chat(line.splitn(3, ' ').nth(2).unwrap_or("").to_string())),
+                        Some("spawn") => {
+                            if self.trainer.vehicles.is_empty() {
+                                self.trainer.read_vehicles();
+                            }
+                            match (b, c.and_then(|v| v.parse::<usize>().ok())) {
+                                (Some(cat), Some(n)) => self.trainer.vehicles.iter().find(|(name, _)| name.eq_ignore_ascii_case(cat)).and_then(|(_, l)| l.get(n)).map(|(h, _)| Action::Spawn(*h)),
+                                (Some(h), None) => u64::from_str_radix(h.trim_start_matches("0x"), 16).ok().map(Action::Spawn),
+                                _ => None,
+                            }
+                        }
+                        Some("model") => match b {
+                            Some("own") => Some(Action::Model(None)),
+                            Some("near") => {
+                                let n: usize = c.and_then(|v| v.parse().ok()).unwrap_or(0);
+                                let here = engine::position(local);
+                                let mut near: Vec<(f32, u64)> = engine::Pool::Peds.live().into_iter().filter(|p| *p != local && !self.actors.values().any(|x| x.ptr == *p) && super::super::puppet::human_ped(*p)).map(|p| (engine::position(p).distance(here), engine::model_of(p))).collect();
+                                near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                                near.dedup_by_key(|x| x.1);
+                                near.get(n).map(|x| Action::Model(Some(x.1)))
+                            }
+                            Some(h) => u64::from_str_radix(h.trim_start_matches("0x"), 16).ok().map(|h| Action::Model(Some(h))),
+                            None => None,
+                        },
+                        _ => None,
+                    };
+                    match (a, action) {
+                        (Some("waypoint"), _) => self.menu.waypoint(local),
+                        (Some("state"), _) => {
+                            let counts: Vec<String> = self.trainer.vehicles.iter().map(|(c, l)| format!("{c}={}", l.len())).collect();
+                            format!(
+                                "trainer: label={} god={} never_wanted={} wanted={} max_wanted={} min_dmg_mult={:?} in_car={} model={:08x} result={:?} vehicles=[{}]",
+                                b.unwrap_or("-"), self.trainer.god_on, self.trainer.never_wanted, engine::wanted_level(local), engine::max_wanted_level(),
+                                engine::damage_multipliers(local).map(|m| m.iter().copied().fold(f32::INFINITY, f32::min)), engine::ped_vehicle(local).is_some(),
+                                engine::model_of(local) as u32, self.trainer.result, counts.join(" ")
+                            )
+                        }
+                        (_, Some(act)) => {
+                            let text = format!("{act:?}");
+                            self.menu.actions.push(act);
+                            format!("queued {text}")
+                        }
+                        _ => "usage: trainer god|wanted on|off, heal, repair, waypoint, spawn HASH|CATEGORY N, model HASH|own|near N, intocar ID, chat TEXT, state LABEL".into(),
+                    }
+                }
+                "bodypvp" => {
+                    // A140: bodies and our shots: 0 as the game makes them, 1 always open, 2 follow PvP (default).
+                    let m: u8 = a.and_then(|v| v.parse().ok()).unwrap_or(2).min(2);
+                    trainer::BODY_PVP_MODE.store(m, Relaxed);
+                    format!("body pvp mode {m}")
+                }
+                "bodydmg" => {
+                    let line = self.body_report(a.unwrap_or("-"));
+                    self.cmd.log.push(line);
+                    "logged".into()
+                }
+                "bodyshot" => self.body_shot(local, a != Some("none")),
                 "strict" => {
                     let on = a == Some("on");
                     crate::game::IN_WORLD_STRICT.store(on, Relaxed);

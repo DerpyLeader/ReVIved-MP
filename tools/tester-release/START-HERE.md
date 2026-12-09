@@ -150,11 +150,22 @@ Close larp first if it's running. Then:
 ## 5. Meeting up and the menu
 
 You probably spawn far apart. In free roam:
-- **F8** opens/closes the ReVIved menu, **F7** changes tab, **F9/F10** browse, **F11** does the action, **F6** extra.
-- **Players** tab: pick the other player, **F11** teleports you to them. Far teleports wait until the ground there is
-  loaded (up to 10 s, "Loading the destination..."), then land you on it. If it says it didn't load, try again.
-- **Presets** tab: 1,112 named locations; **F11** teleports there (same loading rule), **F6** skips 25.
-- **Diagnostics** tab: **F9** writes a snapshot to the log (do this whenever something looks wrong), **F10** turns
+- **F8** opens/closes the ReVIved menu, **F7** next page, **F9/F10** up/down (hold **Shift** for 10 at a time),
+  **F11** does the selected thing, **F6** the page's second action (each page says what it is). Pages (0.0.79):
+- **Players**: pick a player; **F11** teleports you to them, **F6** puts you in a free seat of their car.
+  Far teleports wait until the ground there is loaded (up to 10 s, "Loading the destination..."), then land you.
+- **Self**: god mode, never wanted, heal, teleport to your map waypoint, repair your vehicle (**F11** on a row).
+- **Vehicles**: the game's own vehicles with their names, by category (Cars, Emergency, Motorcycles, Bicycles,
+  Quads, Boats, Helicopters, Planes, Other); **F6** next category, **F11** spawns it in front of you and puts you in
+  the driver's seat. The next spawn replaces the last one unless you are sitting in it.
+- **Model**: play as another character: your own, the other players' characters, people around you, or any ped
+  model. On foot only. "My own character" brings you back.
+- **Teleport**: the map waypoint (in a car you go with the car) and 1,112 named places.
+- **PvP**: your PvP state and everyone's (passive, PvP on, leaving passive); **F11** switches passive mode on or
+  off (the server answers in the same page), on a teams server **F6** changes your team.
+  Other players' bodies can be shot when you both have PvP on (0.0.79: the game's block on shooting Jason/Lucia is
+  lifted for them).
+- **Diagnostics**: **F9** writes a snapshot to the log (do this whenever something looks wrong), **F10** turns
   name tags on/off, **F6** saves your position, **F11** returns to it.
 - F9 may also open larp's own performance overlay; that's harmless.
 

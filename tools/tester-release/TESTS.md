@@ -1,8 +1,21 @@
-# ReVIved 0.0.75 multi-player tests
+# ReVIved 0.0.79 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
 player -> F11.
+
+## T0. Trainer and PvP (new in 0.0.79, do these first)
+1. F8 -> Self: switch **god mode** on, jump off something high. Switch it off again. Did it work both ways?
+2. Self -> **Never wanted** on, then punch a police officer. Do you get stars? Switch it off.
+3. Mark a waypoint on the map, F8 -> Self -> **Teleport to waypoint**. Try it once on foot and once in a car.
+4. Vehicles: F6 through the categories. Are the **names and categories right**? Spawn a car, a motorcycle and a
+   boat (near water). Do you land in the driver's seat? Do the others see your spawned vehicle?
+5. Model: pick another person, then **My own character**. Do the others see your new look, then your own again?
+6. Players: while one player drives, another presses **F6** on that player: are you put in a seat of their car,
+   on both screens?
+7. PvP (server rule "on", the default): shoot at another player. Does their health go down **on their screen**?
+   Then one of you goes **passive** (F8 -> PvP -> F11): do shots stop hurting both ways? Leave passive: after 30 s
+   PvP is back on. Write down what the PvP page said at each step.
 
 ## T1. Characters (repeat)
 Everyone sees everyone else's own character and clothes, one body and one name tag each.

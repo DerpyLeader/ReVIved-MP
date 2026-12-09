@@ -237,6 +237,11 @@ impl Session {
             FromNet::Joined { player_id, players } => {
                 self.phase = Phase::Joined;
                 self.player_id = Some(player_id);
+                crate::game::LOCAL_ID.store(player_id, std::sync::atomic::Ordering::Relaxed);
+                // A137: a new session: PvP states come again from this server.
+                if let Ok(mut m) = crate::game::PVP_IN.lock() {
+                    m.clear();
+                }
                 self.names = players.iter().cloned().collect();
                 self.buffers.clear();
                 self.join_alerts.clear();
@@ -296,13 +301,28 @@ impl Session {
             }
             FromNet::Event(Event::Leave { id }) => {
                 self.buffers.remove(&id);
+                if let Ok(mut m) = crate::game::PVP_IN.lock() {
+                    m.remove(&id);
+                }
                 if let Ok(mut m) = crate::game::REMOTE_OUTFITS.lock() {
                     m.remove(&id);
                 }
                 Some(format!("#{id} {:?} left", self.names.remove(&id).unwrap_or_default()))
             }
+            FromNet::Event(Event::PvpState { id, flags, team }) => {
+                if let Ok(mut m) = crate::game::PVP_IN.lock() {
+                    m.insert(id, (flags, team));
+                }
+                Some(format!("pvp #{id}: flags={flags:#04x} team={team}"))
+            }
             FromNet::Event(Event::Chat { id, text }) => {
                 let line = format!("chat #{id}: {text}");
+                if let Ok(mut q) = crate::game::CHAT_LINES.lock() {
+                    q.push_back((id, text.clone()));
+                    while q.len() > 8 {
+                        q.pop_front();
+                    }
+                }
                 self.chat.push((id, text));
                 if self.chat.len() > 50 {
                     self.chat.remove(0);
@@ -417,6 +437,7 @@ impl Session {
             }
             FromNet::Closed => {
                 self.phase = Phase::Closed;
+                crate::game::LOCAL_ID.store(0, std::sync::atomic::Ordering::Relaxed);
                 self.set_ambient_host(0);
                 self.join_alerts.clear();
                 self.buffers.clear();
@@ -510,6 +531,13 @@ impl Session {
                 let n = q.len().min(12);
                 for (key, weapon, target, flags, shots) in q.drain(..n) {
                     out.push(ToNet::AmbientCombat { key, weapon, target, flags, shots });
+                }
+            }
+            // A137: chat and server commands from the F8 menu (a few per tick).
+            if let Ok(mut q) = crate::game::CHAT_OUT.lock() {
+                let n = q.len().min(4);
+                for text in q.drain(..n) {
+                    out.push(ToNet::Chat(text));
                 }
             }
             if let Some(level) = crate::game::WANTED_OUT.lock().ok().and_then(|mut w| w.take()) {

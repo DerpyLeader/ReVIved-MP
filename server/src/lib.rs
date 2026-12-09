@@ -80,7 +80,16 @@ struct Player {
     wanted: combat::Bucket,
     /// A123: world object states (broken, looted) this player may report.
     objects: combat::Bucket,
+    /// A137: the ReVIved version this player's Hello gave (events newer than it are not sent to it).
+    version: [u16; 3],
+    /// A137: the PvP state of each player as last sent to this one (id -> (flags, team)).
+    pvp_known: BTreeMap<u8, (u8, u8)>,
 }
+
+/// A137: the first version that decodes [`Event::PvpState`].
+const PVP_STATE_SINCE: [u16; 3] = [0, 0, 79];
+/// A137: how often PvP states are checked for changes (countdowns end on their own).
+const PVP_STATE_EVERY_US: u64 = 500_000;
 
 /// B121: a player's join backlog is fed into its connection while fewer reliable events than this wait there.
 pub const BACKLOG_IN_FLIGHT: usize = 4;
@@ -119,6 +128,8 @@ pub struct Server {
     by_addr: HashMap<SocketAddr, u8>,
     pending: Vec<(SocketAddr, [u8; 16])>,
     last_clock_us: u64,
+    /// A137: when PvP states were last checked.
+    last_pvp_us: u64,
     /// Things worth a log line, drained by the caller.
     pub log: Vec<LogLine>,
     /// Events the server doesn't relay (Enter/ExitVehicle, and anything only the server sends).
@@ -155,6 +166,7 @@ impl Server {
             by_addr: HashMap::new(),
             pending: Vec::new(),
             last_clock_us: 0,
+            last_pvp_us: 0,
             log: Vec::new(),
             dropped_events: 0,
             weather_now: None,
@@ -465,6 +477,7 @@ impl Server {
                     pl.conn = conn;
                     pl.roster = roster;
                     pl.backlog = backlog;
+                    pl.pvp_known.clear();
                 }
                 let pl = self.players.get_mut(&id).unwrap();
                 pl.salt = joined_salt;
@@ -523,7 +536,7 @@ impl Server {
         self.prepend_objects(&mut backlog);
         self.broadcast(Event::Join { id, name: name.clone() }, None);
         let roster = self.roster_for(id);
-        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST) });
+        self.players.insert(id, Player { id, name: name.clone(), addr: from, conn, salt: joined_salt, last_heard_us: now_us, state: None, shots: combat::Bucket::new(combat::SHOT_BURST), hits: combat::Bucket::new(combat::HIT_BURST), outfit: None, roster, backlog, ambient_combat: combat::Bucket::new(combat::AMBIENT_COMBAT_BURST), wanted: combat::Bucket::new(combat::WANTED_BURST), objects: combat::Bucket::new(combat::OBJECT_BURST), version, pvp_known: BTreeMap::new() });
         self.by_addr.insert(from, id);
         self.pvp.join(&name, now_us);
         self.log.push(LogLine::Joined { id, name, addr: from });
@@ -663,6 +676,21 @@ impl Server {
         }
     }
 
+    /// A137: every player's PvP state, to each player (0.0.79+) that doesn't have it yet or has an older one.
+    fn send_pvp_states(&mut self, now_us: u64) {
+        let names: Vec<(u8, String)> = self.players.values().map(|p| (p.id, p.name.clone())).collect();
+        let states: Vec<(u8, (u8, u8))> = names.iter().map(|(id, name)| (*id, self.pvp.flags(name, now_us))).collect();
+        for p in self.players.values_mut().filter(|p| p.version >= PVP_STATE_SINCE) {
+            p.pvp_known.retain(|id, _| states.iter().any(|(s, _)| s == id));
+            for &(id, st) in &states {
+                if p.pvp_known.get(&id) != Some(&st) {
+                    p.pvp_known.insert(id, st);
+                    p.conn.send_event(Event::PvpState { id, flags: st.0, team: st.1 });
+                }
+            }
+        }
+    }
+
     fn broadcast(&mut self, ev: Event, except: Option<u8>) {
         for p in self.players.values_mut().filter(|p| Some(p.id) != except) {
             p.conn.send_event(ev.clone());
@@ -691,6 +719,10 @@ impl Server {
             .collect();
         for id in silent {
             self.remove(id, "timed out", now_us);
+        }
+        if now_us.saturating_sub(self.last_pvp_us) >= PVP_STATE_EVERY_US {
+            self.last_pvp_us = now_us;
+            self.send_pvp_states(now_us);
         }
         if now_us.saturating_sub(self.last_clock_us) >= CLOCK_EVERY_US {
             self.last_clock_us = now_us;

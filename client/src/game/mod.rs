@@ -85,6 +85,16 @@ pub static WEATHER_IN: std::sync::Mutex<Option<(u32, u32, f32)>> = std::sync::Mu
 /// A110: copies of the host's ambient peds that died on this client (keys), for the session to report.
 /// A123: world objects that broke / were looted here (model, place, state bits), for the session to send; and
 /// the ones other players reported, for the game side to apply.
+/// A137: chat lines (and server commands such as `/passive on`) the game wants sent; drained by the session.
+pub static CHAT_OUT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// A137: the newest chat lines for the F8 menu: (sender id, 0 = the server; text), oldest first, at most 8.
+pub static CHAT_LINES: std::sync::Mutex<std::collections::VecDeque<(u8, String)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+/// A137: each player's PvP state from the server (Event::PvpState): id -> (flags, team). Ours included.
+pub static PVP_IN: std::sync::Mutex<std::collections::BTreeMap<u8, (u8, u8)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// A137: our player id on the server (0 = not joined).
+pub static LOCAL_ID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub static OBJECTS_OUT: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static OBJECTS_IN: std::sync::Mutex<Vec<(u32, [f32; 3], u8)>> = std::sync::Mutex::new(Vec::new());
 pub static AMBIENT_KILLS_OUT: std::sync::Mutex<Vec<(u16, u8)>> = std::sync::Mutex::new(Vec::new());

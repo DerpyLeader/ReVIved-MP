@@ -19,6 +19,8 @@ mod stall;
 mod record;
 #[path = "objects.rs"]
 mod objects;
+#[path = "trainer.rs"]
+mod trainer;
 use viper_rt::{
     command::{self as cmd, Args, Handle},
     engine,
@@ -619,6 +621,8 @@ struct World {
     last_alert: Option<Instant>,
     detail: String,
     menu: super::menu::Menu,
+    /// A137: the trainer behind the F8 menu, and PvP on other players' bodies.
+    trainer: trainer::Trainer,
     menu_text: String,
     /// A85: remote players' blips on the minimap and pause map.
     blips: super::blips::Blips,
@@ -2306,6 +2310,7 @@ impl World {
                     .get(&p.id)
                     .filter(|a| a.dressed)
                     .map(|a| unsafe { engine::position(a.ptr) }),
+                in_car: self.cars.get(&p.id).is_some_and(|c| c.live()),
             })
             .collect();
         let stats = format!(
@@ -2317,6 +2322,7 @@ impl World {
             self.labels.len(),
             self.alerts_shown
         );
+        let view = self.trainer.view();
         self.menu.poll(
             &roster,
             if local_ok && INTERACTIVE.load(Relaxed) {
@@ -2325,7 +2331,14 @@ impl World {
                 0
             },
             &stats,
+            &view,
         );
+        drop(view);
+        drop(roster);
+        // A137: the trainer carries out what the menu (or a test command) asked, every tick.
+        if local_ok {
+            self.trainer_tick(local, peers);
+        }
         let marks: Vec<super::blips::BlipPeer<'_>> = peers
             .iter()
             .map(|p| super::blips::BlipPeer {
@@ -2502,6 +2515,7 @@ impl World {
             .chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr))
             .chain(std::iter::once(local))
             .chain(mine_car)
+            .chain(self.trainer.own_peds())
             .collect();
         let radius = AMBIENT_RADIUS_M as f32;
         let yaw_quat = |h: f32| [0.0, 0.0, (h * 0.5).sin(), (h * 0.5).cos()];

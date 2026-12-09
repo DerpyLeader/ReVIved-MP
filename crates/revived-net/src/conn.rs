@@ -64,7 +64,7 @@ pub struct Connection {
 
 /// Events that go ahead of queued bulk data (see [`Connection::send_event`]).
 fn urgent(ev: &Event) -> bool {
-    matches!(ev, Event::WorldObject { .. } | Event::Shot { .. } | Event::Hit { .. } | Event::Wanted { .. } | Event::Outfit { .. } | Event::Chat { .. })
+    matches!(ev, Event::WorldObject { .. } | Event::Shot { .. } | Event::Hit { .. } | Event::Wanted { .. } | Event::Outfit { .. } | Event::Chat { .. } | Event::PvpState { .. })
 }
 
 impl Connection {

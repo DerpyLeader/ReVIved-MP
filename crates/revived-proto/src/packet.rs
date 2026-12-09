@@ -269,6 +269,28 @@ pub enum Event {
     /// place and gives it the same state. c→s `id` ignored; the server fills it and relays to everyone else,
     /// and keeps the states for players who join later.
     WorldObject { id: u8, model: u32, pos: [f32; 3], state: u8 },
+    /// A137/A140 (0.0.79), s→c only: player `id`'s PvP state as the server's rule and passive mode have it
+    /// (bits in [`pvp_flags`]; `team` 0 = none). Sent on every change and to a joiner for everyone (itself
+    /// included). The server sends it only to clients 0.0.79 or newer: older decoders refuse unknown events.
+    PvpState { id: u8, flags: u8, team: u8 },
+}
+
+/// Bits of [`Event::PvpState`]'s `flags`.
+pub mod pvp_flags {
+    /// The player may hurt and be hurt by other players now (rule not off, not passive).
+    pub const ACTIVE: u8 = 1;
+    /// In passive mode (also during the countdown out of it).
+    pub const PASSIVE: u8 = 2;
+    /// Hurt a player recently: may not go passive yet.
+    pub const LOCKED: u8 = 4;
+    /// Leaving passive mode: PvP turns on when the countdown ends.
+    pub const COUNTDOWN: u8 = 8;
+    /// The server's rule in bits 4-5: 0 off, 1 opt-in, 2 on, 3 teams.
+    pub const RULE_SHIFT: u8 = 4;
+    pub const RULE_MASK: u8 = 0x30;
+    pub fn rule(flags: u8) -> u8 {
+        (flags & RULE_MASK) >> RULE_SHIFT
+    }
 }
 
 /// Most outfit items an [`Event::Outfit`] carries.
@@ -318,6 +340,7 @@ impl Event {
             Event::Wanted { .. } => 18,
             Event::WorldObject { .. } => 20,
             Event::VehicleLook { .. } => 19,
+            Event::PvpState { .. } => 21,
         }
     }
 
@@ -404,6 +427,11 @@ impl Event {
                     w.u32(*i);
                 }
             }
+            Event::PvpState { id, flags, team } => {
+                w.u8(*id);
+                w.u8(*flags);
+                w.u8(*team);
+            }
             Event::AmbientOffer { on } => w.u8(*on as u8),
             Event::AmbientHost { id } => w.u8(*id),
         }
@@ -439,6 +467,7 @@ impl Event {
                 Event::VehicleLook { id, key, items }
             }
             20 => Event::WorldObject { id: r.u8()?, model: r.u32()?, pos: r.f32s()?, state: r.u8()? },
+            21 => Event::PvpState { id: r.u8()?, flags: r.u8()?, team: r.u8()? },
             t => return Err(Error::UnknownEvent(t)),
         })
     }
@@ -601,6 +630,7 @@ mod tests {
             Event::Join { id: 1, name: "bot".into() },
             Event::Leave { id: 1 },
             Event::Chat { id: 1, text: "hi 👋".into() },
+            Event::PvpState { id: 3, flags: pvp_flags::ACTIVE | (3 << pvp_flags::RULE_SHIFT), team: 2 },
             Event::Outfit { id: 3, items: vec![[0xdead_beef, 2], [7, 0]] },
             Event::AmbientOutfit { key: 0xBEEF, items: vec![[1, 2], [3, 4], [5, 6]] },
             Event::AmbientKill { key: 0xBEEF, how: 2 },
