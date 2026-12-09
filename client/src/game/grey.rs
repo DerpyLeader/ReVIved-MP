@@ -157,9 +157,11 @@ impl World {
             } else {
                 (dx, dy) = (dx / d, dy / d);
             }
-            let moved = !(3.0..7.0).contains(&d) || (here.z - at.z).abs() > 3.0;
+            // Tester, c93-71 m11-12: at 4.5 m the watcher landed in the shop next door (the spot is on the line
+            // towards where it stood, walls or not). 2.2 m stays in the same room.
+            let moved = !(1.0..4.0).contains(&d) || (here.z - at.z).abs() > 3.0;
             if moved {
-                let to = Vec3::new(at.x + dx * 4.5, at.y + dy * 4.5, at.z + 0.3);
+                let to = Vec3::new(at.x + dx * 2.2, at.y + dy * 2.2, at.z + 0.3);
                 if d > 60.0 {
                     // A long way: hand it to the every-tick pending warp above.
                     engine::request_collision_at(to);

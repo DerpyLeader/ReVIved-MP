@@ -55,6 +55,7 @@ pub(super) struct Recorder {
     tasks_at: Option<Instant>,
     body_items: BTreeMap<u8, (u32, u32)>,
     npcs_at: Option<Instant>,
+    copy_shots: u64,
     npcs: BTreeMap<(bool, u32), (u8, u8, u32, bool, bool)>,
     tasks: BTreeSet<u16>,
     key_down: bool,
@@ -184,6 +185,11 @@ impl World {
                     }
                 }
                 self.rec.npcs = now;
+                let shots = COPY_DEATH_SHOTS.load(Relaxed);
+                if shots != self.rec.copy_shots {
+                    out.push(format!("rec: copy_death_shots={shots}"));
+                    self.rec.copy_shots = shots;
+                }
             }
             // The tasks the title runs on the player (c93-74: crouching, cover, peeking, the gun held behind
             // the back, melee and grabbing all left the flags above unchanged): which of the first 512 task

@@ -3161,7 +3161,7 @@ impl World {
                 let ask = |n: Option<usize>| n.is_some_and(|n| unsafe { cmd::invoke(n, Args::new().handle(hd), 1).bool() });
                 // c93-53: the writhe query reads a component unchecked; only a ped that has it is asked.
                 let n_writhe = n_writhe.filter(|_| unsafe { ped_has_writhe(*p) });
-                let down_here = unsafe { engine::death_state(*p) } == g::death_state::DOWNED || ask(n_writhe) || ask(n_ragdoll);
+                let down_here = (3..g::death_state::DYING).contains(&unsafe { engine::death_state(*p) }) || ask(n_writhe) || ask(n_ragdoll);
                 // What the host is told: the title's own "downed" state or writhing. A copy that only went
                 // limp for a moment (bumped by a car copy, put on a spot) is not a reason to knock the
                 // original out for 20 s: in c93-48 that happened to a police officer walking up to the host.
@@ -4021,7 +4021,11 @@ impl World {
         }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
         // a ragdoll (knocked over).
-        if unsafe { engine::death_state(ped) } == g::death_state::DOWNED || (unsafe { ped_has_writhe(ped) } && yes(self, N_IS_PED_IN_WRITHE, None)) || yes(self, N_IS_PED_RAGDOLL, None) {
+        // A123 (c93-87-dry): death state 3 is down as well: a ped a bullet left lying, alive, with the title
+        // not yet calling it dying. It was reported as neither down nor dead, and its copy got up and walked
+        // (the tester's c93-71 m26: "the dead npc gets up and walks around for client").
+        let ds = unsafe { engine::death_state(ped) };
+        if (ds >= 3 && ds < g::death_state::DYING) || (unsafe { ped_has_writhe(ped) } && yes(self, N_IS_PED_IN_WRITHE, None)) || yes(self, N_IS_PED_RAGDOLL, None) {
             flags |= act::DOWN;
         }
         let mbr = q(self, N_GET_PED_DESIRED_MOVE_BLEND_RATIO, None).map_or(0.0, |r| r.f32());
