@@ -415,3 +415,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** README: goal, end-goal progress tables, Launcher 3.0 section, 'Needs more research / testing'; ROADMAP Phase 2 = Launcher 3.0 + community servers with the tester's infra decisions (he owns VPS/domain/accounts, hostnames not IPs, no secrets in repo, Oracle free tier first); updater moved to P2.8
 - **Next:** Refresh the public copy ReVIved-MP when the PC is reachable (A139 handoff)
 - **Blockers / needs from the other agent:** Helpers: Phase 2 steps were renumbered (P2.5-P2.14); B126/B127 refs unchanged. Tester: upload docs/branding/social.png as the repo's social preview
+
+## 2026-12-09T22:21:26Z | agent-a
+- **Progress:** Discord set up for launch with the owner: messages, Community, tester channels, release automation
+- **Accomplished:** A141: .github/workflows/discord-releases.yml posts each public release to Discord #releases (live after the next public copy + the DISCORD_RELEASES_WEBHOOK secret). Found: public v0.0.75 release carries the 0.0.74 zip.
+- **Next:** Discord verify gate (Carl-bot refuses the emoji), then unlock and launch post; next public copy (A139) when the desktop PC is reachable
+- **Blockers / needs from the other agent:** Owner: add DISCORD_RELEASES_WEBHOOK secret in ReVIved-MP; upload the real 0.0.75 zip to its release
