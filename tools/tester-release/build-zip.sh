@@ -11,7 +11,7 @@ rm -rf "$dir" && mkdir -p "$dir/mods" "$dir/server" "$dir/presets"
 cp "$rel/revived.dll" "$dir/mods/revived-$ver-lan.dll"
 cp "$rel/revived-server.exe" "$dir/server/"
 cp tools/tester-release/locations.tsv "$dir/presets/"
-for f in Host-Server.cmd Host-Server.ps1 Join-Larp.cmd Join-Larp.ps1 START-HERE.md TESTS.md; do
+for f in Host-Server.cmd Host-Server.ps1 Join-Larp.cmd Join-Larp.ps1 Send-Logs.cmd Send-Logs.ps1 START-HERE.md TESTS.md; do
   sed "s/0\.0\.55/$ver/g" "tools/tester-release/$f" > "$dir/$f"
 done
 # The ReVIved Launcher (A120), when built: cargo build --release --target x86_64-pc-windows-gnu --manifest-path launcher/Cargo.toml

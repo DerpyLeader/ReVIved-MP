@@ -939,3 +939,11 @@ All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server
   jewels of emptied wall displays; other players' guns firing (`_SHOOT_TRIGGER_AT_COORDS` not yet run on a
   live body; force-fire and shoots-at-coord left ammo unchanged); the bag object 037e818d on the floor
   after a death (A122).
+- 0.0.74 (2026-12-08 late night; the game code is 0.0.73's): the tester's multi-player test with 0.0.73 had
+  two crashes with no logs handed in (the client log is replaced at every start) and "a car per player" when
+  several players rode in one car (A125, queued). Join-Larp remembers its answers (`%APPDATA%\ReVIved\join.json`,
+  no password) and keeps the last ten sessions' logs in `Larp\revived-logs\`; `Send-Logs.cmd` zips them to the
+  Desktop; `docs/CRASH-REPORT.md` and `tools/diagnose/log_digest.py` for the players' agents (A126). The
+  PowerShell changes have not been run: no PowerShell in this session. ZIP 0.0.74:
+  `Downloads\revived\release-0.0.74\`, sha256 `37b0fc02e1efecac483d7137e82d6d29b67548845eb599fa21983a81dc30ba88`
+  (client DLL `7fd14ecb…6956`, server `35275dc6…d549`).

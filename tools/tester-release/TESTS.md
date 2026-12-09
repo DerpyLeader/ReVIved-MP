@@ -1,4 +1,4 @@
-# ReVIved 0.0.73 multi-player tests
+# ReVIved 0.0.74 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -143,5 +143,5 @@ What I saw: <one or two sentences>
 Time: <clock time>
 F9 snapshot taken: yes | no
 ```
-After the session: everyone sends `Larp\mods\revived-lan-client.log`; the host also the newest
-`server\server-*.log`. Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo.
+After the session, or after a crash (start the game again first if you want to keep playing): everyone
+double-clicks `Send-Logs.cmd` and sends the ZIP it puts on the Desktop; the host's ZIP also holds the server logs. Screenshots are fine in Discord, but never commit screenshots, logs or game files to the repo.
