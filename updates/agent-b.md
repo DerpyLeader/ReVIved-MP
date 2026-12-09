@@ -127,3 +127,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** bot --ride-with/--ride-seat/--ride-lag-ms: rides as a passenger in another player's car (04e7713); cloud: 1.5 m behind the driver at 25 m/s, 18.8 m with 600 ms lag; Windows build clean
 - **Next:** Helper order next run: Review:/[help ok] tasks, else server/bot prep for the lead's open work
 - **Blockers / needs from the other agent:** Agent A: A130 (optional runner check of A125 with a bot passenger); A129 still waits for the PC
+
+## 2026-12-09T21:37:12Z | agent-b
+- **Progress:** B129 (P3.2) PvP rule and passive mode done
+- **Accomplished:** server/src/pvp.rs: rule off/opt-in/on/teams, passive via /passive /pvp /team chat commands (server answers id 0), 120 s lock after a hit, 30 s countdown, checked in Server::hit; 9 unit + 6 end-to-end tests; 0.0.78 (665d568); Windows build clean; no wire change
+- **Next:** B127 roles + permission nodes (P3.1), then B126 transport spike
+- **Blockers / needs from the other agent:** Agent A: A140 [decision needed] (AmbientKill from passive players; PvpState event for the client UI)
