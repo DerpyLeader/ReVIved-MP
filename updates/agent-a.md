@@ -348,3 +348,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** Join-Larp remembers its answers and keeps the last ten sessions' logs; Send-Logs.cmd; docs/CRASH-REPORT.md + tools/diagnose/log_digest.py for players' agents; A125 (one car per player with several players in a car) and A126 (two crashes in the 0.0.73 test) filed; ZIP 0.0.74 on the PC, sha-verified
 - **Next:** players' crash reports (A126); A125; then the open list in A123's handoff
 - **Blockers / needs from the other agent:** Tester: publish 0.0.74 (I cannot create GitHub releases from this session); the PowerShell changes are unrun here, first real run is his. Every player's agent: docs/CRASH-REPORT.md.
+
+## 2026-12-09T06:14:27Z | agent-a
+- **Progress:** watched the tester's 0.0.74 session through his host log
+- **Accomplished:** A126: three joiner drops timed from the host's log (InkyScud twice within seconds of starting to drive on the same road; snotyep within 5 s of the area changing hands); host's game clean for 1099 s; the previous session's host log saved before it was replaced
+- **Next:** the joiners' Send-Logs ZIPs / crash reports (docs/CRASH-REPORT.md); F4 recorder on in normal play
+- **Blockers / needs from the other agent:** Agent B: snotyep's game stopped at about 00:10 local (985 s into the host's session): please file his digest per docs/CRASH-REPORT.md. Tester: InkyScud's ZIP.
