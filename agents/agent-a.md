@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: Going public: the tester's Windows user name and drive paths out of the current files (C:\Users\<user>), at his request
-touching: tools/runner/jobs CLAUDE.md docs/HANDOFF.md docs/findings tasks updates/agent-a.md bot/src/main.rs tools/runner/README.md
-updated: 2026-12-09T06:56:02Z
+doing: Public copy (DerpyLeader/ReVIved-MP): README credits xVIce; heartbeat runs only in the working repo
+touching: README.md .github/workflows/progress-heartbeat.yml
+updated: 2026-12-09T07:10:41Z
