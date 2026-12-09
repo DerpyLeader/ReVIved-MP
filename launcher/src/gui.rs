@@ -1,4 +1,4 @@
-//! The ReVIved Launcher window (egui). The look is xVIce 1.x's: its colours (the Impurem theme), the neon palm,
+//! The ReVIved Launcher window (egui): its colours (the Impurem theme), the neon palm,
 //! a left rail with the logo and pages, page titles, sections of cards and rows, and the LAUNCH bar.
 
 use eframe::egui::{
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-// xVIce 1.x's palette (src/Shell.cs).
+// The palette (the Impurem theme).
 const PAGE: Color32 = Color32::from_rgb(0x0B, 0x0B, 0x0D);
 const CARD: Color32 = Color32::from_rgb(0x10, 0x10, 0x13);
 const FIELD: Color32 = Color32::from_rgb(0x0B, 0x0B, 0x0D);
@@ -486,7 +486,7 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// A row: label and hint on the left, the control in a fixed column on the right (xVIce's rows).
+/// A row: label and hint on the left, the control in a fixed column on the right (the launcher's rows).
 fn row(ui: &mut Ui, label: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
     let cw = CONTROL_W.min(w * 0.5);
@@ -520,7 +520,7 @@ fn button(ui: &mut Ui, label: &str) -> egui::Response {
     ui.add(egui::Button::new(text(label, 14.5, INK)).min_size(egui::vec2(0.0, 34.0)))
 }
 
-/// The selected/unselected pill pair xVIce uses for "Custom launch / Launch script".
+/// The selected/unselected pill pair (segmented choice).
 fn segment(ui: &mut Ui, on: bool, label: &str) -> egui::Response {
     let galley_w = label.len() as f32 * 8.0 + 40.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley_w.max(150.0), 40.0), Sense::click());
@@ -607,7 +607,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(egui::Image::new((self.logo.id(), egui::vec2(46.0, 46.0))));
             ui.add_space(2.0);
-            // "ReVIved" with the VI in neon, a neon line under it (xVIce's wordmark).
+            // "ReVIved" with the VI in neon, a neon line under it (the wordmark).
             let mut job = LayoutJob::default();
             let f = |c| TextFormat { font_id: FontId::new(30.0, bold()), color: c, ..Default::default() };
             job.append("Re", 0.0, f(INK));
@@ -1784,7 +1784,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.add_space(10.0);
                         ui.label(strong(format!("ReVIved Launcher {}", revived_launcher::VERSION), 22.0, INK));
-                        ui.label(text("The successor of xVIce 1.x: its look, now the front end for ReVIved multiplayer on larp.", 14.5, SILVER));
+                        ui.label(text("The front end for ReVIved multiplayer on larp: name, server, saves, hosting.", 14.5, SILVER));
                         ui.label(text("Free software, GPL-3.0-or-later, no warranty. github.com/DerpyLeader/ReVIved-MP", 13.5, MUTED));
                     });
                 });
@@ -1814,8 +1814,7 @@ impl App {
             section(ui, "Credits", "");
             card(ui, |ui| {
                 for (who, what) in [
-                    ("xVIce 1.x", "the neon palm, the colours (the Impurem theme) and the layout"),
-                    ("Kelvaroq launcher (Stellarr Studio)", "the layout xVIce was based on"),
+                    ("Kelvaroq launcher (Stellarr Studio)", "inspired the window layout"),
                     ("larp / CNF build (larpcity)", "runs the game; ReVIved is a mod it loads"),
                     ("egui / eframe", "the window toolkit"),
                 ] {
@@ -1995,7 +1994,7 @@ fn action(ui: &mut Ui, what: &str, button: impl FnOnce(&mut Ui)) {
     ui.add_space(2.0);
 }
 
-/// The big neon LAUNCH button (xVIce's: filled purple with a soft glow).
+/// The big neon LAUNCH button: filled purple with a soft glow.
 fn launch_button(ui: &mut Ui, enabled: bool) -> egui::Response {
     big_button(ui, "LAUNCH", enabled, true)
 }

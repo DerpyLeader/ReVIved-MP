@@ -18,8 +18,7 @@ trademarks of Take-Two Interactive Software, Inc. *Xbox* and *Xbox Series X|S* a
 names are the property of their owners.
 
 They appear here only to say which game and platform ReVIved works with (nominative use). ReVIved uses none of
-their logos, artwork or fonts. The ReVIved name, the neon-palm logo and the banner are the project's own; they were
-first drawn for xVIce, an earlier project by the same team.
+their logos, artwork or fonts. The ReVIved name, the neon-palm logo and the banner are the project's own.
 
 ## 3. What this repository contains, and what it doesn't
 
@@ -100,8 +99,8 @@ monetisation of any kind. Please don't sell it or put it behind a paywall.
 | Work | Licence | How ReVIved uses it |
 |---|---|---|
 | *larp* (a fork of Marvisak's VIctory) | GPL-3.0-or-later | The separate program that runs the game and loads ReVIved. Not included here, apart from a few small pieces of its data-reading code that were ported into ReVIved under the same licence. |
-| *xVIce* (snotyep/team-workspace) | GPL-3.0-or-later | Earlier project of the same team: the loader's call-hook code was ported from it; the launcher keeps its look. |
-| Kelvaroq launcher (Stellarr Studio) | GPL-3.0-or-later | The window layout xVIce's launcher was based on. No code taken. |
+| An earlier GPL project of the same team (snotyep/team-workspace) | GPL-3.0-or-later | The loader's call-hook code was ported from it. |
+| Kelvaroq launcher (Stellarr Studio) | GPL-3.0-or-later | Inspired the launcher's window layout. No code taken. |
 | ScriptHookVI SDK | its own terms | Script function names referenced in the docs (section 3). No SDK code included. |
 | DejaVu fonts | DejaVu font licence ([client/src/overlay/nametags/DejaVu-LICENSE](client/src/overlay/nametags/DejaVu-LICENSE)) | Font in the name-tag overlay. |
 | Rust crates (egui/eframe, serde, toml, zip, image, rfd, windows-sys and others) | MIT and/or Apache-2.0 (see each crate) | Libraries the programs are built with, fetched by Cargo. Not included here. |

@@ -4,7 +4,7 @@
 //! `Larp\data`). A "save" here is the whole `<user>` folder, `0009000000000001`, as `Join-Larp.ps1` copies it.
 //! Each container's newest `v<N>` has a `manifest` (u32 LE length-prefixed UTF-8 strings: name, display name, blob
 //! names) and blobs `0`, `1`, ...; the "Save Game Data" blob starts `ASAV` with the slot's title as UTF-16 at byte
-//! 40 (xVIce 1.x `src/Saves.cs`).
+//! 40.
 
 use std::io;
 use std::path::{Path, PathBuf};

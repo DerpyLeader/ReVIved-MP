@@ -13,7 +13,7 @@ pub mod saves;
 pub mod sessions;
 pub mod split;
 
-/// The launcher's own version (2.x continues xVIce 1.x; separate from the mod's `0.<milestone>.<n>`).
+/// The launcher's own version (separate from the mod's `0.<milestone>.<n>`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The folder the launcher's exe is in: a release zip has `mods\`, `server\` and `presets\` beside it.
