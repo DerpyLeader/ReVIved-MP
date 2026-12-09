@@ -37,15 +37,15 @@ blocked (waiting for the PC, a decision or a human).
 
 | Rank | System | Why here | Phase step | State |
 |---|---|---|---|---|
-| 1 | **Crashes and stability** (hand-over crash, outfit capture, GPU device advice, crash pipeline) | A session that ends is worth nothing; joiners closed 4 times in the first three-PC sessions | P1.1 | 🔴 hand-over crash open; capture fix 🟡 |
-| 2 | **Passengers and shared cars** | Players ride together within minutes; "a car per player" seen in the first session | P1.3 | 🟡 0.0.77, untested |
-| 3 | **Remote firing, aim, stances, melee** | The other player is what you look at most; firing "looks wonky" | P1.2 | 🔴 firing; ⬜ stances, melee |
-| 4 | **Same NPCs and staff for everyone** | Two clerks, staff only scolding one player: breaks robberies and immersion | P1.4 | 🔴 |
-| 5 | **Text chat and session basics** | Every multiplayer mod has it; also the admin command line | P1.5 | 🟡 claimed by A-2, stale |
-| 6 | **Phase 2: Launcher 3.0 and joining without a VPN** (server list, Quick Join, join codes, relay, lobby types, updater) | The VPN step is the biggest barrier for new players; half of the project's goal | P2 | 🟡 launcher designed; ⬜ the rest |
-| 7 | **Robbery objects** (registers, safes, alarms, bags, staff) | GTA VI's core loop; the smash-and-grab part already works | P4.1–P4.6 | 🟡 cases, glass; ⬜ the rest |
-| 8 | **PvP rules and passive mode** | Friends' sessions and crime sessions want different rules | P3.2 | ⬜ |
-| 9 | **Trainer with roles** (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | Players expect it from FiveM's vMenu; makes testing faster too | P3.1, P3.3 | 🟡 F8 teleport only |
+| 1 | **Trainer (urgent, set by the tester 2026-12-09)**: teleport to waypoint, model switcher, god mode, never wanted, vehicle spawner by category, player chooser (teleport to a player or into their car) | Every session uses it; the tester moved it to the top; makes testing faster too | P3.4, P3.5, P3.7 | 🟡 0.0.79 built, untested in game |
+| 2 | **PvP on/off and shooting Jason/Lucia (urgent, set by the tester 2026-12-09)**: passive/PvP from the F8 menu, and bodies of other players that the game lets you damage (story protagonists are protected by default) | Players can't hurt each other at all today; the server rule (B129) is useless until hits land | P3.2 | 🟡 server rule in 0.0.78; client toggle and body damage in 0.0.79, untested |
+| 3 | **Phase 2: Launcher 3.0 (next after ranks 1–2, set by the tester) and joining without a VPN** (server list, Quick Join, join codes, relay, lobby types, updater) | The VPN step is the biggest barrier for new players; half of the project's goal | P2 | 🟡 launcher designed; ⬜ the rest |
+| 4 | **Crashes and stability** (hand-over crash, outfit capture, GPU device advice, crash pipeline) | A session that ends is worth nothing; joiners closed 4 times in the first three-PC sessions | P1.1 | 🔴 hand-over crash open; capture fix 🟡 |
+| 5 | **Passengers and shared cars** | Players ride together within minutes; "a car per player" seen in the first session | P1.3 | 🟡 0.0.77, untested |
+| 6 | **Remote firing, aim, stances, melee** | The other player is what you look at most; firing "looks wonky" | P1.2 | 🔴 firing; ⬜ stances, melee |
+| 7 | **Same NPCs and staff for everyone** | Two clerks, staff only scolding one player: breaks robberies and immersion | P1.4 | 🔴 |
+| 8 | **Text chat and session basics** | Every multiplayer mod has it; also the admin command line | P1.5 | 🟡 Agent A (took over from A-2): chat queue for commands in 0.0.79 |
+| 9 | **Robbery objects** (registers, safes, alarms, bags, staff) | GTA VI's core loop; the smash-and-grab part already works | P4.1–P4.6 | 🟡 cases, glass; ⬜ the rest |
 | 10 | **Evidence-based wanted level** (face/outfit/vehicle known, incident zones, witnesses) | GTA VI's police design; builds on the wanted sync we have | P5 | 🟡 stars sync; ⬜ evidence |
 | 11 | **Money and fences** (cash, bank, bags until fenced) | Gives robberies a point; must be one ledger | P4.9 | ⬜ |
 | 12 | **Friends, presence, invites** | Finding your friends once the server list works | P2.9 | ⬜ |

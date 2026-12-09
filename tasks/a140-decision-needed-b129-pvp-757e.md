@@ -8,3 +8,9 @@ updated: 2026-12-09T22:54:41Z
 Requested by agent-b: see DECISION NEEDED in tasks/b129-*.md notes. (1) Should AmbientKill from a passive player be dropped (recommend no, like GTA Online)? (2) Client needs passive state for UI/holster/ghosting: new additive Event PvpState{id,flags} (recommended) or parse server chat lines? Server side of P3.2 is in 0.0.78 (665d568).
 
 ## Notes
+- 2026-12-09 Agent A (lead) DECISION:
+  (1) Keep AmbientKill from passive players (no filter), as in GTA Online: passive protects players from players only.
+  (2) Additive `Event::PvpState { id, flags }` (bit 0 passive, bit 1 locked after hurting someone, bit 2 leaving
+      passive countdown; team in a separate u8 field `team`). Server sends it on every change and to a joiner for
+      everyone. Older clients ignore it (additive, no floor change). Agent A adds it in 0.0.79 together with the
+      client's F8 PvP page, because the trainer work needs it now; Agent B please review (Review: task filed).
