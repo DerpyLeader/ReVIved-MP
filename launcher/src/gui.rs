@@ -10,28 +10,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-// The palette (the Impurem theme).
-const PAGE: Color32 = Color32::from_rgb(0x0B, 0x0B, 0x0D);
-const CARD: Color32 = Color32::from_rgb(0x10, 0x10, 0x13);
-const FIELD: Color32 = Color32::from_rgb(0x0B, 0x0B, 0x0D);
-const MENU: Color32 = Color32::from_rgb(0x15, 0x16, 0x1A);
-const RAISED: Color32 = Color32::from_rgb(0x16, 0x17, 0x1B);
-const LINE: Color32 = Color32::from_rgb(0x26, 0x27, 0x2C);
-const EDGE: Color32 = Color32::from_rgb(0x3A, 0x3B, 0x43);
-const INK: Color32 = Color32::from_rgb(0xE4, 0xE5, 0xEA);
-const SILVER: Color32 = Color32::from_rgb(0xC3, 0xC5, 0xCE);
-const MUTED: Color32 = Color32::from_rgb(0x9C, 0x9E, 0xA8);
-const FAINT: Color32 = Color32::from_rgb(0x6B, 0x6D, 0x76);
-const ACCENT: Color32 = Color32::from_rgb(0x5E, 0x3A, 0x96);
-const ACCENT_TEXT: Color32 = Color32::from_rgb(0xB7, 0x9C, 0xF0);
-const FILL: Color32 = Color32::from_rgb(0x4B, 0x2A, 0x7B);
-const FILL_HOVER: Color32 = Color32::from_rgb(0x56, 0x32, 0x90);
-const SELECTION: Color32 = Color32::from_rgb(0x2A, 0x22, 0x38);
-const HOVER: Color32 = Color32::from_rgb(0x1E, 0x1F, 0x25);
-const NEON: Color32 = Color32::from_rgb(0xB5, 0x7B, 0xFF);
-const WARN: Color32 = Color32::from_rgb(0xFF, 0x80, 0x40);
-const BAD: Color32 = Color32::from_rgb(0xFF, 0x5C, 0x6C);
-const GOOD: Color32 = Color32::from_rgb(0x8F, 0xE3, 0xA8);
+// The palette: the chosen theme's colours (A139: Settings > Themes; `theme.rs`).
+macro_rules! palette {
+    ($($name:ident: $field:ident),* $(,)?) => {
+        $(
+            #[allow(non_snake_case)]
+            #[inline]
+            fn $name() -> Color32 {
+                let [r, g, b] = revived_launcher::theme::current().$field;
+                Color32::from_rgb(r, g, b)
+            }
+        )*
+    };
+}
+palette!(
+    PAGE: page, CARD: card, FIELD: field, MENU: menu, RAISED: raised, LINE: line, EDGE: edge, INK: ink, SILVER: silver,
+    MUTED: muted, FAINT: faint, ACCENT: accent, ACCENT_TEXT: accent_text, FILL: fill, FILL_HOVER: fill_hover,
+    SELECTION: selection, HOVER: hover, NEON: neon, WARN: warn, BAD: bad, GOOD: good,
+);
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/palm.png");
 const CONTROL_W: f32 = 430.0;
@@ -119,7 +115,15 @@ fn setup(ctx: &egui::Context) -> bool {
     fonts.families.insert(icons(), icon_list);
     ctx.set_fonts(fonts);
 
-    ctx.set_theme(egui::Theme::Dark);
+    apply_style(ctx);
+    glyphs
+}
+
+
+/// The widget colours of the chosen theme (again after every theme change).
+fn apply_style(ctx: &egui::Context) {
+    let light = revived_launcher::theme::current().light;
+    ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
     ctx.all_styles_mut(|s| {
         use egui::TextStyle::*;
         s.text_styles.insert(Heading, FontId::new(30.0, semibold()));
@@ -132,58 +136,64 @@ fn setup(ctx: &egui::Context) -> bool {
         s.spacing.interact_size.y = 34.0;
         s.spacing.combo_height = 320.0;
         let v = &mut s.visuals;
-        v.dark_mode = true;
-        v.panel_fill = PAGE;
-        v.window_fill = MENU;
-        v.window_stroke = Stroke::new(1.0, EDGE);
-        v.extreme_bg_color = FIELD;
-        v.text_edit_bg_color = Some(FIELD);
-        v.faint_bg_color = CARD;
-        v.hyperlink_color = ACCENT_TEXT;
-        v.warn_fg_color = WARN;
-        v.error_fg_color = BAD;
-        v.selection.bg_fill = ACCENT;
-        v.selection.stroke = Stroke::new(1.0, INK);
+        v.dark_mode = !light;
+        v.panel_fill = PAGE();
+        v.window_fill = MENU();
+        v.window_stroke = Stroke::new(1.0, EDGE());
+        v.extreme_bg_color = FIELD();
+        v.text_edit_bg_color = Some(FIELD());
+        v.faint_bg_color = CARD();
+        v.hyperlink_color = ACCENT_TEXT();
+        v.warn_fg_color = WARN();
+        v.error_fg_color = BAD();
+        v.selection.bg_fill = ACCENT();
+        v.selection.stroke = Stroke::new(1.0, INK());
         v.window_corner_radius = CornerRadius::same(6);
         v.menu_corner_radius = CornerRadius::same(4);
         v.slider_trailing_fill = true;
         let w = &mut v.widgets;
-        w.noninteractive.bg_fill = CARD;
-        w.noninteractive.weak_bg_fill = CARD;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-        w.noninteractive.fg_stroke = Stroke::new(1.0, SILVER);
+        w.noninteractive.bg_fill = CARD();
+        w.noninteractive.weak_bg_fill = CARD();
+        w.noninteractive.bg_stroke = Stroke::new(1.0, LINE());
+        w.noninteractive.fg_stroke = Stroke::new(1.0, SILVER());
         for (st, bg, stroke) in [
-            (&mut w.inactive, RAISED, EDGE),
-            (&mut w.hovered, HOVER, ACCENT),
-            (&mut w.active, SELECTION, NEON),
-            (&mut w.open, SELECTION, ACCENT),
+            (&mut w.inactive, RAISED(), EDGE()),
+            (&mut w.hovered, HOVER(), ACCENT()),
+            (&mut w.active, SELECTION(), NEON()),
+            (&mut w.open, SELECTION(), ACCENT()),
         ] {
             st.weak_bg_fill = bg;
             // Checkbox boxes and slider rails: a step above the card so they show.
-            st.bg_fill = LINE;
+            st.bg_fill = LINE();
             st.bg_stroke = Stroke::new(1.0, stroke);
-            st.fg_stroke = Stroke::new(1.5, INK);
+            st.fg_stroke = Stroke::new(1.5, INK());
             st.corner_radius = CornerRadius::same(4);
             st.expansion = 0.0;
         }
     });
-    glyphs
 }
+
+#[path = "gui3.rs"]
+mod gui3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    Servers,
     Play,
     Host,
     Saves,
     Sessions,
     Larp,
+    Settings,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [Page::Play, Page::Host, Page::Saves, Page::Sessions, Page::Larp, Page::About];
+    const ALL: [Page; 8] = [Page::Servers, Page::Play, Page::Host, Page::Saves, Page::Sessions, Page::Larp, Page::Settings, Page::About];
     fn label(self) -> &'static str {
         match self {
+            Page::Servers => "Servers",
+            Page::Settings => "Settings",
             Page::Play => "Play",
             Page::Host => "Host",
             Page::Saves => "Saves",
@@ -195,6 +205,10 @@ impl Page {
     /// Segoe Fluent Icons / MDL2 glyph, and a fallback from egui's own fonts.
     fn glyph(self, has_icons: bool) -> &'static str {
         match (self, has_icons) {
+            (Page::Servers, true) => "\u{E968}",
+            (Page::Settings, true) => "\u{E790}",
+            (Page::Servers, false) => "☰",
+            (Page::Settings, false) => "◐",
             (Page::Play, true) => "\u{E768}",
             (Page::Host, true) => "\u{E774}",
             (Page::Saves, true) => "\u{E74E}",
@@ -256,6 +270,8 @@ struct App {
     sessions_at: Option<Instant>,
     /// The session whose details are open (by its start time).
     session_open: Option<i64>,
+    /// A139: the Servers page.
+    servers: gui3::ServersPage,
 }
 
 /// A game the launcher started and watches until it closes.
@@ -289,7 +305,9 @@ impl App {
             "sessions" => Page::Sessions,
             "larp" => Page::Larp,
             "about" => Page::About,
-            _ => Page::Play,
+            "play" => Page::Play,
+            "settings" => Page::Settings,
+            _ => Page::Servers,
         };
         let shot = std::env::var_os("REVIVED_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0));
         let mut app = App {
@@ -327,7 +345,12 @@ impl App {
             sessions_at: None,
             // Preview builds: REVIVED_LAUNCHER_OPEN=<start seconds> opens a session's details.
             session_open: std::env::var("REVIVED_LAUNCHER_OPEN").ok().and_then(|v| v.parse().ok()),
+            servers: gui3::ServersPage::default(),
         };
+        // A139: the saved theme (preview builds: REVIVED_LAUNCHER_THEME).
+        let theme = std::env::var("REVIVED_LAUNCHER_THEME").unwrap_or_else(|_| app.s.theme.clone());
+        revived_launcher::theme::set(&theme);
+        apply_style(ctx);
         app.reload_saves();
         if app.s.hosting.bind.is_empty() {
             if let Some((ip, _, Some(_))) = app.addresses.first() {
@@ -368,7 +391,7 @@ impl App {
             if let Some(server) = &mut self.server {
                 self.server_lines = host::tail(&server.log, 400);
                 if let Some(code) = server.exited() {
-                    self.server_note = Some((BAD, format!("The server stopped (exit code {code}). Its output is below.")));
+                    self.server_note = Some((BAD(), format!("The server stopped (exit code {code}). Its output is below.")));
                     self.server = None;
                     self.split_server = false;
                 }
@@ -389,7 +412,8 @@ impl App {
         // Preview builds: a screenshot after the window settled, then close.
         if let Some((path, frames)) = &mut self.shot {
             *frames += 1;
-            if *frames == 12 {
+            let at = std::env::var("REVIVED_LAUNCHER_SHOT_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(12u32);
+            if *frames == at {
                 let path = path.clone();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                     let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
@@ -398,7 +422,7 @@ impl App {
                     }
                 })));
             }
-            if *frames == 30 {
+            if *frames == at + 18 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ctx.request_repaint();
@@ -436,9 +460,17 @@ impl eframe::App for App {
             .exact_size(236.0)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::NONE.fill(PAGE).inner_margin(Margin { left: 16, right: 16, top: 24, bottom: 16 }))
+            .frame(egui::Frame::NONE.fill(PAGE()).inner_margin(Margin { left: 16, right: 16, top: 24, bottom: 16 }))
             .show(ui, |ui| self.rail(ui));
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(PAGE)).show(ui, |ui| match self.page {
+        self.servers_tick(&ctx);
+        egui::Panel::top("topbar")
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(egui::Frame::NONE.fill(PAGE()).inner_margin(Margin { left: 44, right: 40, top: 12, bottom: 10 }))
+            .show(ui, |ui| self.top_bar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(PAGE())).show(ui, |ui| match self.page {
+            Page::Servers => self.servers_page(ui),
+            Page::Settings => self.settings_page(ui),
             Page::Play => self.play(ui),
             Page::Host => self.host_page(ui),
             Page::Saves => self.saves_page(ui),
@@ -460,23 +492,23 @@ fn strong(s: impl Into<String>, size: f32, color: Color32) -> RichText {
 
 fn title(ui: &mut Ui, s: &str) {
     ui.add_space(4.0);
-    ui.label(strong(s, 32.0, INK));
+    ui.label(strong(s, 32.0, INK()));
     ui.add_space(6.0);
 }
 
 fn section(ui: &mut Ui, head: &str, desc: &str) {
     ui.add_space(16.0);
-    ui.label(strong(head, 19.0, INK));
+    ui.label(strong(head, 19.0, INK()));
     if !desc.is_empty() {
-        ui.label(text(desc, 14.0, MUTED));
+        ui.label(text(desc, 14.0, MUTED()));
     }
     ui.add_space(6.0);
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, LINE))
+        .fill(CARD())
+        .stroke(Stroke::new(1.0, LINE()))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(24, 18))
         .show(ui, |ui| {
@@ -493,9 +525,9 @@ fn row(ui: &mut Ui, label: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(w - cw - 16.0, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(w - cw - 16.0);
-            ui.label(strong(label, 15.5, INK));
+            ui.label(strong(label, 15.5, INK()));
             if !hint.is_empty() {
-                ui.label(text(hint, 13.5, MUTED));
+                ui.label(text(hint, 13.5, MUTED()));
             }
         });
         ui.allocate_ui_with_layout(egui::vec2(cw, 36.0), Layout::left_to_right(Align::Center), |ui| {
@@ -511,13 +543,13 @@ fn field(ui: &mut Ui, value: &mut String, width: f32, hint: &str, password: bool
         egui::TextEdit::singleline(value)
             .desired_width(width)
             .margin(Margin::symmetric(10, 8))
-            .hint_text(text(hint, 14.5, FAINT))
+            .hint_text(text(hint, 14.5, FAINT()))
             .password(password),
     )
 }
 
 fn button(ui: &mut Ui, label: &str) -> egui::Response {
-    ui.add(egui::Button::new(text(label, 14.5, INK)).min_size(egui::vec2(0.0, 34.0)))
+    ui.add(egui::Button::new(text(label, 14.5, INK())).min_size(egui::vec2(0.0, 34.0)))
 }
 
 /// The selected/unselected pill pair (segmented choice).
@@ -526,11 +558,11 @@ fn segment(ui: &mut Ui, on: bool, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley_w.max(150.0), 40.0), Sense::click());
     let p = ui.painter();
     let (fill, stroke, color) = if on {
-        (SELECTION, ACCENT_TEXT, INK)
+        (SELECTION(), ACCENT_TEXT(), INK())
     } else if resp.hovered() {
-        (HOVER, ACCENT, SILVER)
+        (HOVER(), ACCENT(), SILVER())
     } else {
-        (RAISED, EDGE, SILVER)
+        (RAISED(), EDGE(), SILVER())
     };
     p.rect_filled(rect, CornerRadius::same(4), fill);
     p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, stroke), StrokeKind::Inside);
@@ -540,7 +572,7 @@ fn segment(ui: &mut Ui, on: bool, label: &str) -> egui::Response {
 
 fn status_line(ui: &mut Ui, color: Color32, s: &str) {
     ui.horizontal_wrapped(|ui| {
-        let mark = if color == GOOD { "✓" } else if color == BAD { "✕" } else { "!" };
+        let mark = if color == GOOD() { "✓" } else if color == BAD() { "✕" } else { "!" };
         ui.label(text(mark, 15.0, color));
         ui.label(text(s, 14.5, color));
     });
@@ -578,11 +610,11 @@ fn open_url(url: &str) {
 
 /// A link in the accent colour, underlined on hover; shows the address as a tooltip.
 fn link(ui: &mut Ui, label: &str, url: &str) {
-    let resp = ui.add(egui::Label::new(text(label, 15.0, ACCENT_TEXT)).sense(Sense::click()));
+    let resp = ui.add(egui::Label::new(text(label, 15.0, ACCENT_TEXT())).sense(Sense::click()));
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
     if resp.hovered() {
         let r = resp.rect;
-        ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, ACCENT_TEXT));
+        ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, ACCENT_TEXT()));
     }
     if resp.clicked() {
         open_url(url);
@@ -610,17 +642,17 @@ impl App {
             // "ReVIved" with the VI in neon, a neon line under it (the wordmark).
             let mut job = LayoutJob::default();
             let f = |c| TextFormat { font_id: FontId::new(30.0, bold()), color: c, ..Default::default() };
-            job.append("Re", 0.0, f(INK));
-            job.append("VI", 0.0, f(NEON));
-            job.append("ved", 0.0, f(INK));
+            job.append("Re", 0.0, f(INK()));
+            job.append("VI", 0.0, f(NEON()));
+            job.append("ved", 0.0, f(INK()));
             let galley = ui.painter().layout_job(job);
             let (rect, _) = ui.allocate_exact_size(galley.size() + egui::vec2(0.0, 10.0), Sense::hover());
             let p = ui.painter();
-            p.galley(rect.left_top(), galley.clone(), INK);
+            p.galley(rect.left_top(), galley.clone(), INK());
             let y = rect.top() + galley.size().y + 4.0;
             let line = egui::Rect::from_min_max(egui::pos2(rect.left() + 2.0, y), egui::pos2(rect.right() - 2.0, y + 3.0));
-            p.rect_filled(line.expand(2.0), CornerRadius::same(3), NEON.gamma_multiply(0.18));
-            p.rect_filled(line, CornerRadius::same(2), NEON);
+            p.rect_filled(line.expand(2.0), CornerRadius::same(3), NEON().gamma_multiply(0.18));
+            p.rect_filled(line, CornerRadius::same(2), NEON());
         });
         ui.add_space(26.0);
         for page in Page::ALL {
@@ -628,25 +660,25 @@ impl App {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), Sense::click());
             let p = ui.painter();
             if on {
-                p.rect_filled(rect, CornerRadius::same(6), SELECTION);
+                p.rect_filled(rect, CornerRadius::same(6), SELECTION());
                 let bar = egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 7.0), egui::vec2(3.0, rect.height() - 14.0));
-                p.rect_filled(bar, CornerRadius::same(2), NEON);
+                p.rect_filled(bar, CornerRadius::same(2), NEON());
             } else if resp.hovered() {
-                p.rect_filled(rect, CornerRadius::same(6), HOVER);
+                p.rect_filled(rect, CornerRadius::same(6), HOVER());
             }
             p.text(
                 rect.left_center() + egui::vec2(22.0, 0.0),
                 Align2::LEFT_CENTER,
                 page.glyph(self.has_icons),
                 FontId::new(17.0, icons()),
-                if on { NEON } else { MUTED },
+                if on { NEON() } else { MUTED() },
             );
             p.text(
                 rect.left_center() + egui::vec2(56.0, 0.0),
                 Align2::LEFT_CENTER,
                 page.label(),
                 FontId::new(16.5, if on { semibold() } else { FontFamily::Proportional }),
-                if on { INK } else { SILVER },
+                if on { INK() } else { SILVER() },
             );
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.page = page;
@@ -662,7 +694,7 @@ impl App {
                 .filter(|v| !v.is_empty())
                 .map(|v| format!(" · ReVIved {v}"))
                 .unwrap_or_default();
-            ui.label(text(format!("v{}{mod_version}", revived_launcher::VERSION), 13.0, FAINT));
+            ui.label(text(format!("v{}{mod_version}", revived_launcher::VERSION), 13.0, FAINT()));
         });
     }
 
@@ -694,9 +726,9 @@ impl App {
         egui::Panel::bottom("launch")
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(PAGE).inner_margin(Margin { left: 44, right: 40, top: 10, bottom: 20 }))
+            .frame(egui::Frame::NONE.fill(PAGE()).inner_margin(Margin { left: 44, right: 40, top: 10, bottom: 20 }))
             .show(ui, |ui| self.launch_bar(ui, &req, &planned));
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(PAGE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(PAGE())).show(ui, |ui| {
             self.page_frame(ui, |app, ui| app.play_body(ui));
         });
     }
@@ -711,7 +743,7 @@ impl App {
             row(ui, "Console profile", self.s.console.hint(), |ui| {
                 egui::ComboBox::from_id_salt("console")
                     .width(ui.available_width() - 8.0)
-                    .selected_text(text(self.s.console.label(), 15.0, INK))
+                    .selected_text(text(self.s.console.label(), 15.0, INK()))
                     .show_ui(ui, |ui| {
                         for c in [Console::SeriesS, Console::SeriesX] {
                             ui.selectable_value(&mut self.s.console, c, c.label());
@@ -733,7 +765,7 @@ impl App {
                 field(ui, &mut self.password, ui.available_width(), "none", true);
             });
             if !self.s.recent.is_empty() {
-                ui.label(strong("Recent servers", 15.5, INK));
+                ui.label(strong("Recent servers", 15.5, INK()));
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     for r in self.s.recent.clone() {
@@ -772,7 +804,7 @@ impl App {
                     let what = saves::newest_story(&self.current)
                         .map(|s| format!("Plays on with the game's own saves (newest: {}, {}).", s.label(), s.slot_name()))
                         .unwrap_or_else(|| "The game has no save yet: it starts a new one.".into());
-                    ui.label(text(what, 14.5, SILVER));
+                    ui.label(text(what, 14.5, SILVER()));
                 }
                 Some(chosen) => {
                     let chosen = chosen.clone();
@@ -789,7 +821,7 @@ impl App {
                         });
                     egui::ComboBox::from_id_salt("save")
                         .width(ui.available_width() - 8.0)
-                        .selected_text(text(label.unwrap_or_else(|| path_text(&chosen)), 15.0, INK))
+                        .selected_text(text(label.unwrap_or_else(|| path_text(&chosen)), 15.0, INK()))
                         .show_ui(ui, |ui| {
                             for x in &self.slots {
                                 ui.selectable_value(&mut self.s.save, Some(x.dir.clone()), format!("Slot · {} — {}", x.name, x.title()));
@@ -800,7 +832,7 @@ impl App {
                                 }
                             }
                         });
-                    ui.label(text("Your current save is moved to Larp\\save-backups first, never deleted.", 13.5, MUTED));
+                    ui.label(text("Your current save is moved to Larp\\save-backups first, never deleted.", 13.5, MUTED()));
                 }
             }
         });
@@ -808,8 +840,8 @@ impl App {
         self.split_section(ui);
 
         section(ui, "Advanced", "");
-        egui::CollapsingHeader::new(text("Extra ReVIved settings", 15.0, SILVER)).show(ui, |ui| {
-            ui.label(text("One REVIVED_NAME=value per line, for tests the agents ask for. Leave empty to play.", 13.5, MUTED));
+        egui::CollapsingHeader::new(text("Extra ReVIved settings", 15.0, SILVER())).show(ui, |ui| {
+            ui.label(text("One REVIVED_NAME=value per line, for tests the agents ask for. Leave empty to play.", 13.5, MUTED()));
             ui.add(
                 egui::TextEdit::multiline(&mut self.s.extra)
                     .font(egui::TextStyle::Monospace)
@@ -826,17 +858,17 @@ impl App {
         match planned {
             Ok((_, warns)) => {
                 if self.notes.is_empty() {
-                    status_line(ui, GOOD, "Ready to launch.");
+                    status_line(ui, GOOD(), "Ready to launch.");
                 }
                 for w in warns {
-                    status_line(ui, WARN, &w.text);
+                    status_line(ui, WARN(), &w.text);
                 }
             }
             Err(problems) => {
                 let first = problems.iter().find(|p| p.blocks).map(|p| p.text.clone()).unwrap_or_default();
                 let more = problems.iter().filter(|p| p.blocks).count().saturating_sub(1);
                 let s = if more > 0 { format!("{first}  (+{more} more)") } else { first };
-                status_line(ui, WARN, &s);
+                status_line(ui, WARN(), &s);
             }
         }
         for (c, n) in &self.notes {
@@ -846,7 +878,7 @@ impl App {
         let split = self.s.split.on;
         let split_problem = if split { self.s.split.problem(&self.s.name) } else { None };
         if let Some(p) = &split_problem {
-            status_line(ui, WARN, p);
+            status_line(ui, WARN(), p);
         }
         let ready = ready && split_problem.is_none() && self.live.is_none();
         let steps = match planned {
@@ -882,15 +914,15 @@ impl App {
             ui.add_space(12.0);
             // The box takes what is left, and its text wraps.
             egui::Frame::NONE
-                .fill(FIELD)
-                .stroke(Stroke::new(1.0, EDGE))
+                .fill(FIELD())
+                .stroke(Stroke::new(1.0, EDGE()))
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.set_width(ui.available_width());
                         ui.set_min_height(64.0);
-                        ui.add(egui::Label::new(RichText::new(steps).family(FontFamily::Monospace).size(13.5).color(SILVER)).wrap());
+                        ui.add(egui::Label::new(RichText::new(steps).family(FontFamily::Monospace).size(13.5).color(SILVER())).wrap());
                     });
                 });
         });
@@ -934,7 +966,7 @@ impl App {
                     let c = if n == 1 { &mut self.s.split.control1 } else { &mut self.s.split.control2 };
                     egui::ComboBox::from_id_salt(("control", n))
                         .width(ui.available_width() - 8.0)
-                        .selected_text(text(c.label(), 15.0, INK))
+                        .selected_text(text(c.label(), 15.0, INK()))
                         .show_ui(ui, |ui| {
                             for k in split::Control::ALL {
                                 ui.selectable_value(c, k, k.label());
@@ -956,7 +988,7 @@ impl App {
                 "Xbox-style (XInput) controllers only. A PlayStation controller works through Steam Input or DS4Windows.",
                 "Game 2 plays on a fresh copy of your current save and settings (Larp\\data-p2), made at each launch. It starts once game 1 is in the world.",
             ] {
-                ui.label(text(format!("•  {line}"), 13.5, MUTED));
+                ui.label(text(format!("•  {line}"), 13.5, MUTED()));
             }
             if let Some(Live::Split(run)) = &mut self.live {
                 ui.add_space(8.0);
@@ -986,7 +1018,7 @@ impl App {
     fn launch_join(&mut self, req: &join::JoinRequest, plan: &join::Plan) {
         let dir = match self.new_session("join", &plan.host, plan.port, vec![req.name.trim().to_string()]) {
             Ok(d) => d,
-            Err(e) => return self.notes.push((BAD, format!("Couldn't make the session folder: {e}"))),
+            Err(e) => return self.notes.push((BAD(), format!("Couldn't make the session folder: {e}"))),
         };
         let mut plan = plan.clone();
         for (k, v) in plan.env.iter_mut() {
@@ -1000,13 +1032,13 @@ impl App {
             Ok(notes) => {
                 self.s.remember(&plan.host, plan.port);
                 for n in notes {
-                    self.notes.push((GOOD, n));
+                    self.notes.push((GOOD(), n));
                 }
                 self.live = Some(Live::Join { dir, seen: false, since: Instant::now() });
             }
             Err(e) => {
                 let _ = sessions::delete(&dir);
-                self.notes.push((BAD, format!("Couldn't start: {e}")));
+                self.notes.push((BAD(), format!("Couldn't start: {e}")));
             }
         }
     }
@@ -1015,7 +1047,7 @@ impl App {
     fn launch_split(&mut self, req: &join::JoinRequest, plan: &join::Plan) {
         if self.s.split.local_server && self.server.is_none() {
             let Some(exe) = self.server_exe.clone() else {
-                return self.notes.push((BAD, "No server\\revived-server.exe beside the launcher: can't start a local server.".into()));
+                return self.notes.push((BAD(), "No server\\revived-server.exe beside the launcher: can't start a local server.".into()));
             };
             let mut hs = self.s.hosting.clone();
             hs.bind = "127.0.0.1".into();
@@ -1025,26 +1057,26 @@ impl App {
                     self.server = Some(srv);
                     self.server_bind = "127.0.0.1".into();
                     self.split_server = true;
-                    self.server_note = Some((GOOD, format!("Running on 127.0.0.1:{} for split screen (only this PC can join).", hs.port)));
-                    self.notes.push((GOOD, format!("Started a server on 127.0.0.1:{}", hs.port)));
+                    self.server_note = Some((GOOD(), format!("Running on 127.0.0.1:{} for split screen (only this PC can join).", hs.port)));
+                    self.notes.push((GOOD(), format!("Started a server on 127.0.0.1:{}", hs.port)));
                 }
-                Err(e) => return self.notes.push((BAD, format!("Couldn't start the server: {e}"))),
+                Err(e) => return self.notes.push((BAD(), format!("Couldn't start the server: {e}"))),
             }
         }
         let notes = match join::prepare(req, plan, &config::cache()) {
             Ok(n) => n,
-            Err(e) => return self.notes.push((BAD, format!("Couldn't start: {e}"))),
+            Err(e) => return self.notes.push((BAD(), format!("Couldn't start: {e}"))),
         };
         let names = vec![req.name.trim().to_string(), self.s.split.name2_or(&req.name)];
         let dir = match self.new_session("split", &plan.host, plan.port, names) {
             Ok(d) => d,
-            Err(e) => return self.notes.push((BAD, format!("Couldn't make the session folder: {e}"))),
+            Err(e) => return self.notes.push((BAD(), format!("Couldn't make the session folder: {e}"))),
         };
         let games = split::games(&req.larp_root, self.s.console, &plan.env, &req.name, &self.s.split, &dir);
         match split::Running::start(&req.larp_root, &dir, games) {
             Ok(run) => {
                 for n in notes {
-                    self.notes.push((GOOD, n));
+                    self.notes.push((GOOD(), n));
                 }
                 if !self.s.split.local_server {
                     self.s.remember(&plan.host, plan.port);
@@ -1053,7 +1085,7 @@ impl App {
             }
             Err(e) => {
                 let _ = sessions::delete(&dir);
-                self.notes.push((BAD, format!("Couldn't start game 1: {e}")));
+                self.notes.push((BAD(), format!("Couldn't start game 1: {e}")));
             }
         }
     }
@@ -1063,14 +1095,14 @@ impl App {
         self.notes.clear();
         let Some(root) = self.s.larp_root.clone() else { return };
         if larp::is_running() {
-            return self.notes.push((WARN, "larp is already running: close it first.".into()));
+            return self.notes.push((WARN(), "larp is already running: close it first.".into()));
         }
         match larp::start_plain(&root, self.s.console) {
             Ok(child) => {
-                self.notes.push((GOOD, format!("Started larp with no mods ({}). Its log: Larp\\logs\\play.log", self.s.console.label())));
+                self.notes.push((GOOD(), format!("Started larp with no mods ({}). Its log: Larp\\logs\\play.log", self.s.console.label())));
                 self.live = Some(Live::Plain(child));
             }
-            Err(e) => self.notes.push((BAD, format!("Couldn't start larp: {e}"))),
+            Err(e) => self.notes.push((BAD(), format!("Couldn't start larp: {e}"))),
         }
     }
 
@@ -1090,7 +1122,7 @@ impl App {
                 let before = run.notes.len();
                 let done = run.poll();
                 for n in run.notes[before..].to_vec() {
-                    self.notes.push((GOOD, n));
+                    self.notes.push((GOOD(), n));
                 }
                 if done {
                     ended = Some(Some(run.session.clone()));
@@ -1111,17 +1143,17 @@ impl App {
                     srv.stop();
                 }
                 self.split_server = false;
-                self.server_note = Some((MUTED, "Split screen's server stopped with its games.".into()));
+                self.server_note = Some((MUTED(), "Split screen's server stopped with its games.".into()));
             }
             if let Some(dir) = dir {
                 if let Some(mut m) = sessions::read_meta(&dir) {
                     m.ended = Some(chrono::Utc::now().timestamp());
                     let _ = sessions::write_meta(&dir, &m);
                 }
-                self.notes.push((MUTED, "The game closed. Its stats are on the Sessions page.".into()));
+                self.notes.push((MUTED(), "The game closed. Its stats are on the Sessions page.".into()));
                 self.sessions_at = None;
             } else {
-                self.notes.push((MUTED, "larp closed.".into()));
+                self.notes.push((MUTED(), "larp closed.".into()));
             }
         }
     }
@@ -1143,12 +1175,12 @@ impl App {
         ui.label(text(
             "Every game you launch from here, newest first: how long it lasted, who was there, your ping, and what went out of sync. Read from the ReVIved logs, so a session still running shows what it has so far.",
             14.5,
-            MUTED,
+            MUTED(),
         ));
         ui.add_space(6.0);
         if self.sessions.is_empty() {
             card(ui, |ui| {
-                ui.label(text("No sessions yet. Press LAUNCH on Play; when the game closes its stats show up here.", 14.5, MUTED));
+                ui.label(text("No sessions yet. Press LAUNCH on Play; when the game closes its stats show up here.", 14.5, MUTED()));
             });
             return;
         }
@@ -1159,8 +1191,8 @@ impl App {
             let live = matches!(&self.live, Some(Live::Join { dir, .. }) if Some(dir) == sess.dir.as_ref())
                 || matches!(&self.live, Some(Live::Split(r)) if Some(&r.session) == sess.dir.as_ref());
             egui::Frame::NONE
-                .fill(if open { CARD } else { RAISED })
-                .stroke(Stroke::new(1.0, if open { ACCENT } else { LINE }))
+                .fill(if open { CARD() } else { RAISED() })
+                .stroke(Stroke::new(1.0, if open { ACCENT() } else { LINE() }))
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::symmetric(18, 12))
                 .show(ui, |ui| {
@@ -1173,11 +1205,11 @@ impl App {
                                 _ => "",
                             };
                             let state = if live { "  · running now" } else { "" };
-                            ui.label(strong(format!("{when_text}{mode}{state}"), 15.5, if live { NEON } else { INK }));
-                            ui.label(text(session_line(sess), 13.5, MUTED));
+                            ui.label(strong(format!("{when_text}{mode}{state}"), 15.5, if live { NEON() } else { INK() }));
+                            ui.label(text(session_line(sess), 13.5, MUTED()));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let r = ui.add(egui::Button::new(text(if open { "Hide" } else { "Details" }, 14.0, INK)).min_size(egui::vec2(84.0, 32.0)));
+                            let r = ui.add(egui::Button::new(text(if open { "Hide" } else { "Details" }, 14.0, INK())).min_size(egui::vec2(84.0, 32.0)));
                             if r.clicked() {
                                 self.session_open = if open { None } else { Some(sess.started()) };
                             }
@@ -1193,16 +1225,16 @@ impl App {
                         ui.add_space(8.0);
                         for (i, g) in sess.games.iter().enumerate() {
                             if sess.games.len() > 1 {
-                                ui.label(strong(format!("Game {} · {}", i + 1, g.name.clone().unwrap_or_default()), 15.0, ACCENT_TEXT));
+                                ui.label(strong(format!("Game {} · {}", i + 1, g.name.clone().unwrap_or_default()), 15.0, ACCENT_TEXT()));
                             }
                             game_details(ui, g);
                             ui.add_space(6.0);
                         }
                         if sess.games.is_empty() {
-                            ui.label(text("No ReVIved log for this session (the game may not have loaded the mod).", 14.0, WARN));
+                            ui.label(text("No ReVIved log for this session (the game may not have loaded the mod).", 14.0, WARN()));
                         }
                         if let Some(n) = &sess.note {
-                            ui.label(text(n, 13.0, FAINT));
+                            ui.label(text(n, 13.0, FAINT()));
                         }
                         if let Some(d) = &sess.dir {
                             if button(ui, "Open the session's folder").on_hover_text("Its logs, to send to the agents").clicked() {
@@ -1216,7 +1248,7 @@ impl App {
         if let Some(d) = delete {
             self.confirm = None;
             if let Err(e) = sessions::delete(&d) {
-                self.notes.push((BAD, format!("Couldn't delete it: {e}")));
+                self.notes.push((BAD(), format!("Couldn't delete it: {e}")));
             }
             self.sessions_at = None;
         }
@@ -1232,14 +1264,14 @@ impl App {
         ui.label(text(
             "Run the session server on this PC, then join it from Play like everyone else. Everyone needs the same ReVIved build.",
             14.5,
-            MUTED,
+            MUTED(),
         ));
         ui.horizontal_wrapped(|ui| {
-            ui.label(text("No shared VPN yet? Everyone installs the same one:", 14.5, MUTED));
+            ui.label(text("No shared VPN yet? Everyone installs the same one:", 14.5, MUTED()));
             link(ui, "Radmin VPN", RADMIN_URL);
-            ui.label(text("or", 14.5, MUTED));
+            ui.label(text("or", 14.5, MUTED()));
             link(ui, "Hamachi", HAMACHI_URL);
-            ui.label(text("(more on the About page).", 14.5, MUTED));
+            ui.label(text("(more on the About page).", 14.5, MUTED()));
         });
         let running = self.server.is_some();
         section(ui, "Session", "Written to server\\revived-server.toml beside revived-server.exe when you start.");
@@ -1254,7 +1286,7 @@ impl App {
                         .unwrap_or_else(|| if self.s.hosting.bind.is_empty() { "Choose an address".into() } else { self.s.hosting.bind.clone() });
                     egui::ComboBox::from_id_salt("bind")
                         .width(ui.available_width() - 8.0)
-                        .selected_text(text(label, 15.0, INK))
+                        .selected_text(text(label, 15.0, INK()))
                         .show_ui(ui, |ui| {
                             for (ip, name, vpn) in &self.addresses {
                                 let l = format!("{ip}  ·  {}", vpn.map(str::to_string).unwrap_or_else(|| name.clone()));
@@ -1283,11 +1315,12 @@ impl App {
                     "World sync",
                     "One player's game (the first to join) supplies the traffic and pedestrians everyone sees. A wanted player supplies their area while it lasts.",
                     |ui| {
-                        ui.checkbox(&mut self.s.hosting.world_sync, text("Share traffic and pedestrians", 15.0, INK));
+                        ui.checkbox(&mut self.s.hosting.world_sync, text("Share traffic and pedestrians", 15.0, INK()));
                     },
                 );
             });
         });
+        self.host_listing(ui, running);
         ui.add_space(14.0);
         let problems = host::check(&self.s.hosting, self.server_exe.as_deref());
         ui.horizontal(|ui| {
@@ -1297,7 +1330,7 @@ impl App {
                         s.stop();
                     }
                     self.split_server = false;
-                    self.server_note = Some((MUTED, "Server stopped.".into()));
+                    self.server_note = Some((MUTED(), "Server stopped.".into()));
                 }
                 ui.add_space(12.0);
                 if button(ui, "Join it from Play").clicked() {
@@ -1313,7 +1346,7 @@ impl App {
                             self.server_bind = self.s.hosting.bind.clone();
                             self.split_server = false;
                             self.server_note = Some((
-                                GOOD,
+                                GOOD(),
                                 format!(
                                     "Running. Tell the others: host {}, port {}{}. Windows may ask to let revived-server.exe through the firewall: allow it on Private networks.",
                                     self.s.hosting.bind,
@@ -1324,7 +1357,7 @@ impl App {
                             self.server_lines.clear();
                             self.server = Some(s);
                         }
-                        Err(e) => self.server_note = Some((BAD, format!("Couldn't start the server: {e}"))),
+                        Err(e) => self.server_note = Some((BAD(), format!("Couldn't start the server: {e}"))),
                     }
                 }
             }
@@ -1332,7 +1365,7 @@ impl App {
         ui.add_space(6.0);
         if !running {
             for p in &problems {
-                status_line(ui, WARN, p);
+                status_line(ui, WARN(), p);
             }
         }
         if let Some((c, n)) = &self.server_note {
@@ -1341,15 +1374,15 @@ impl App {
         if running || !self.server_lines.is_empty() {
             section(ui, "Server output", "");
             egui::Frame::NONE
-                .fill(FIELD)
-                .stroke(Stroke::new(1.0, EDGE))
+                .fill(FIELD())
+                .stroke(Stroke::new(1.0, EDGE()))
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::vertical().max_height(260.0).stick_to_bottom(true).show(ui, |ui| {
                         for l in &self.server_lines {
-                            ui.label(RichText::new(l).family(FontFamily::Monospace).size(12.5).color(SILVER));
+                            ui.label(RichText::new(l).family(FontFamily::Monospace).size(12.5).color(SILVER()));
                         }
                     });
                 });
@@ -1366,7 +1399,7 @@ impl App {
         ui.label(text(
             "The game keeps its own save slots (what its Load menu shows). Here you can back them all up, keep copies under names you choose, send them to a friend, or start from someone else's. Close larp first: the game writes its saves while it runs.",
             14.5,
-            MUTED,
+            MUTED(),
         ));
         for (c, n) in &self.save_notes {
             status_line(ui, *c, n);
@@ -1378,27 +1411,27 @@ impl App {
         section(ui, "In-game saves right now", "The save slots inside the game, as its Load menu lists them. LAUNCH plays with these unless you pick another save on Play.");
         card(ui, |ui| {
             if !has_current {
-                ui.label(text("No save yet (or the Larp folder isn't set). The game makes one when you play.", 14.5, MUTED));
+                ui.label(text("No save yet (or the Larp folder isn't set). The game makes one when you play.", 14.5, MUTED()));
             }
             for s in saves::story(&self.current) {
                 slot_row(ui, s);
             }
             let rest: Vec<String> = self.current.iter().filter(|s| !s.is_story()).map(|s| s.slot_name()).collect();
             if !rest.is_empty() {
-                ui.label(text(format!("Also part of this save: {} (not slots you load; they always come along).", rest.join(", ")), 13.0, FAINT));
+                ui.label(text(format!("Also part of this save: {} (not slots you load; they always come along).", rest.join(", ")), 13.0, FAINT()));
             }
             ui.add_space(10.0);
-            ui.label(text("Every button below works on all of these at once, as one save.", 13.5, MUTED));
+            ui.label(text("Every button below works on all of these at once, as one save.", 13.5, MUTED()));
             ui.add_space(4.0);
             action(ui, "Copies them into Larp\\save-backups. Get them back with Restore under Backups below.", |ui| {
-                if ui.add_enabled(has_current, egui::Button::new(text("Back up now", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
+                if ui.add_enabled(has_current, egui::Button::new(text("Back up now", 14.5, INK())).min_size(egui::vec2(150.0, 34.0))).clicked() {
                     self.act(|app, root| saves::backup_now(root, &join::stamp()).map(|d| {
-                        app.save_notes.push((GOOD, format!("Backed up to {}", d.display())));
+                        app.save_notes.push((GOOD(), format!("Backed up to {}", d.display())));
                     }));
                 }
             });
             action(ui, "Packs them into one .zip file to send a friend. They add it on their Saves page with \"Add save zip…\".", |ui| {
-                if ui.add_enabled(has_current, egui::Button::new(text("Export as zip…", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
+                if ui.add_enabled(has_current, egui::Button::new(text("Export as zip…", 14.5, INK())).min_size(egui::vec2(150.0, 34.0))).clicked() {
                     if let Some(r) = &root {
                         let title = saves::newest_story(&self.current).map(|s| s.label()).unwrap_or_else(|| "save".into());
                         self.export(&saves::larp_saves(r).join(saves::USER), &title);
@@ -1407,34 +1440,34 @@ impl App {
             });
             if let Some(r) = &root {
                 action(ui, "Shows the game's save files in Explorer.", |ui| {
-                    if ui.add(egui::Button::new(text("Open saves folder", 14.5, INK)).min_size(egui::vec2(150.0, 34.0))).clicked() {
+                    if ui.add(egui::Button::new(text("Open saves folder", 14.5, INK())).min_size(egui::vec2(150.0, 34.0))).clicked() {
                         open_folder(&saves::larp_saves(r));
                     }
                 });
             }
             ui.add_space(10.0);
-            ui.label(strong("Keep a copy as a ReVIved slot", 15.0, INK));
+            ui.label(strong("Keep a copy as a ReVIved slot", 15.0, INK()));
             ui.label(text(
                 "Copies all the in-game saves above under a name you choose (say, before a mission), so you can come back to exactly this point later. The copies are listed under ReVIved save slots.",
                 13.5,
-                MUTED,
+                MUTED(),
             ));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 field(ui, &mut self.slot_name, 260.0, "Name, e.g. Boat free roam", false);
                 let ok = has_current && !self.slot_name.trim().is_empty();
-                if ui.add_enabled(ok, egui::Button::new(text("Save to slot", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+                if ui.add_enabled(ok, egui::Button::new(text("Save to slot", 14.5, INK())).min_size(egui::vec2(0.0, 34.0))).clicked() {
                     let name = self.slot_name.clone();
                     let replace = self.confirm.as_deref() == Some(Path::new(&name));
                     self.act(|app, root| match saves::store_slot(root, &config::slots_dir(), &name, replace) {
                         Ok(d) => {
-                            app.save_notes.push((GOOD, format!("Saved as slot \"{}\"", d.file_name().unwrap_or_default().to_string_lossy())));
+                            app.save_notes.push((GOOD(), format!("Saved as slot \"{}\"", d.file_name().unwrap_or_default().to_string_lossy())));
                             app.slot_name.clear();
                             app.confirm = None;
                             Ok(())
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                            app.save_notes.push((WARN, format!("{e}. Click Save to slot again to replace it.")));
+                            app.save_notes.push((WARN(), format!("{e}. Click Save to slot again to replace it.")));
                             app.confirm = Some(PathBuf::from(&name));
                             Ok(())
                         }
@@ -1449,20 +1482,20 @@ impl App {
         let slots = self.slots.clone();
         card(ui, |ui| {
             if slots.is_empty() {
-                ui.label(text("None yet. Use \"Keep a copy as a ReVIved slot\" above.", 14.5, MUTED));
+                ui.label(text("None yet. Use \"Keep a copy as a ReVIved slot\" above.", 14.5, MUTED()));
             }
             for x in &slots {
                 let next = self.s.save.as_ref() == Some(&x.dir);
                 stored_row(ui, next, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(strong(&x.name, 15.5, INK));
-                        ui.label(text(format!("Latest: {} · kept {}", x.title(), when(x.modified)), 13.0, MUTED));
+                        ui.label(strong(&x.name, 15.5, INK()));
+                        ui.label(text(format!("Latest: {} · kept {}", x.title(), when(x.modified)), 13.0, MUTED()));
                     });
                 }, |ui| {
                     if self.delete_button(ui, &x.dir) {
                         let dir = x.dir.clone();
                         self.act_any(|app| saves::delete_stored(&config::slots_dir(), &dir).map(|_| {
-                            app.save_notes.push((MUTED, "Slot deleted.".into()));
+                            app.save_notes.push((MUTED(), "Slot deleted.".into()));
                         }));
                     }
                     match &mut self.renaming {
@@ -1497,7 +1530,7 @@ impl App {
                         let dir = x.dir.clone();
                         let name = x.name.clone();
                         self.act(|app, root| join::use_save(root, &dir, &config::cache()).map(|b| {
-                            app.save_notes.push((GOOD, format!("Loaded slot \"{name}\" into larp{}", backed_up(&b))));
+                            app.save_notes.push((GOOD(), format!("Loaded slot \"{name}\" into larp{}", backed_up(&b))));
                         }));
                     }
                 });
@@ -1509,20 +1542,20 @@ impl App {
         let backups = self.backups.clone();
         card(ui, |ui| {
             if backups.is_empty() {
-                ui.label(text("No backups yet.", 14.5, MUTED));
+                ui.label(text("No backups yet.", 14.5, MUTED()));
             }
             for b in &backups {
                 stored_row(ui, false, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(strong(backup_time(&b.name), 15.0, INK));
-                        ui.label(text(format!("Latest: {}", b.title()), 13.0, MUTED));
+                        ui.label(strong(backup_time(&b.name), 15.0, INK()));
+                        ui.label(text(format!("Latest: {}", b.title()), 13.0, MUTED()));
                     });
                 }, |ui| {
                     if self.delete_button(ui, &b.dir) {
                         let (dir, root) = (b.dir.clone(), root.clone());
                         self.act_any(|app| {
                             let root = root.ok_or_else(|| std::io::Error::other("no Larp folder"))?;
-                            saves::delete_stored(&saves::backups_dir(&root), &dir).map(|_| app.save_notes.push((MUTED, "Backup deleted.".into())))
+                            saves::delete_stored(&saves::backups_dir(&root), &dir).map(|_| app.save_notes.push((MUTED(), "Backup deleted.".into())))
                         });
                     }
                     if button(ui, "Export…").on_hover_text("Save this backup as a .zip to send a friend").clicked() {
@@ -1532,7 +1565,7 @@ impl App {
                         let dir = b.dir.clone();
                         let when = backup_time(&b.name);
                         self.act(|app, root| join::use_save(root, &dir, &config::cache()).map(|nb| {
-                            app.save_notes.push((GOOD, format!("Restored the backup from {when}{}", backed_up(&nb))));
+                            app.save_notes.push((GOOD(), format!("Restored the backup from {when}{}", backed_up(&nb))));
                         }));
                     }
                 });
@@ -1550,7 +1583,7 @@ impl App {
         let mut use_it = None;
         card(ui, |ui| {
             if self.entries.is_empty() {
-                ui.label(text("None yet. Add a save folder or zip below.", 14.5, MUTED));
+                ui.label(text("None yet. Add a save folder or zip below.", 14.5, MUTED()));
             }
             for (i, e) in self.entries.iter().enumerate() {
                 let chosen = self.s.save.as_ref() == Some(&e.path);
@@ -1558,14 +1591,14 @@ impl App {
                     ui.vertical(|ui| match &e.opened {
                         Ok(s) => {
                             let head = saves::newest_story(&s.slots).map(|x| x.label()).unwrap_or_else(|| "Save".into());
-                            ui.label(strong(head, 15.5, INK));
+                            ui.label(strong(head, 15.5, INK()));
                             let kind = if s.is_zip() { "zip" } else { "folder" };
                             let n = saves::story(&s.slots).len();
-                            ui.label(text(format!("{n} in-game save{} · {kind} · {}", if n == 1 { "" } else { "s" }, path_text(&e.path)), 13.0, MUTED));
+                            ui.label(text(format!("{n} in-game save{} · {kind} · {}", if n == 1 { "" } else { "s" }, path_text(&e.path)), 13.0, MUTED()));
                         }
                         Err(err) => {
-                            ui.label(strong(path_text(&e.path), 15.0, SILVER));
-                            ui.label(text(err, 13.0, WARN));
+                            ui.label(strong(path_text(&e.path), 15.0, SILVER()));
+                            ui.label(text(err, 13.0, WARN()));
                         }
                     });
                 }, |ui| {
@@ -1612,15 +1645,15 @@ impl App {
     fn act(&mut self, f: impl FnOnce(&mut Self, &Path) -> std::io::Result<()>) {
         self.save_notes.clear();
         let Some(root) = self.s.larp_root.clone() else {
-            self.save_notes.push((WARN, "Choose your Larp folder first (Larp page).".into()));
+            self.save_notes.push((WARN(), "Choose your Larp folder first (Larp page).".into()));
             return;
         };
         if larp::is_running() {
-            self.save_notes.push((WARN, "larp is running: close the game first (it writes its save).".into()));
+            self.save_notes.push((WARN(), "larp is running: close the game first (it writes its save).".into()));
             return;
         }
         if let Err(e) = f(self, &root) {
-            self.save_notes.push((BAD, e.to_string()));
+            self.save_notes.push((BAD(), e.to_string()));
         }
         self.refresh_saves();
     }
@@ -1629,7 +1662,7 @@ impl App {
     fn act_any(&mut self, f: impl FnOnce(&mut Self) -> std::io::Result<()>) {
         self.save_notes.clear();
         if let Err(e) = f(self) {
-            self.save_notes.push((BAD, e.to_string()));
+            self.save_notes.push((BAD(), e.to_string()));
         }
         self.confirm = None;
         self.refresh_saves();
@@ -1638,7 +1671,7 @@ impl App {
     /// "Delete", then "Delete? Click again" in red: true on the second click.
     fn delete_button(&mut self, ui: &mut Ui, dir: &Path) -> bool {
         let armed = self.confirm.as_deref() == Some(dir);
-        let label = if armed { text("Really delete?", 14.5, BAD) } else { text("Delete", 14.5, SILVER) };
+        let label = if armed { text("Really delete?", 14.5, BAD()) } else { text("Delete", 14.5, SILVER()) };
         if ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 34.0))).on_hover_text("Deletes it for good (asks once more)").clicked() {
             if armed {
                 return true;
@@ -1660,13 +1693,13 @@ impl App {
         let Some(out) = out else { return };
         match saves::export_zip(user, &out) {
             Ok(()) => {
-                self.save_notes.push((GOOD, format!("Exported to {}. Send it to a friend: they add it with \"Add save zip…\".", out.display())));
+                self.save_notes.push((GOOD(), format!("Exported to {}. Send it to a friend: they add it with \"Add save zip…\".", out.display())));
                 #[cfg(windows)]
                 {
                     let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", out.display())).spawn();
                 }
             }
-            Err(e) => self.save_notes.push((BAD, format!("Couldn't export: {e}"))),
+            Err(e) => self.save_notes.push((BAD(), format!("Couldn't export: {e}"))),
         }
     }
 
@@ -1680,7 +1713,7 @@ impl App {
         ui.label(text(
             "larp (the CNF build, github.com/larpcity/larp) runs the game; ReVIved is a mod it loads. Unzip larp's FULL release once and point the launcher at it.",
             14.5,
-            MUTED,
+            MUTED(),
         ));
         section(ui, "Larp folder", "The folder with series-s.cmd and bin\\larp.exe.");
         card(ui, |ui| {
@@ -1706,14 +1739,14 @@ impl App {
                 if button(ui, "Find it").clicked() {
                     match larp::find() {
                         Some(p) => self.s.larp_root = Some(p),
-                        None => self.notes.push((WARN, "No Larp folder in the usual places (Downloads, %LOCALAPPDATA%\\CNF-Larp, C:\\Larp).".into())),
+                        None => self.notes.push((WARN(), "No Larp folder in the usual places (Downloads, %LOCALAPPDATA%\\CNF-Larp, C:\\Larp).".into())),
                     }
                     self.last = Instant::now() - Duration::from_secs(10);
                 }
             });
             ui.add_space(8.0);
             let c = &self.larp;
-            let ok = |b| if b { GOOD } else { BAD };
+            let ok = |b| if b { GOOD() } else { BAD() };
             let exe = if c.has_exe {
                 format!("bin\\larp.exe  ({:.1} MB)", c.exe_size as f64 / 1_048_576.0)
             } else {
@@ -1721,24 +1754,24 @@ impl App {
             };
             status_line(ui, ok(c.has_exe), &exe);
             status_line(ui, ok(c.has_series_s), if c.has_series_s { "series-s.cmd" } else { "series-s.cmd missing" });
-            status_line(ui, if c.has_series_x { GOOD } else { WARN }, if c.has_series_x { "series-x.cmd" } else { "series-x.cmd missing (Series X won't start)" });
+            status_line(ui, if c.has_series_x { GOOD() } else { WARN() }, if c.has_series_x { "series-x.cmd" } else { "series-x.cmd missing (Series X won't start)" });
         });
         section(ui, "Game folder", "Your own unpacked GTA VI 1.0.2.1 folder with game_scarlett_master.exe. Saved in larp's game-dir.txt, as its configure.cmd does.");
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 let shown = self.larp.game_dir.as_deref().map(path_text).unwrap_or_else(|| "not set".into());
-                ui.label(RichText::new(shown).family(FontFamily::Monospace).size(14.0).color(if self.larp.game_dir.is_some() { INK } else { FAINT }));
+                ui.label(RichText::new(shown).family(FontFamily::Monospace).size(14.0).color(if self.larp.game_dir.is_some() { INK() } else { FAINT() }));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let can = self.larp.is_larp();
-                    if ui.add_enabled(can, egui::Button::new(text("Change…", 14.5, INK)).min_size(egui::vec2(0.0, 34.0))).clicked() {
+                    if ui.add_enabled(can, egui::Button::new(text("Change…", 14.5, INK())).min_size(egui::vec2(0.0, 34.0))).clicked() {
                         if let (Some(root), Some(p)) = (self.s.larp_root.clone(), pick_folder("Your game folder (game_scarlett_master.exe)")) {
                             let game = larp::game_folder_of(&p);
                             if game.join(larp::GAME_EXE).is_file() {
                                 if let Err(e) = larp::write_game_dir(&root, &game) {
-                                    self.notes.push((BAD, format!("Couldn't write game-dir.txt: {e}")));
+                                    self.notes.push((BAD(), format!("Couldn't write game-dir.txt: {e}")));
                                 }
                             } else {
-                                self.notes.push((BAD, format!("No {} in {}", larp::GAME_EXE, game.display())));
+                                self.notes.push((BAD(), format!("No {} in {}", larp::GAME_EXE, game.display())));
                             }
                             self.last = Instant::now() - Duration::from_secs(10);
                         }
@@ -1747,26 +1780,26 @@ impl App {
             });
             ui.add_space(6.0);
             if self.larp.game_dir.is_some() {
-                status_line(ui, if self.larp.game_ok { GOOD } else { BAD }, if self.larp.game_ok { "game_scarlett_master.exe found" } else { "game_scarlett_master.exe not in that folder" });
+                status_line(ui, if self.larp.game_ok { GOOD() } else { BAD() }, if self.larp.game_ok { "game_scarlett_master.exe found" } else { "game_scarlett_master.exe not in that folder" });
             }
         });
         section(ui, "ReVIved files", "From the unzipped ReVIved release the launcher came in.");
         card(ui, |ui| {
             let f = |p: &Option<PathBuf>| p.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
             match f(&self.dll) {
-                Some(n) => status_line(ui, GOOD, &format!("Client: mods\\{n}")),
-                None => status_line(ui, BAD, "Client DLL missing (mods\\revived-*.dll)"),
+                Some(n) => status_line(ui, GOOD(), &format!("Client: mods\\{n}")),
+                None => status_line(ui, BAD(), "Client DLL missing (mods\\revived-*.dll)"),
             }
             match f(&self.server_exe) {
-                Some(n) => status_line(ui, GOOD, &format!("Server: server\\{n}")),
-                None => status_line(ui, WARN, "server\\revived-server.exe missing (only the host needs it)"),
+                Some(n) => status_line(ui, GOOD(), &format!("Server: server\\{n}")),
+                None => status_line(ui, WARN(), "server\\revived-server.exe missing (only the host needs it)"),
             }
             status_line(
                 ui,
-                if self.presets.is_some() { GOOD } else { WARN },
+                if self.presets.is_some() { GOOD() } else { WARN() },
                 if self.presets.is_some() { "Places for the F8 teleport menu: presets\\locations.tsv" } else { "presets\\locations.tsv missing (the F8 menu's place list stays empty)" },
             );
-            ui.label(text(format!("Release folder: {}", path_text(&self.release)), 13.0, FAINT));
+            ui.label(text(format!("Release folder: {}", path_text(&self.release)), 13.0, FAINT()));
         });
         for (c, n) in &self.notes {
             status_line(ui, *c, n);
@@ -1783,9 +1816,9 @@ impl App {
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.add_space(10.0);
-                        ui.label(strong(format!("ReVIved Launcher {}", revived_launcher::VERSION), 22.0, INK));
-                        ui.label(text("The front end for ReVIved multiplayer on larp: name, server, saves, hosting.", 14.5, SILVER));
-                        ui.label(text("Free software, GPL-3.0-or-later, no warranty. github.com/DerpyLeader/ReVIved-MP", 13.5, MUTED));
+                        ui.label(strong(format!("ReVIved Launcher {}", revived_launcher::VERSION), 22.0, INK()));
+                        ui.label(text("The front end for ReVIved multiplayer on larp: name, server, saves, hosting.", 14.5, SILVER()));
+                        ui.label(text("Free software, GPL-3.0-or-later, no warranty. github.com/DerpyLeader/ReVIved-MP", 13.5, MUTED()));
                     });
                 });
             });
@@ -1797,18 +1830,18 @@ impl App {
             card(ui, |ui| {
                 ui.horizontal(|ui| {
                     link(ui, "Radmin VPN", RADMIN_URL);
-                    ui.label(text("· free, no account needed. Its addresses start with 26.", 14.5, MUTED));
+                    ui.label(text("· free, no account needed. Its addresses start with 26.", 14.5, MUTED()));
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     link(ui, "LogMeIn Hamachi", HAMACHI_URL);
-                    ui.label(text("· free for up to 5 computers per network. Its addresses start with 25.", 14.5, MUTED));
+                    ui.label(text("· free for up to 5 computers per network. Its addresses start with 25.", 14.5, MUTED()));
                 });
                 ui.add_space(8.0);
                 ui.label(text(
                     "Everyone uses the same one. The host creates a network with a name and password and shares them privately; the others join it. In Windows, set the VPN's network to Private so the game's traffic gets through.",
                     13.5,
-                    MUTED,
+                    MUTED(),
                 ));
             });
             section(ui, "Credits", "");
@@ -1819,8 +1852,8 @@ impl App {
                     ("egui / eframe", "the window toolkit"),
                 ] {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(strong(who, 14.5, INK));
-                        ui.label(text(format!("· {what}"), 14.5, MUTED));
+                        ui.label(strong(who, 14.5, INK()));
+                        ui.label(text(format!("· {what}"), 14.5, MUTED()));
                     });
                 }
             });
@@ -1828,7 +1861,7 @@ impl App {
             ui.label(text(
                 "ReVIved runs its own server and never connects the game to Rockstar Games, GTA Online or Xbox network services. It is not a way to cheat in anyone else's game.",
                 14.5,
-                MUTED,
+                MUTED(),
             ));
             section(ui, "Legal", "The full notices are in LEGAL.md in the ReVIved repository.");
             card(ui, |ui| {
@@ -1839,7 +1872,7 @@ impl App {
                     "Free software, given without any warranty (GPL-3.0-or-later). Use it at your own risk and keep backups of your saves.",
                     "Rights holders: open an issue titled \"Rights holder request\" on the ReVIved repository and the material will be taken down promptly.",
                 ] {
-                    ui.label(text(format!("•  {line}"), 13.5, MUTED));
+                    ui.label(text(format!("•  {line}"), 13.5, MUTED()));
                     ui.add_space(2.0);
                 }
             });
@@ -1850,8 +1883,8 @@ impl App {
 /// A stored save's row: info on the left, buttons from the right.
 fn stored_row(ui: &mut Ui, highlighted: bool, info: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
     egui::Frame::NONE
-        .fill(if highlighted { SELECTION } else { RAISED })
-        .stroke(Stroke::new(1.0, if highlighted { ACCENT } else { LINE }))
+        .fill(if highlighted { SELECTION() } else { RAISED() })
+        .stroke(Stroke::new(1.0, if highlighted { ACCENT() } else { LINE() }))
         .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -1860,7 +1893,7 @@ fn stored_row(ui: &mut Ui, highlighted: bool, info: impl FnOnce(&mut Ui), button
                 info(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if highlighted {
-                        ui.label(text("Next launch starts here", 13.5, ACCENT_TEXT));
+                        ui.label(text("Next launch starts here", 13.5, ACCENT_TEXT()));
                     }
                     buttons(ui);
                 });
@@ -1894,10 +1927,10 @@ fn backed_up(b: &Option<PathBuf>) -> String {
 fn slot_row(ui: &mut Ui, s: &saves::Slot) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 22.0), Sense::hover());
-        let color = if s.kind() == saves::Kind::Autosave { ACCENT_TEXT } else { SILVER };
+        let color = if s.kind() == saves::Kind::Autosave { ACCENT_TEXT() } else { SILVER() };
         ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, s.slot_name(), FontId::proportional(14.0), color);
-        ui.label(strong(s.label(), 15.0, INK));
-        ui.label(text(format!("· saved {}", when(s.modified)), 13.5, MUTED));
+        ui.label(strong(s.label(), 15.0, INK()));
+        ui.label(text(format!("· saved {}", when(s.modified)), 13.5, MUTED()));
     });
 }
 
@@ -1936,8 +1969,8 @@ fn game_details(ui: &mut Ui, g: &sessions::Stats) {
     let kv = |ui: &mut Ui, k: &str, v: String| {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(190.0, 20.0), Sense::hover());
-            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, k, FontId::proportional(14.0), MUTED);
-            ui.label(text(v, 14.5, INK));
+            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, k, FontId::proportional(14.0), MUTED());
+            ui.label(text(v, 14.5, INK()));
         });
     };
     let lasted = match g.joined_seconds() {
@@ -1965,23 +1998,23 @@ fn game_details(ui: &mut Ui, g: &sessions::Stats) {
         kv(ui, "Ended by", "the server closing or going silent".into());
     }
     ui.add_space(4.0);
-    ui.label(strong("Out of sync", 14.5, INK));
+    ui.label(strong("Out of sync", 14.5, INK()));
     for c in &g.sync {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(190.0, 20.0), Sense::hover());
-            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, c.what, FontId::proportional(14.0), MUTED);
+            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, c.what, FontId::proportional(14.0), MUTED());
             let n = match c.of {
                 Some(of) if of > 0 => format!("{} of {} ({:.1}%)", c.n, of, c.n as f64 * 100.0 / of as f64),
                 _ => c.n.to_string(),
             };
-            ui.label(text(n, 14.5, if c.n == 0 { GOOD } else { INK }));
-            ui.add(egui::Label::new(text(c.means, 13.0, FAINT)).wrap());
+            ui.label(text(n, 14.5, if c.n == 0 { GOOD() } else { INK() }));
+            ui.add(egui::Label::new(text(c.means, 13.0, FAINT())).wrap());
         });
     }
     ui.add_space(4.0);
-    ui.label(strong(if g.error_count == 0 { "Errors: none".to_string() } else { format!("Errors: {}", g.error_count) }, 14.5, if g.error_count == 0 { GOOD } else { WARN }));
+    ui.label(strong(if g.error_count == 0 { "Errors: none".to_string() } else { format!("Errors: {}", g.error_count) }, 14.5, if g.error_count == 0 { GOOD() } else { WARN() }));
     for e in &g.errors {
-        ui.label(RichText::new(e).family(FontFamily::Monospace).size(12.5).color(SILVER));
+        ui.label(RichText::new(e).family(FontFamily::Monospace).size(12.5).color(SILVER()));
     }
 }
 
@@ -1989,7 +2022,7 @@ fn game_details(ui: &mut Ui, g: &sessions::Stats) {
 fn action(ui: &mut Ui, what: &str, button: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(160.0, 36.0), Layout::left_to_right(Align::Center), button);
-        ui.add(egui::Label::new(text(what, 13.5, MUTED)).wrap());
+        ui.add(egui::Label::new(text(what, 13.5, MUTED())).wrap());
     });
     ui.add_space(2.0);
 }
@@ -2009,19 +2042,19 @@ fn sized_button(ui: &mut Ui, label: &str, width: f32, enabled: bool, primary: bo
     let hovered = enabled && resp.hovered();
     if primary && enabled {
         for (grow, alpha) in [(10.0, 0.05), (6.0, 0.09), (3.0, 0.16)] {
-            p.rect_filled(rect.expand(grow), CornerRadius::same(10), NEON.gamma_multiply(if hovered { alpha * 1.6 } else { alpha }));
+            p.rect_filled(rect.expand(grow), CornerRadius::same(10), NEON().gamma_multiply(if hovered { alpha * 1.6 } else { alpha }));
         }
     }
     let fill = match (primary, enabled, hovered) {
-        (true, true, true) => FILL_HOVER,
-        (true, true, false) => FILL,
-        (true, false, _) => FILL.gamma_multiply(0.45),
-        (false, _, true) => HOVER,
-        (false, _, false) => RAISED,
+        (true, true, true) => FILL_HOVER(),
+        (true, true, false) => FILL(),
+        (true, false, _) => FILL().gamma_multiply(0.45),
+        (false, _, true) => HOVER(),
+        (false, _, false) => RAISED(),
     };
     p.rect_filled(rect, CornerRadius::same(6), fill);
-    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, if primary { ACCENT } else { EDGE }), StrokeKind::Inside);
-    let color = if enabled { Color32::WHITE } else { FAINT };
+    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, if primary { ACCENT() } else { EDGE() }), StrokeKind::Inside);
+    let color = if enabled { Color32::WHITE } else { FAINT() };
     let size = if width < 180.0 { 16.0 } else { 19.0 };
     p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(size, bold()), color);
     if enabled {

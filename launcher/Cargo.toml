@@ -1,6 +1,6 @@
 [package]
 name = "revived-launcher"
-version = "2.1.3"        # the launcher's own version (separate from the mod's 0.<m>.<n>)
+version = "2.9.0"        # the launcher's own version (separate from the mod's 0.<m>.<n>)
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -26,6 +26,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 if-addrs = "0.16.0"
 serde = { version = "1", features = ["derive"] }
 toml = "1.2.3"
+revived-proto = { path = "../crates/revived-proto" }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]

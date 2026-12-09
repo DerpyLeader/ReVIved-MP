@@ -15,6 +15,15 @@ pub struct HostSettings {
     pub motd: String,
     /// World sync: the first player's game supplies traffic and pedestrians for everyone.
     pub world_sync: bool,
+    /// A139: the server list entry: name (48 characters), description (200), tags (up to 5, comma-separated).
+    pub name: String,
+    pub description: String,
+    pub tags: String,
+    /// A139: "local" (address / VPN), "private" (join code), "public" (listed). Only "local" works until the code
+    /// and list services run (P2.4, P2.6).
+    pub lobby: String,
+    /// B129: "off", "opt-in", "on" or "teams".
+    pub pvp: String,
     /// Not saved: typed each time.
     #[serde(skip)]
     pub password: String,
@@ -28,6 +37,11 @@ impl Default for HostSettings {
             max_players: 16,
             motd: "ReVIved session".into(),
             world_sync: true,
+            name: String::new(),
+            description: String::new(),
+            tags: String::new(),
+            lobby: "local".into(),
+            pvp: "on".into(),
             password: String::new(),
         }
     }
@@ -51,15 +65,53 @@ fn quoted(s: &str) -> String {
 /// What the server reads (`server/revived-server.example.toml` documents every key).
 pub fn server_toml(s: &HostSettings) -> String {
     format!(
-        "# Written by the ReVIved Launcher {}\nport = {}\nbind = {}\npassword = {}\nmax_players = {}\nmotd = {}\nambient = {}\n",
+        "# Written by the ReVIved Launcher {}\nport = {}\nbind = {}\npassword = {}\nmax_players = {}\nmotd = {}\nambient = {}\nname = {}\ndescription = {}\ntags = {}\nlobby = {}\npvp = {}\n",
         crate::VERSION,
         s.port,
         quoted(s.bind.trim()),
         quoted(&s.password),
         s.max_players.clamp(1, 16),
         quoted(&s.motd),
-        s.world_sync
+        s.world_sync,
+        quoted(&revived_proto::info::clean(&s.name, revived_proto::info::MAX_SERVER_NAME)),
+        quoted(&revived_proto::info::clean(&s.description, revived_proto::info::MAX_DESCRIPTION)),
+        quoted(&tags(&s.tags).join(", ")),
+        quoted(if ["local", "private", "public"].contains(&s.lobby.as_str()) { &s.lobby } else { "local" }),
+        quoted(if ["off", "opt-in", "on", "teams"].contains(&s.pvp.as_str()) { &s.pvp } else { "on" }),
     )
+}
+
+/// The host's tags as the server keeps them: up to 5, 20 characters each, made up by the host.
+pub fn tags(s: &str) -> Vec<String> {
+    use revived_proto::info::{clean, MAX_TAG, MAX_TAGS};
+    s.split(',').map(|t| clean(t, MAX_TAG)).filter(|t| !t.is_empty()).take(MAX_TAGS).collect()
+}
+
+/// A saved Host form (A139 "Save as preset"): everything but the password, which is never saved.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub settings: HostSettings,
+}
+
+/// The built-in presets (P3.11): Sandbox, Free-roam PvP, Crime. Bind and port are left as the host has them.
+pub fn builtin_presets(base: &HostSettings) -> Vec<Preset> {
+    let p = |name: &str, desc: &str, tags: &str, pvp: &str, world: bool| Preset {
+        name: name.into(),
+        settings: HostSettings {
+            name: if base.name.is_empty() { name.into() } else { base.name.clone() },
+            description: desc.into(),
+            tags: tags.into(),
+            pvp: pvp.into(),
+            world_sync: world,
+            ..base.clone()
+        },
+    };
+    vec![
+        p("Sandbox", "Explore together. Nobody can hurt anyone.", "sandbox, chill", "off", true),
+        p("Free-roam PvP", "Free roam; PvP is on, /passive to opt out.", "freeroam, pvp", "on", true),
+        p("Crime", "Robberies and heists; PvP is your choice.", "crime, robbery", "opt-in", true),
+    ]
 }
 
 /// What stops hosting.
@@ -175,6 +227,12 @@ mod tests {
         assert_eq!(v["max_players"].as_integer(), Some(16));
         assert_eq!(v["ambient"].as_bool(), Some(false));
         assert_eq!(v["motd"].as_str(), Some("ReVIved session"));
+        assert_eq!(v["lobby"].as_str(), Some("local"));
+        assert_eq!(v["pvp"].as_str(), Some("on"));
+        let s = HostSettings { tags: "a, ,b,c,d,e,f".into(), lobby: "weird".into(), ..Default::default() };
+        let v: toml::Value = toml::from_str(&server_toml(&s)).unwrap();
+        assert_eq!(v["tags"].as_str(), Some("a, b, c, d, e"));
+        assert_eq!(v["lobby"].as_str(), Some("local"));
     }
 
     #[test]

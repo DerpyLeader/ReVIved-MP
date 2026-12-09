@@ -31,6 +31,14 @@ pub struct Settings {
     pub hosting: HostSettings,
     /// A121: two games side by side on this PC.
     pub split: crate::split::SplitSettings,
+    /// A139: Settings > Themes ("original", "slate", "daylight", "leonida-dusk", "warming").
+    pub theme: String,
+    /// A139: starred servers, shown first on Servers.
+    pub favourites: Vec<Recent>,
+    /// A139: Quick Join's filters.
+    pub quick: crate::servers::QuickFilter,
+    /// A139: the Host form's saved presets (no passwords).
+    pub host_presets: Vec<crate::host::Preset>,
 }
 
 impl Default for Settings {
@@ -47,6 +55,10 @@ impl Default for Settings {
             extra: String::new(),
             hosting: HostSettings::default(),
             split: crate::split::SplitSettings::default(),
+            theme: "original".into(),
+            favourites: Vec::new(),
+            quick: crate::servers::QuickFilter::default(),
+            host_presets: Vec::new(),
         }
     }
 }

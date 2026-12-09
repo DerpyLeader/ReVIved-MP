@@ -11,7 +11,9 @@ pub mod join;
 pub mod larp;
 pub mod saves;
 pub mod sessions;
+pub mod servers;
 pub mod split;
+pub mod theme;
 
 /// The launcher's own version (separate from the mod's `0.<milestone>.<n>`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
