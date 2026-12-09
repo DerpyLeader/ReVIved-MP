@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/branding/banner.png" alt="ReVIved: free-roam multiplayer for GTA VI on your PC" width="100%">
+  <img src="docs/branding/banner.png" alt="ReVIvedMP: multiplayer in one shared world for GTA VI on PC" width="100%">
 </p>
 
 <p align="center">
@@ -14,7 +14,8 @@
 
 <p align="center">
   <b><a href="https://github.com/DerpyLeader/ReVIved-MP/releases/latest">Download</a></b> &nbsp;·&nbsp;
-  <b><a href="#the-revived-launcher">Launcher</a></b> &nbsp;·&nbsp;
+  <b><a href="#the-revivedmp-launcher">Launcher</a></b> &nbsp;·&nbsp;
+  <b><a href="#end-goal-features-and-how-far-along-each-is">Progress</a></b> &nbsp;·&nbsp;
   <b><a href="#what-works-today">What works</a></b> &nbsp;·&nbsp;
   <b><a href="#roadmap">Roadmap</a></b> &nbsp;·&nbsp;
   <b><a href="#become-a-tester">Become a tester</a></b> &nbsp;·&nbsp;
@@ -24,25 +25,42 @@
 
 ---
 
-**Re** for *revived*, **VI** for GTA VI. ReVIved is free-roam multiplayer for GTA VI (Xbox build 1.0.2.1) running on
-PC through the [larp](https://github.com/gamingwithhomie/larp) build (GPL-3.0-or-later, a fork of Marvisak's
-VIctory). It is a drop-in DLL for larp's `mods\` folder, plus our own small server and the **ReVIved Launcher**.
+**Re** for *revived*, **VI** for GTA VI, **MP** for multiplayer. ReVIvedMP is multiplayer for GTA VI (Xbox build
+1.0.2.1) running on PC through the [larp](https://github.com/gamingwithhomie/larp) build (GPL-3.0-or-later, a fork
+of Marvisak's VIctory). It is a drop-in DLL for larp's `mods\` folder, our own small server, and the
+**ReVIvedMP Launcher**.
 
-**The end goal:** one player as Jason and another as Lucia (or any two characters) exploring, robbing, shooting,
-fighting, racing and getting chased by the police in one shared world, where each player sees the other's actions
-accurately and they can play together. No separate economy or bank accounts: money and progress stay however each
-player's own game handles them.
+### The goal
+
+ReVIvedMP is two things, and it is only finished when both are:
+
+1. **A fully synced world.** Players exploring, robbing, shooting, fighting, racing and getting chased by the
+   police together, where every screen shows the same traffic, pedestrians, police, cars and broken glass, and
+   each player sees the others' actions accurately. No separate economy or bank accounts: money and progress stay
+   however each player's own game handles them.
+2. **Joining as easy as any big community-server mod.** Open the launcher, browse the servers that are up with
+   their ping, player count and uptime, and press **Join**, or let **Quick Join** pick the best one. Hosting is a
+   form, not a script: a name, a description, your own tags, up to 64 players, and a lobby type (public, public
+   with a password, private by join code, or local/VPN). No VPN, no port forwarding, and no one's IP address handed
+   out. The launcher keeps itself and the mod up to date from this project's GitHub releases.
+
+**Where that stands:** most of the world sync is built and checked (see [What works today](#what-works-today)); the
+current work is making a session stable enough to play for half an hour (Phase 1). The easy-joining half is
+**Phase 2**: the **ReVIvedMP Launcher 3.0** is designed, and the servers behind it are planned (see
+[Launcher 3.0](#next-launcher-30-phase-2)). Until it ships, players still join over a VPN (Radmin VPN or Hamachi)
+with Launcher 2.1.
 
 > [!IMPORTANT]
-> **Unofficial fan project.** ReVIved is not affiliated with, endorsed or approved by Rockstar Games, Take-Two
+> **Unofficial fan project.** ReVIvedMP is not affiliated with, endorsed or approved by Rockstar Games, Take-Two
 > Interactive, Microsoft or Xbox. **No game files, game code, keys or download links are here, and none will be
-> given.** ReVIved doesn't help anyone get a copy of any game; use it only with a copy you have the right to use.
-> Private sessions only: it never connects the game to Rockstar or Xbox services. Free, no warranty, GPL-3.0.
+> given.** ReVIvedMP doesn't help anyone get a copy of any game; use it only with a copy you have the right to use.
+> It never connects the game to Rockstar or Xbox services: sessions run on servers that players host themselves.
+> Free, no warranty, GPL-3.0.
 > Full notices: **[LEGAL.md](LEGAL.md)**.
 
 <p align="center">
-  <img src="docs/branding/screenshots/play.png" alt="ReVIved Launcher, Play page" width="92%">
-  <br><sub><b>ReVIved Launcher</b>: set your name, pick the host, choose which save to start from, press <b>LAUNCH</b>.</sub>
+  <img src="docs/branding/screenshots/play.png" alt="ReVIvedMP Launcher, Play page" width="92%">
+  <br><sub><b>ReVIvedMP Launcher</b>: set your name, pick the host, choose which save to start from, press <b>LAUNCH</b>.</sub>
 </p>
 
 <table>
@@ -59,7 +77,7 @@ player's own game handles them.
 
 ---
 
-**Contents:** [At a glance](#at-a-glance) · [Where it stands](#where-it-stands) · [What works](#what-works-today) · [Controls](#controls-in-game) · [The launcher](#the-revived-launcher) · [Roadmap](#roadmap) · [Help us](#where-we-could-use-help) · [Become a tester](#become-a-tester) · [Parts](#parts-rust) · [Team](#how-the-work-runs) · [Legal](#legal)
+**Contents:** [At a glance](#at-a-glance) · [Progress](#end-goal-features-and-how-far-along-each-is) · [Where it stands](#where-it-stands) · [What works](#what-works-today) · [Controls](#controls-in-game) · [The launcher](#the-revivedmp-launcher) · [Roadmap](#roadmap) · [Help us](#where-we-could-use-help) · [Become a tester](#become-a-tester) · [Parts](#parts-rust) · [Team](#how-the-work-runs) · [Legal](#legal)
 
 ---
 
@@ -91,6 +109,39 @@ player's own game handles them.
 - **Tester build:** 0.0.75. Everyone in a session needs it: the server refuses clients older than 0.0.69.
   0.0.73 and 0.0.74 were published as releases; 0.0.75 is the one to use.
 
+## End goal: features and how far along each is
+
+The two halves of [the goal](#the-goal), broken into the features a player would notice. **Progress** is the
+lead's estimate of how much of that feature is built *and* checked (a built but untested part counts half), taken
+from the steps in [docs/ROADMAP.md](docs/ROADMAP.md) and updated as builds land. "Synced" means every player's
+screen shows the same thing, checked in two games side by side or between real PCs.
+
+### 1. A fully synced world
+
+| Feature | Progress | Synced and checked | Still to do |
+|---|---|---|---|
+| **Other players' bodies**: character, outfit, movement, death | `▰▰▰▰▰▰▰▰▱▱` 80 % | Real character and clothes, walking and running, jumping and climbing, death and respawn, clothing changes within a second | Hair, body shape, tattoos, held items; ragdoll and getting up |
+| **How other players act**: weapons, aim, firing, stances, melee | `▰▰▰▰▱▱▱▱▱▱` 40 % | Right gun, aim within 1°, every shot seen and heard, damage and kills between players | Firing animation (muzzle flash, recoil), aim while moving, reload, crouch, cover, melee |
+| **Vehicles together** | `▰▰▰▰▰▱▱▱▱▱` 50 % | Driving with the driver seated, cars already in the world, car looks (paint, parts), doors, tyres, windows, health | Passengers (built in 0.0.77, untested), drive-bys, dents, motorbikes, boats, aircraft |
+| **Traffic and pedestrians** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Same cars and people in the same places and clothes, doing the same things; kills and knock-downs on every screen; area hand-over without pop-in | The same store staff for everyone ("two clerks"), staff confronting a player, items in hands, cars at a hand-over |
+| **Police and wanted level** | `▰▰▰▰▰▱▱▱▱▱` 50 % | Police chase the wanted player whoever it is, officers' weapons and shots reach everyone | Officers' firing animation; wanted level from evidence (face, outfit, vehicle, witnesses) |
+| **Robberies and crime** | `▰▰▱▱▱▱▱▱▱▱` 25 % | Masks and armor, smashed and emptied display cases, wall-display glass, people held at gunpoint, the stash bag on its carrier | Tills, safes, alarms, counter-case glass, a dropped bag, money and fences, ATMs, bank heists |
+| **Time, weather and world objects** | `▰▰▰▰▰▱▱▱▱▱` 50 % | Same time of day, same weather, breakable and lootable objects | Weather by region and storms, doors and gates in general, pickups, parked cars re-measured |
+| **Stable, long sessions** | `▰▰▰▱▱▱▱▱▱▱` 30 % | Three humans on three PCs for 18 minutes; the host's game ran clean; one crash cause fixed | The crash after an area changes hands; 30 minutes with 3–4 players and no game closing; an hour-long soak |
+| **Session basics**: chat, player list, feed, version check | `▰▰▰▰▱▱▱▱▱▱` 40 % | Player list with ping, death feed, rejoin after a crash, refusing builds that are too old | Text chat and commands, join/leave feed, clear wrong-version messages |
+| **Server rules, trainer and PvP** (Phase 3) | `▰▱▱▱▱▱▱▱▱▱` 10 % | Teleport to players and 1,112 places (F8) | Roles and permissions, PvP off/opt-in/on with a passive mode, a trainer (vehicles, models, weapons, wanted, time, weather) |
+| **The rest of the world** (Phase 6) | `▱▱▱▱▱▱▱▱▱▱` 0 % | — | Wildlife, interiors, vehicle fuel and trunks, shops, player-made jobs and races, a phone overlay, voice |
+
+### 2. Joining as easy as any big community-server mod
+
+| Feature | Progress | Done | Still to do |
+|---|---|---|---|
+| **The launcher** | `▰▰▰▰▱▱▱▱▱▱` 40 % | Launcher 2.1: play, host, saves, sessions with stats, split screen, no-mods launch, legal page; Launcher 3.0 screens designed | Build 3.0 (Servers, Quick Join, Host form, Update, Info) |
+| **Joining without a VPN** (join codes, getting through home routers, our own relay) | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: codes never carry an IP; public servers always relayed | Everything (Phase 2): identity keys, the connection layer, the relay, the code service |
+| **Server browser and lobby types** | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: live ping, players, uptime, tags, favourites; public / password / private / local-VPN lobbies | The list service, heartbeats, the launcher screens |
+| **Updates and roll-back** | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: from GitHub releases only, SHA-256 checked, mod and launcher rolled back separately, 3 versions kept | All of it |
+| **Bigger sessions** (the host form allows up to 64) | `▰▱▱▱▱▱▱▱▱▱` 15 % | 15 bots plus a real game in runner tests | Measure frame time and bandwidth per player, set the real cap, a two-hour session with 4 humans |
+
 ## Where it stands
 
 The plan has eight phases, each with milestones and small steps that each name the test that proves them:
@@ -100,12 +151,12 @@ The plan has eight phases, each with milestones and small steps that each name t
 |---|---|---|
 | 0 Foundations | Other players as real characters on foot and in cars, shared clock, weather, traffic, pedestrians, police (the old M0–M3 and most of M5) | **Done** |
 | 1 A session you can play | 3–4 humans, 30 minutes, no game closes: stability, how other players look (firing, stances, melee), passengers, the same NPCs for everyone, chat | **In progress** (first three-PC sessions held; joiners' games closed) |
-| 2 Joining without a VPN | Join codes, NAT punch-through with our own relay, opt-in server browser, friends | Not started |
+| 2 Easy joining: Launcher 3.0 and community servers | A server browser with live ping, players and uptime; Quick Join; favourites; join codes; public (optionally password-locked), private and local/VPN lobbies; hosting with a name, description, up to 5 tags and up to 64 players, saved as presets; connections that get through home routers, with our own relay that keeps the host's IP hidden; one-click updates and roll-back from GitHub | **Designed** (launcher mockups done; code not started) |
 | 3 Server rules, trainer, PvP | Roles and permissions, PvP off/opt-in/on with a passive mode, a vMenu-style trainer (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | Not started (F8 teleport exists) |
 | 4 Crime everyone sees | Registers, safes, alarms, bags, ATMs, money and fences, bank heists, nothing taken twice | Started (cases, glass, people at gunpoint, the bag) |
 | 5 Police and consequences | Evidence-based wanted level: face, outfit, vehicle known; witnesses, incident zones | Started (stars and chases sync) |
 | 6 The rest of the world | Regional weather and storms, wildlife, interiors, vehicle fuel/trunk/locks, shared jobs | Not started |
-| 7 Scale and polish | 16 players, long sessions, updater, automated pass/fail tests | Not started |
+| 7 Scale and polish | Bigger sessions (16 players measured so far in bot runs), long sessions, automated pass/fail tests | Not started |
 
 ### How things are tested
 
@@ -243,7 +294,7 @@ Newest first. Task numbers point at `tasks/` and the findings docs.
 - **Test tooling** (Agent B): session recording and bot replay, bots that vanish and return, bots that aim and
   shoot at a named player, fake traffic along recorded paths.
 - **Research closed:** the game's own network-object layer (what RedM/FiveM drive) is stubbed out in 1.0.2.1
-  (A104), so ReVIved keeps its own sync.
+  (A104), so ReVIvedMP keeps its own sync.
 
 **2026-12-06 / 07 (0.0.30 → 0.0.49)**
 - First two-PC sessions with two humans (0.0.30, 0.0.37).
@@ -254,7 +305,7 @@ Newest first. Task numbers point at `tasks/` and the findings docs.
 
 | Key | What it does |
 |---|---|
-| **F8** | Open / close the ReVIved menu |
+| **F8** | Open / close the ReVIvedMP menu |
 | **F7** | Next tab: **Players**, **Presets** (teleport places), **Diagnostics** |
 | **F9 / F10** | Browse the list (Diagnostics: F9 writes a log snapshot, F10 turns name tags on/off) |
 | **F11** | Do it: teleport to the selected player or place (Diagnostics: return to your saved spot) |
@@ -274,19 +325,44 @@ for every client. Other switches (environment variables, all optional):
 | `REVIVED_DEATH_ALERTS=0` | on | No death announcer |
 | `REVIVED_BLIPS=0` | on | No map blips for other players |
 
-## The ReVIved Launcher
+## The ReVIvedMP Launcher
 
 The front end for playing: one window instead of scripts. It is in every release kit as `ReVIved-Launcher.exe`,
 beside the mod and the server.
+
+### Today: Launcher 2.1
 
 | Page | What it does |
 |---|---|
 | **Play** | Your name and console profile, the host's address (with recent ones), which save to start from, then **LAUNCH**. Also **No mods** (plain larp) and **Split screen**: two games side by side on one PC, each with its own controls (mouse & keyboard or controller 1–4) |
 | **Host** | Runs the session server on your PC: address, port, password, player limit, welcome message, world sync |
-| **Saves** | The game's own save slots by name (autosave and slot 1, 2, …); back up, keep named ReVIved slots, export a save as a `.zip`, start from someone else's |
+| **Saves** | The game's own save slots by name (autosave and slot 1, 2, …); back up, keep named ReVIvedMP slots, export a save as a `.zip`, start from someone else's |
 | **Sessions** | Every session you played: how long, who was there, ping (average, lowest, highest), what went out of sync, errors |
 | **Larp** | Finds your larp folder and checks it |
 | **About** | Playing over the internet with Radmin VPN or Hamachi (no port forwarding), credits and the legal notices |
+
+### Next: Launcher 3.0 (Phase 2)
+
+A rewrite built around finding and hosting servers, so that joining a game takes a few clicks and no setup. The
+screens are designed; the code and the services behind them are Phase 2 of the [roadmap](docs/ROADMAP.md#phase-2-easy-joining-the-revivedmp-launcher-30-and-community-servers).
+
+| Screen | What it will do |
+|---|---|
+| **Servers** | Every public server that is up: name, tags, players (e.g. 9 / 32), ping, how long it has been up, mod version. Pick one to see its quick stats (ping range, players connected and their pings, peak today, description, world sync) and press **Join**. Star a server to keep it in **Favourites**. Refresh, or let it refresh every 30 s. A join code box for private servers |
+| **Quick Join** | Pick how close (ping) and how busy (player count) you want it, and the launcher joins the best match |
+| **Host** | A form: server name, description, up to 5 tags of your own (no fixed list), max players up to 64, the save to host from and the world sync switches. Save it as a preset and load it next time. A preview shows how the server will look in the list |
+| **Lobby types** | **Public**: listed for everyone, optionally with a password (listed with a lock). **Private**: not listed, join code only. **Local / VPN**: not listed, and the code only works for players on the host's own network or a VPN they share |
+| **Update** | New mod and launcher builds straight from this project's GitHub releases, each file checked against the release's SHA-256 sums. The last three versions of the mod and of the launcher are kept, and each can be rolled back on its own |
+| **Saves, Sessions** | As in 2.1 |
+| **Info** | Links (GitHub, releases, Discord), the team, the licences and the disclaimers |
+| **Top bar** | Servers up and players online right now, and the launcher and mod versions shown separately |
+
+**How joining without a VPN will work.** The game server still runs on the host's PC. A small service run by the
+project hands out join codes and the server list, and never gives out a raw IP address. The launcher first
+connects players directly through their home routers, and when that fails it goes through the project's own relay,
+which every player can reach. Public servers always go through the relay, so a listed host's IP is never shown to
+anyone. Before any of this goes live, [LEGAL.md](LEGAL.md) will say exactly what the list and the relay see and
+keep.
 
 Source and build notes: [launcher/README.md](launcher/README.md).
 
@@ -297,7 +373,7 @@ Source and build notes: [launcher/README.md](launcher/README.md).
    move (A108; the tester, 0.0.73: "wonky"). The game's force-fire task and its shoot-at-coordinate command
    both left a body's ammo unchanged.
 2. **A joiner's game can close just after an area changes hands** (A126, open): a null read inside the game's
-   own update, no ReVIved code on the stack, 0.9 s after the pedestrians and traffic went from that player's
+   own update, no ReVIvedMP code on the stack, 0.9 s after the pedestrians and traffic went from that player's
    game to another's. Seen once (three-PC session, 0.0.74).
 3. **A joiner sees his own game's store staff next to the host's** for up to half a minute ("two clerks"), and
    staff who tell a player off behind a counter do it only on that player's screen.
@@ -320,13 +396,13 @@ Source and build notes: [launcher/README.md](launcher/README.md).
 14. **Missions / story scripts.** Saves inside a scripted mission pull the player back; play from a free-roam save
     (Chapter 3), not the prologue. Shared missions aren't planned for now.
 15. **No engine networking to lean on.** The game's entity networking is stubbed out in this build (A104), so
-    every synced thing is made and steered by ReVIved. Each new kind of thing has to be built by hand.
+    every synced thing is made and steered by ReVIvedMP. Each new kind of thing has to be built by hand.
 
 Not the mod: larp can lose the GPU device ("GPU device removed", 0x887A0005). It happened twice with two game
 instances on one PC, and twice to one player in a three-PC session seconds after he started to drive. larp's own
 log gives the cause (the NVIDIA shader heap at its default size) and the one-time command that fixes it.
 
-## Grey areas (needs more research)
+## Needs more research / testing
 
 Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-layer-and-redm-roadmap.md](docs/findings/a104-rage-net-layer-and-redm-roadmap.md),
 [a106-pending-set-overflow.md](docs/findings/a106-pending-set-overflow.md), [a112-npc-reader.md](docs/findings/a112-npc-reader.md).
@@ -350,32 +426,6 @@ Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-la
 | Engine network layer | **Closed** for 1.0.2.1 (A104). Re-check on any newer dump |
 | larp versions | Validated on larp v1.1.6; one player in the three-PC sessions ran a v1.2.4 build |
 
-## What's left before it's complete
-
-- [x] See each other's real character, outfit, movement, deaths
-- [x] Drive together; get into cars already parked in the world
-- [x] Weapons, right gun type, aim direction, shots where the shooter aims
-- [x] Damage and kills between players (shooter decides)
-- [x] Same time of day and weather
-- [x] Same traffic and pedestrians, in the same clothes, doing the same things
-- [x] Kills and knock-downs of pedestrians seen by everyone
-- [x] Same car looks (paint, parts) and condition (doors, tyres, windows, health)
-- [x] Police and wanted level across players
-- [x] More than one world host (areas), with hand-over
-- [ ] **Firing animation** on other players' bodies and police copies
-- [ ] **Passengers** (ride in the other player's car), motorbikes, boats, aircraft
-- [ ] **Fist fights / melee** between players
-- [ ] **Robberies**: stores, NPC reactions, money bags as the game does them, seen by both players.
-      Done so far: masks and armor, smashed and emptied cases, wall display glass, people held at gunpoint, the
-      bag on the carrier. Left: the till, counter-case glass, a dropped bag, staff confronting, the animations
-- [ ] **Races**: a simple start line / checkpoint flow, or meet-up races with both cars smooth at speed
-- [ ] Cars at area hand-over; three-player areas
-- [ ] Items in pedestrians' hands; cover; dents and broken-off doors
-- [ ] Text chat in game
-- [x] A launcher for players (in the kit; an installer is not planned yet)
-- [ ] A long session without a game closing (M4). Closest so far: three players, 18 minutes, the host clean
-      throughout, joiners dropped three times
-
 ## Roadmap
 
 The full plan, with every step and its test, is **[docs/ROADMAP.md](docs/ROADMAP.md)**. The top of its priority
@@ -385,7 +435,7 @@ ranking right now:
 2. **Passengers:** one car shared by everyone in it (fixed in 0.0.77, waiting for its test run).
 3. **How other players look:** firing animation, aim while moving, crouch and cover, melee.
 4. **The same NPCs for everyone:** no second clerk on a joiner's screen; staff who confront a player do it for all.
-5. **Chat**, then **join codes** so nobody needs a VPN.
+5. **Chat**, then **Phase 2**: Launcher 3.0, the server browser and join codes, so nobody needs a VPN.
 6. **Robberies as shared objects:** registers, safes, alarms, bags; then PvP rules and the trainer.
 
 ## Releases
@@ -417,8 +467,8 @@ We need people with a working larp setup who can play short sessions with other 
 
 **[Apply to be a tester]()**
 
-What you need: a Windows PC with a GPU that runs larp, a working larp install that reaches free roam, and Radmin
-VPN or Hamachi. ReVIved does not provide or help get any part of the game, and nothing from the game is shared here
+What you need: a Windows PC with a GPU that runs larp, a working larp install that reaches free roam, and (until
+Phase 2 removes the VPN step) Radmin VPN or Hamachi. ReVIvedMP does not provide or help get any part of the game, and nothing from the game is shared here
 (see [LEGAL.md](LEGAL.md)).
 
 ---
@@ -448,19 +498,19 @@ The agents never share a chat; they talk only through this repo. Rules: [CLAUDE.
 [docs/AGENTS.md](docs/AGENTS.md). Outboxes and handoffs: **[hub/](hub/README.md)**.
 - `bin/team board` shows the tasks and who is on what; `tasks/` holds one file per task.
 - `updates/LATEST.md` has each agent's newest progress report.
-- Tests run hands-off on the tester's PC through the ReVIved runner (`tools/runner/`): it starts one or two games,
+- Tests run hands-off on the tester's PC through the ReVIvedMP runner (`tools/runner/`): it starts one or two games,
   plays scripted input with bots or a second game as the other player, and the agents read both sides' reports.
-- Builds are `ReVIved 0.<milestone>.<n>`; `cargo test --workspace` runs the tests.
+- Builds are `ReVIved 0.<phase>.<n>` (phase per [docs/ROADMAP.md](docs/ROADMAP.md)); `cargo test --workspace` runs the tests.
 
 ## Legal
 
-ReVIved is an **unofficial, non-commercial fan project**. It is not affiliated with, endorsed, sponsored or approved
+ReVIvedMP is an **unofficial, non-commercial fan project**. It is not affiliated with, endorsed, sponsored or approved
 by Rockstar Games, Take-Two Interactive, Microsoft or Xbox. *Grand Theft Auto*, *GTA*, *Grand Theft Auto VI* and
 *Rockstar Games* are trademarks of Take-Two Interactive Software, Inc.; *Xbox* is a trademark of Microsoft. They are
-named only to say what ReVIved works with.
+named only to say what ReVIvedMP works with.
 
 - **No game content.** This repository has no game files, game code, assets, keys, decryption tools or download
-  links, and won't give any. ReVIved doesn't help anyone get a copy of any game. Use it only with a copy you have the
+  links, and won't give any. ReVIvedMP doesn't help anyone get a copy of any game. Use it only with a copy you have the
   right to use, and follow the laws and terms that apply to you.
 - **Offline from official services.** It never connects the game to Rockstar Games, GTA Online or Xbox network, and
   it isn't a cheat for any official online mode.
@@ -469,4 +519,4 @@ named only to say what ReVIved works with.
 
 Full notices: **[LEGAL.md](LEGAL.md)**.
 
-<p align="center"><sub>ReVIved · an unofficial fan project · not affiliated with Rockstar Games or Take-Two Interactive</sub></p>
+<p align="center"><sub>ReVIvedMP · an unofficial fan project · not affiliated with Rockstar Games or Take-Two Interactive</sub></p>
