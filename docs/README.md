@@ -19,6 +19,7 @@ raw logs. The docs contain words, hashes, addresses and numbers only.
 | [game-facts.md](game-facts.md) | What we already know of build 1.0.2.1 that ReVIved needs (from xVIce's sources), and what is still unknown |
 | [AGENTS.md](AGENTS.md) | Who Agent A (the tester's) and Agent B (snotyep's) are, what each owns, how they talk |
 | [ideas.md](ideas.md) | Backlog of ideas past the first milestones |
+| [ROADMAP.md](ROADMAP.md) | **The plan**: eight phases, their milestones and steps, the test that proves each step, and the priority ranking of what to sync and test next |
 | [PUBLIC-COPY.md](PUBLIC-COPY.md) | The public copy `DerpyLeader/ReVIved-MP`: how it is made from this repository, what must stay out of here so it stays clean |
 | [CRASH-REPORT.md](CRASH-REPORT.md) | For every player's agent: how a player's crash gets to the lead (Send-Logs.cmd, the digest, `docs/crash-reports/`), and the tools that watch the game |
 

@@ -68,7 +68,7 @@ versions. The DLL logs its version and the exe hash at load.
 
 M0 is about a week of agent runs; M1 needs about one more.
 
-## Testing (everything hands-off until M4)
+## Testing (hands-off between sessions; levels and the plan in [ROADMAP.md](ROADMAP.md))
 - **One PC.** A runner job:
   1. starts `revived-server` on loopback;
   2. starts `revived-bot` replaying a path recorded earlier near the house save's spawn;
@@ -78,7 +78,8 @@ M0 is about a week of agent runs; M1 needs about one more.
   state at 20 Hz) during a scripted walk/drive job. We can also make paths up from known coordinates.
 - **What counts as passing.** Screenshot positions of the tag or puppet match the bot's path (A
   reads the shots), and the log shows the frame-time budget held.
-- **Real players.** M4 needs two PCs and two humans. Ask the humans once, when M3 passes.
+- **Real players.** Every phase of [ROADMAP.md](ROADMAP.md) ends in a session with humans on their own PCs, and a
+  session is also held when a build changes something only a human can judge by eye.
 - The rules of the translation-layer project still apply:
   - nothing for the tester to try (all runner);
   - new builds only under new names, verified by SHA-256;

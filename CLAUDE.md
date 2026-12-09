@@ -59,8 +59,10 @@ Push, then `bin/team done <id> "one-line summary"`. Stopping before it's done: w
 end of every session; `bin/update --none` if nothing was done. The heartbeat Action (every 6 hours) writes
 "no updates" for a silent agent and rebuilds `updates/LATEST.md`. Never edit `LATEST.md` by hand.
 
-## Build versions: `ReVIved 0.<milestone>.<n>`
-M0 builds are `0.0.<n>`, M1's are `0.1.<n>`, and so on (0.1.3 is M1's third build). The version lives in the root
+## Build versions: `ReVIved 0.<phase>.<n>`
+The plan is [docs/ROADMAP.md](docs/ROADMAP.md) (phases, milestones, steps, priority ranking; tasks name their step,
+e.g. `A131 (P1.1.5) ...`). Builds stay `0.0.<n>` until Phase 1's exit test passes, then `0.1.<n>` while working
+towards Phase 2, and so on. The version lives in the root
 `Cargo.toml` (`[workspace.package] version`); bump `<n>` in the same commit as any change that goes into a build
 for the tester's PC. The DLL logs its version and the larp exe's SHA-256 at load. Drop-in zips are
 `ReVIved-<version>.zip`. Separate from xVIce versions.
@@ -86,8 +88,9 @@ your update's 4th field. A scheduled run that hits one writes the plan and moves
 - No "try this", kits or launchers for the tester, **unless the tester says they're at their PC** and want something.
 - **New builds on the PC only under new names** in their own folder, never overwriting an existing exe, DLL or
   launcher, and every copy **verified by SHA-256**.
-- Until M4, other players are a bot (`revived-bot`) on loopback. M4 (two PCs, two humans) is asked for once, when
-  M3 passes.
+- Between sessions, other players are bots (`revived-bot`) or a second game on the same PC. Sessions with humans on
+  their own PCs end each phase of docs/ROADMAP.md, and are asked for when a build changes something only a human can
+  judge by eye.
 
 ## Never
 - Never commit game files, extracted game images, screenshots or raw logs. Words, hashes, addresses and numbers only.

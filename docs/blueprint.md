@@ -167,6 +167,9 @@ right. Aircraft and boats are the same message with a different type
   private (README "Needs a human").
 
 ## 8. Milestones
+**Replaced on 2026-12-09 by [ROADMAP.md](ROADMAP.md)** (phases, milestones and steps). M0–M3 were met; the
+table below is kept as history.
+
 | | Name | Done when | Who |
 |---|---|---|---|
 | M0 | Foundations | DLL loads under larp and logs the local player's position. Server and bot run. Protocol tests pass in CI. | A + B |

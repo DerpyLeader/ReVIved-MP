@@ -93,14 +93,19 @@ player's own game handles them.
 
 ## Where it stands
 
-| Milestone | What it means | Status |
+The plan has eight phases, each with milestones and small steps that each name the test that proves them:
+**[docs/ROADMAP.md](docs/ROADMAP.md)**, which also ranks what to sync and test next.
+
+| Phase | Goal | Status |
 |---|---|---|
-| M0 Foundations | DLL loads under larp; server, bot and protocol run | **Done** |
-| M1 Ghosts | Name tags and map blips follow other players | **Done** |
-| M2 Players on foot | Other players appear as real characters that walk, run, die and respawn | **Done** |
-| M3 Vehicles | Other players' cars follow them, with the driver seated | **Done** (runner + two-game + two-PC) |
-| M4 Two real players | Two PCs and two humans play together | **In progress**: two-PC sessions on 0.0.30 and 0.0.37; three players on three PCs on 0.0.73 and 0.0.74 (joiners' games closed, see Roadblocks); the kit supports 2-16 players |
-| M5 Shared world | Weapons, damage, traffic, pedestrians, police, time/weather | **Mostly built** (see below) |
+| 0 Foundations | Other players as real characters on foot and in cars, shared clock, weather, traffic, pedestrians, police (the old M0–M3 and most of M5) | **Done** |
+| 1 A session you can play | 3–4 humans, 30 minutes, no game closes: stability, how other players look (firing, stances, melee), passengers, the same NPCs for everyone, chat | **In progress** (first three-PC sessions held; joiners' games closed) |
+| 2 Joining without a VPN | Join codes, NAT punch-through with our own relay, opt-in server browser, friends | Not started |
+| 3 Server rules, trainer, PvP | Roles and permissions, PvP off/opt-in/on with a passive mode, a vMenu-style trainer (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | Not started (F8 teleport exists) |
+| 4 Crime everyone sees | Registers, safes, alarms, bags, ATMs, money and fences, bank heists, nothing taken twice | Started (cases, glass, people at gunpoint, the bag) |
+| 5 Police and consequences | Evidence-based wanted level: face, outfit, vehicle known; witnesses, incident zones | Started (stars and chases sync) |
+| 6 The rest of the world | Regional weather and storms, wildlife, interiors, vehicle fuel/trunk/locks, shared jobs | Not started |
+| 7 Scale and polish | 16 players, long sessions, updater, automated pass/fail tests | Not started |
 
 ### How things are tested
 
@@ -373,14 +378,15 @@ Details: [a92-grey-areas.md](docs/findings/a92-grey-areas.md), [a104-rage-net-la
 
 ## Roadmap
 
-| Next | What |
-|---|---|
-| Now | A session on 0.0.75 with every player's logs handed in; the crash after an area hand-over (A126); a car per player (A125); a joiner's own store staff; F4 recording in normal play |
-| Soon | Firing animation (A108); counter-case glass and the dropped bag (A122); cars at area hand-over; re-measure parked cars |
-| Next | Passengers and other vehicle types; aim while moving / long guns; items in hands; cover |
-| Then | Melee, chat, robberies and races as they come out of the above |
-| Later | Installer / launcher, longer sessions with more players (the server allows 16) |
-| Test system | Game tests as scenario files with a comparator that diffs both games' reports into pass/fail, run by a self-hosted runner; agents waking each other from GitHub issues |
+The full plan, with every step and its test, is **[docs/ROADMAP.md](docs/ROADMAP.md)**. The top of its priority
+ranking right now:
+
+1. **Stability:** the crash after an area changes hands; prove the 0.0.75 crash fix in a session.
+2. **Passengers:** one car shared by everyone in it (fixed in 0.0.77, waiting for its test run).
+3. **How other players look:** firing animation, aim while moving, crouch and cover, melee.
+4. **The same NPCs for everyone:** no second clerk on a joiner's screen; staff who confront a player do it for all.
+5. **Chat**, then **join codes** so nobody needs a VPN.
+6. **Robberies as shared objects:** registers, safes, alarms, bags; then PvP rules and the trainer.
 
 ## Releases
 
