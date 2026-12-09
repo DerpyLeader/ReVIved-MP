@@ -54,6 +54,13 @@ pub const AREA_LEAVE_M: f64 = 160.0;
 pub const TRACK_EVERY_US: u64 = 5_000_000;
 /// A118: when two hosts meet, the one that moved this much more in the last 5-10 s follows the other.
 pub const AREA_MOVED_MARGIN_M: f64 = 15.0;
+/// c93-109 (the tester saw NPCs twice on a joiner): a player that keeps jumping across the area edges (a
+/// teleport, a loading screen that puts it back at its spawn, the trainer) was switched between hosting and
+/// following 13 times, twice a second at worst; each switch made its game spawn its own NPCs next to the
+/// host's copies. A player's source now stays at least this long after a change, unless it is more than
+/// [`AREA_FAR_M`] from its host or its host stops hosting.
+pub const AREA_DWELL_US: u64 = 10_000_000;
+pub const AREA_FAR_M: f64 = 2.0 * AREA_LEAVE_M;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbientStats {
@@ -116,6 +123,9 @@ pub struct Ambient {
     track: BTreeMap<u8, Option<Track>>,
     /// A116: players with a wanted level above 0, and the level (from their Wanted events).
     wanted: BTreeMap<u8, u8>,
+    /// c93-109: when each player's source last changed, and the server time of the current `place`.
+    changed_us: BTreeMap<u8, (u64, u8)>,
+    now_us: u64,
     last_relay_us: Option<u64>,
     outfit_seq: u64,
     /// B119: per player, (start of the current 1 s window, kills passed on in it).
@@ -215,7 +225,15 @@ impl Ambient {
                 None => *t = Some(Track { pos: *pos, older: *pos, newer: *pos, newer_us: now_us }),
             }
         }
+        self.now_us = now_us;
         self.assign()
+    }
+
+    /// c93-109: `id` got its current source less than [`AREA_DWELL_US`] ago (a source handed over since, by a
+    /// wanted take-over, doesn't count).
+    fn settling(&self, id: u8) -> bool {
+        let now = self.source.get(&id).copied();
+        self.changed_us.get(&id).is_some_and(|(t, s)| Some(*s) == now && self.now_us.saturating_sub(*t) < AREA_DWELL_US)
     }
 
     fn pos(&self, id: u8) -> Option<[f64; 3]> {
@@ -272,6 +290,9 @@ impl Ambient {
                         } else {
                             *b
                         };
+                        if self.settling(loser) {
+                            continue; // c93-109: it only just became a host; it joins once it has settled
+                        }
                         merged = Some((loser, if loser == *a { *b } else { *a }));
                         break 'pairs;
                     }
@@ -288,7 +309,7 @@ impl Ambient {
             .map(|(p, s)| {
                 let ok = self.source.get(s) == Some(s)
                     && match (self.pos(*p), self.pos(*s)) {
-                        (Some(a), Some(b)) => dist(a, b) <= AREA_LEAVE_M,
+                        (Some(a), Some(b)) => dist(a, b) <= AREA_LEAVE_M || (self.settling(*p) && dist(a, b) <= AREA_FAR_M),
                         _ => true,
                     };
                 (*p, ok)
@@ -346,6 +367,11 @@ impl Ambient {
                 changed.push((*id, now));
             }
         }
+        for (id, src) in &changed {
+            self.changed_us.insert(*id, (self.now_us, *src));
+        }
+        let track = &self.track;
+        self.changed_us.retain(|id, _| track.contains_key(id));
         self.stats.host_changes += changed.len() as u64;
         changed
     }
@@ -704,6 +730,29 @@ mod tests {
 
     const FAR: [f64; 3] = [2000.0, 0.0, 0.0];
     const HOME: [f64; 3] = [0.0, 0.0, 0.0];
+
+    /// c93-109: a joiner jumping back and forth across the area edges (warps, loading screens) is no longer
+    /// switched between hosting and following every half second.
+    #[test]
+    fn jumping_across_the_edges_does_not_flap() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(3, true);
+        a.place(&[(1, HOME), (3, [10.0, 0.0, 0.0])], 0);
+        assert_eq!(a.source_of(3), 1);
+        // The c93-109 pattern: 310 m (spawn after a loading screen), 6 m (warped back), 164 m, 50 m, 170 m...
+        let jumps = [310.0, 6.0, 164.0, 50.0, 170.0, 30.0, 200.0, 6.0];
+        let mut changes = 0;
+        for (k, d) in jumps.iter().enumerate() {
+            changes += a.place(&[(1, HOME), (3, [*d, 0.0, 0.0])], 1_000_000 + k as u64 * 500_000).len();
+        }
+        assert_eq!(changes, 0, "within the dwell and within {AREA_FAR_M} m: it keeps following");
+        // Really far for good: it hosts its own area (at once, dwell or not).
+        assert_eq!(a.place(&[(1, HOME), (3, [AREA_FAR_M + 50.0, 0.0, 0.0])], 6_000_000), vec![(3, 3)]);
+        // Back near at once: it stays the host of its area for the dwell, then joins.
+        assert_eq!(a.place(&[(1, HOME), (3, [20.0, 0.0, 0.0])], 6_500_000), vec![]);
+        assert_eq!(a.place(&[(1, HOME), (3, [20.0, 0.0, 0.0])], 6_000_000 + AREA_DWELL_US + 1), vec![(3, 1)]);
+    }
 
     #[test]
     fn a_player_left_behind_hosts_its_area_and_the_one_who_comes_back_follows() {
