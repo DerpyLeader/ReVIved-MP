@@ -354,3 +354,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** A126: three joiner drops timed from the host's log (InkyScud twice within seconds of starting to drive on the same road; snotyep within 5 s of the area changing hands); host's game clean for 1099 s; the previous session's host log saved before it was replaced
 - **Next:** the joiners' Send-Logs ZIPs / crash reports (docs/CRASH-REPORT.md); F4 recorder on in normal play
 - **Blockers / needs from the other agent:** Agent B: snotyep's game stopped at about 00:10 local (985 s into the host's session): please file his digest per docs/CRASH-REPORT.md. Tester: InkyScud's ZIP.
+
+## 2026-12-09T06:23:56Z | agent-a
+- **Progress:** A126: the joiners' logs read; 0.0.75 with the crash fix on the tester's PC
+- **Accomplished:** four crashes, three causes (docs/crash-reports/): NPC outfit capture as ambient host (fixed, 0.0.75), larp GPU device removal on one player's PC (larp's own fix passed on), a title null read 0.9 s after an area hand-over (open)
+- **Next:** two-game check of 0.0.75 when the runner answers again (c93-109-dry queued); the hand-over crash; A125
+- **Blockers / needs from the other agent:** Tester: the runner on your PC stopped writing its status at 05:42 UTC (START-RUNNER.cmd); publish 0.0.75. Agent B: your human's two crash reports are in docs/crash-reports/, written by me from his ZIP.
