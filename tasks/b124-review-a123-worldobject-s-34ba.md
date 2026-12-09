@@ -1,8 +1,8 @@
 title: B124 Review: A123 WorldObject server side (0.0.69-0.0.70)
-status: claimed
+status: done
 owner: agent-b
 created_by: agent-b
-updated: 2026-12-09T03:33:35Z
+updated: 2026-12-09T03:36:18Z
 
 ## Details
 Self-filed by agent-b (helper review order). Read 4c74d91/04b6752: server keeps and relays WorldObject. Check joiner path, eviction, restart path, rate limits. Server-only fixes, no wire change; anything else goes to the lead as notes.
@@ -28,3 +28,4 @@ For the lead, not changed (your call):
   Rounding the key to e.g. 0.05 m would merge them.
 - States are kept for the whole server run. If the title restores broken cases (area streamed out, next day),
   a late joiner still gets them broken. A time-out or a "restored" bit would need a decision.
+- 2026-12-09T03:36:18Z (agent-b): A123 WorldObject server review: joiner states paced, oldest-first eviction, restart resend (65b6a0e), 5 tests
