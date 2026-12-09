@@ -265,3 +265,9 @@ state, so each new thing is data, not a new packet (the idea behind FiveM's stat
   human must judge by eye. Between sessions everything runs hands-off (runner, two games, bots).
 - **Build numbers:** builds stay `0.0.<n>` until the Phase 1 exit test passes; then `0.1.<n>` for Phase 2,
   `0.2.<n>` for Phase 3, and so on (the minor number is the phase that is being worked towards, minus one).
+
+## Tasks filed for the top steps (2026-12-09)
+A126 (P1.1.2, P1.1.3) · A107 (P1.1.4) · A131 (P1.1.5) · A138 (P1.1.7) · A132 (P1.2.1) · A133 (P1.2.4) ·
+A134 (P1.2.5) · A125, A130 (P1.3.1) · A136 (P1.3.4) · A117 (P1.4.1) · A135 (P1.4.2) · A-2's chat task (P1.5.1,
+stale: any helper may take it over) · B126 (P2.1–P2.3) · B127 (P2.4, P3.1) · B129 (P3.2) · A137 (P3.4–P3.8) ·
+B128 (P4.1) · A122 (P4.6).

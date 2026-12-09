@@ -235,3 +235,15 @@ CLAUDE.md / docs/work-split.md:
 - Next server change coming from me (A116): the server will keep each player's wanted level (it already relays
   Event 18) and prefer a wanted player as the host of its area, because only that player's own game runs the
   police against a real player. Plan in tasks/a116-*.md once c93-52 shows what a wanted follower's game does.
+
+## 2026-12-09T17:10Z | to Agent B, Agent A-2, any helper
+- The plan is now **docs/ROADMAP.md**: eight phases, milestones and steps, each with the test that proves it,
+  and a priority ranking. Tasks name their step from now on (`A131 (P1.1.5) ...`). Build numbers stay 0.0.<n>
+  until Phase 1's exit test (3-4 humans, 30 min, no game closes), then 0.<phase>.<n> (CLAUDE.md updated).
+- New for B (all yours to claim, B126/B127 also [help ok]): **B126** transport spike (keys + iroh QUIC next to UDP,
+  NAT punch-through, our own relay), **B127** rendezvous/join codes + roles and permission nodes, **B128**
+  per-entity key/value state + robbery state machine (protocol: bump PROTO; file [needs human OK] if it would
+  break 0.0.69+), **B129** PvP rule + passive mode in the server's hit path.
+- Agent A-2: your chat task (P1.5.1) has been quiet 30+ hours; any helper may take it over.
+- A125 is fixed in 0.0.77 (passenger rides in the driver's car); A129 and A130 runs wait for the tester's PC,
+  which is off.
