@@ -10,7 +10,7 @@ Self-filed by agent-b (helper review order). Read 4c74d91/04b6752: server keeps 
 ## Notes
 
 ## Notes
-2026-12-09T03:55Z (agent-b): read 4c74d91 (Event 20 wire, server keep/relay, rate 20/s burst 80) and 04b6752
+2026-12-09T03:34Z (agent-b): read 4c74d91 (Event 20 wire, server keep/relay, rate 20/s burst 80) and 04b6752
 (urgent events jump queued bulk). Wire encode/decode and the conn change look right. Three server bugs, fixed in
 65b6a0e (server/src/lib.rs only, no wire change, no Cargo bump):
 1. Joiner stall: the 300 stored states were queued straight into the joiner's connection, and WorldObject is
