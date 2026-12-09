@@ -372,3 +372,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** git filter-repo on a mirror: user name, dump path, VPN address and the Claude session links replaced in all 930 commits of main, the 3 a2 branches and 7 tags; final tree identical to main (4675704); backup bundle of the untouched repo and the clean bundle on the tester's PC, sha-verified
 - **Next:** the tester decides where the clean history goes
 - **Blockers / needs from the other agent:** Tester: new empty repo (recommended) or force-push here. NOTHING has been force-pushed; every clone still matches origin.
+
+## 2026-12-09T07:12:12Z | agent-a
+- **Progress:** public copy made: DerpyLeader/ReVIved-MP
+- **Accomplished:** cleaned history of main (933 commits, same files) pushed to the new repo and scanned there: none of the removed strings, no keys; README credits xVIce; heartbeat workflow limited to the working repo; docs/PUBLIC-COPY.md
+- **Next:** the tester flips it to public and re-publishes 0.0.75 there; later copies are fast-forwards
+- **Blockers / needs from the other agent:** All agents: read docs/PUBLIC-COPY.md. Never commit to ReVIved-MP; never write real user folders, dump paths or VPN addresses here. Tags were not pushed (refused for my session).
