@@ -325,7 +325,10 @@ impl World {
                             let at = engine::position(o);
                             let did = match mode {
                                 "glass" => self.native(0x091C_F70C_D19B_72E9).map(|n| {
-                                    cmd::invoke(n, Args::new().handle(ho).vec3(at).f32(3.0).vec3(Vec3::new(0.0, 0.0, -1.0)).f32(1000.0).i32(0).bool(true), 0);
+                                    // objtest glass MODEL [P9] [P10]: the int and the flag after the damage.
+                                    let p9 = c.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                                    let p10 = line.split_whitespace().nth(4).is_none_or(|v| v != "0");
+                                    cmd::invoke(n, Args::new().handle(ho).vec3(at).f32(3.0).vec3(Vec3::new(0.0, 0.0, -1.0)).f32(1000.0).i32(p9).bool(p10), 0);
                                     "BREAK_ENTITY_GLASS"
                                 }),
                                 "frag" => self.native(0x4064_66F5_5553_0CC3).map(|n| {
@@ -597,6 +600,126 @@ impl World {
                         None => "no cower native".into(),
                     }
                 }
+                "react" => {
+                    // react cower|hands|intim|intimn|clear [K]: the K-th nearest real NPC on foot gets the
+                    // title's cower, hands-up or intimidated task (towards us), to see which task types each
+                    // puts in its list (pedscan) next to what a threatened guard has by himself (366, 358, 367).
+                    let k = b.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+                    let me_at = engine::position(local);
+                    let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(self.amb_peds.values().map(|(c, _, _, _)| c.ptr)).collect();
+                    let mut near: Vec<(f32, usize)> = engine::Pool::Peds
+                        .live()
+                        .into_iter()
+                        .filter(|p| *p != local && !ours.contains(p) && crate::game::puppet::human_ped(*p) && engine::ped_vehicle(*p).is_none() && engine::death_state(*p) == 0 && ped_has_tasks(*p))
+                        .map(|p| (engine::position(p).distance(me_at), p))
+                        .collect();
+                    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    match near.get(k - 1).copied() {
+                        None => "no such NPC".to_string(),
+                        Some((d, p)) => {
+                            let hp = Handle(engine::script_handle(p));
+                            let did = match a {
+                                Some("cower") => self.native(N_TASK_COWER).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(hp).i32(15_000).handle(Handle::NONE).i32(0), 0);
+                                    "TASK_COWER 15 s".to_string()
+                                }),
+                                Some("hands") => self.native(N_TASK_HANDS_UP).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(hp).i32(15_000).handle(me).i32(-1).i32(0), 0);
+                                    "TASK_HANDS_UP 15 s".to_string()
+                                }),
+                                Some("intim") | Some("intimn") => self.native(N_TASK_INTIMIDATED).map(|n| {
+                                    let p2 = if a == Some("intimn") { -1 } else { 0 };
+                                    let r = cmd::invoke(n, Args::new().handle(hp).handle(me).i32(p2).bool(false).bool(false).bool(false).bool(false).bool(false), 1).bool();
+                                    format!("_TASK_INTIMIDATED_2 p2={p2} -> {r}")
+                                }),
+                                Some("clear") => self.native(0xE950_0D32_1E10_C3ED).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(hp).bool(false).bool(false), 0);
+                                    "CLEAR_PED_TASKS".to_string()
+                                }),
+                                _ => None,
+                            };
+                            format!("{} on #{:04x}@{d:.0}m", did.unwrap_or_else(|| "nothing (mode or native missing)".into()), engine::entity_id(p) & 0xffff)
+                        }
+                    }
+                }
+                "reactcopy" => {
+                    // reactcopy cower|surrender|clear [K]: our K-th nearest copy of the host's NPCs is treated as
+                    // if the host reported it cowering / intimidated (the same path a real report takes).
+                    if a == Some("clear") {
+                        self.test_act.clear();
+                        "no copy is forced any more".to_string()
+                    } else {
+                        let k = b.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+                        let me_at = engine::position(local);
+                        let mut near: Vec<(f32, u16)> = self
+                            .amb_peds
+                            .iter()
+                            .filter(|(_, (c, e, _, _))| c.live() && engine::ped_vehicle(c.ptr).is_none() && e.flags & revived_proto::ambient_flags::DEAD == 0 && ped_has_tasks(c.ptr))
+                            .map(|(key, (c, _, _, _))| (engine::position(c.ptr).distance(me_at), *key))
+                            .collect();
+                        near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                        match near.get(k - 1).copied() {
+                            None => "no such copy".to_string(),
+                            Some((d, key)) => {
+                                let f = if a == Some("cower") { act::COWER } else { act::SURRENDER };
+                                self.test_act.insert(key, f);
+                                format!("copy #{key:04x}@{d:.0}m forced act={f:02x}")
+                            }
+                        }
+                    }
+                }
+                "reactmode" => {
+                    // reactmode intim|hands|cower: how an intimidated original's copy shows it (SURRENDER_MODE).
+                    let m = match a { Some("hands") => 1, Some("cower") => 2, _ => 0 };
+                    SURRENDER_MODE.store(m, Relaxed);
+                    format!("surrender mode {m}")
+                }
+                "view" => {
+                    // view body | view react | view npc K | view obj MODEL | view X Y Z, then an optional
+                    // distance: stands us so that the camera, as it points now, looks at that from D metres
+                    // (2.2) past our shoulder. For screenshots that show what a test did.
+                    let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+                    let me_at = engine::position(local);
+                    let nearest = |it: &mut dyn Iterator<Item = usize>| it.map(|p| (engine::position(p).distance(me_at), p)).min_by(|x, y| x.0.total_cmp(&y.0)).map(|x| engine::position(x.1));
+                    let (target, rest): (Option<Vec3>, usize) = match a {
+                        Some("body") => (nearest(&mut self.actors.values().filter(|x| x.live()).map(|x| x.ptr)), 1),
+                        Some("react") => (nearest(&mut self.amb_peds.iter().filter(|(k, (c, _, _, _))| c.live() && self.test_act.contains_key(k)).map(|(_, (c, _, _, _))| c.ptr)), 1),
+                        Some("flagged") => (nearest(&mut self.amb_peds.values().filter(|(c, e, _, _)| c.live() && ped_act(e).flags & (act::COWER | act::SURRENDER) != 0).map(|(c, _, _, _)| c.ptr)), 1),
+                        Some("npc") => {
+                            let k = b.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+                            let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(self.amb_peds.values().map(|(c, _, _, _)| c.ptr)).collect();
+                            let mut near: Vec<(f32, usize)> = engine::Pool::Peds.live().into_iter().filter(|p| *p != local && !ours.contains(p) && crate::game::puppet::human_ped(*p) && engine::ped_vehicle(*p).is_none()).map(|p| (engine::position(p).distance(me_at), p)).collect();
+                            near.sort_by(|x, y| x.0.total_cmp(&y.0));
+                            (near.get(k - 1).map(|x| engine::position(x.1)), 2)
+                        }
+                        Some("obj") => {
+                            let want = b.and_then(|m| u32::from_str_radix(m, 16).ok());
+                            (nearest(&mut engine::Pool::Objects.live().into_iter().filter(|o| want.is_some_and(|m| engine::model_of(*o) as u32 == m) && engine::position(*o).distance(me_at) <= 14.0)), 2)
+                        }
+                        _ => {
+                            let v: Vec<f32> = words.iter().take(3).filter_map(|w| w.parse::<f32>().ok()).collect();
+                            (if v.len() == 3 { Some(Vec3::new(v[0], v[1], v[2])) } else { None }, 3)
+                        }
+                    };
+                    let dist = words.get(rest).and_then(|w| w.parse::<f32>().ok()).unwrap_or(2.2).clamp(0.8, 8.0);
+                    match target {
+                        None => "nothing to look at".to_string(),
+                        Some(t) => {
+                            // On our side of it (a wall display has a wall behind it), facing it, and the
+                            // camera cut to behind us (`_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH`,
+                            // fn 0x3CE3DB0: two floats).
+                            let (dx, dy) = (me_at.x - t.x, me_at.y - t.y);
+                            let l = dx.hypot(dy);
+                            let (ux, uy) = if l > 0.3 { (dx / l, dy / l) } else { (1.0, 0.0) };
+                            // Looking along (-ux,-uy); we stand 0.6 m to the right of that line.
+                            let to = Vec3::new(t.x + ux * dist - uy * 0.6, t.y + uy * dist + ux * 0.6, me_at.z);
+                            engine::set_entity_position(local, to, true);
+                            engine::set_entity_heading(local, ux.atan2(-uy));
+                            let cut = self.native(0x19A2_2EB7_9460_2C16).map(|n| cmd::invoke(n, Args::new().f32(0.0).f32(0.0), 0)).is_some();
+                            format!("looking at ({:.1},{:.1},{:.1}) from ({:.1},{:.1},{:.1}), {dist:.1} m, camera cut={cut}", t.x, t.y, t.z, to.x, to.y, to.z)
+                        }
+                    }
+                }
                 "bodyref" => {
                     // bodyref MODE [inject]: how players' extra outfit asset (the stash bag) is put on their
                     // bodies here (dedicated::body_ref_mode), and with `inject` every player is treated as
@@ -625,9 +748,6 @@ impl World {
                             let h = engine::heading(bp);
                             let target = Vec3::new(at.x - h.sin() * 30.0, at.y + h.cos() * 30.0, at.z + 0.4);
                             let ammo = ammo_of(bp, weapon);
-                            if let Some(nb) = self.native(0x6DD4_FCE4_5896_28AC) {
-                                cmd::invoke(nb, Args::new().handle(hb).f32(1.0).f32(1.0), 0);
-                            }
                             let did = match a {
                                 Some("trig") => self.native(0xEAAB_194F_B3A8_0D82).map(|n| {
                                     cmd::invoke(n, Args::new().handle(hb).vec3(target).bool(true).f32(1.0).i32(0).f32(1.0), 2);

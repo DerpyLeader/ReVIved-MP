@@ -94,6 +94,16 @@ impl World {
                 let s = unsafe { self.state_line(local, peers) };
                 self.cmd.log.push(format!("rec: MARK {n}"));
                 self.cmd.log.push(format!("state: label=m{n} {s}"));
+                // What the people around us run at this moment (the tester marks what he sees them do: a
+                // guard on his knees, a clerk in a corner): the title's NPCs here, and our copies of the
+                // host's, six nearest each.
+                for copies in [false, true] {
+                    let mut lines = self.ped_scan(local, 6, copies);
+                    lines.pop();
+                    for l in lines {
+                        self.cmd.log.push(format!("pedscan: label=m{n}{} {l}", if copies { "-copies" } else { "" }));
+                    }
+                }
                 self.menu.log = Some(format!("mark {n}"));
             }
             self.rec.key_down = down;
@@ -160,7 +170,10 @@ impl World {
                         let host = (e.flags & revived_proto::ambient_flags::DEAD != 0) as u8;
                         // Bit 0 down, bit 1 cowering (host's report); bit 2: the copy cowers here.
                         let cowers = ped_has_tasks(a.ptr) && n_cowering.is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(a.ptr))), 1).bool());
-                        let down = (ped_act(e).flags & act::DOWN != 0) as u8 | ((ped_act(e).flags & act::COWER != 0) as u8) << 1 | (cowers as u8) << 2;
+                        // Bit 3: the host reports it intimidated; bit 4: the copy runs the intimidated task here.
+                        let intim_here = ped_task_list(a.ptr).iter().any(|t| t.0 == TASK_TYPE_INTIMIDATED);
+                        let cowers = cowers || ped_task_list(a.ptr).iter().any(|t| t.0 == TASK_TYPE_COWER && t.3);
+                        let down = (ped_act(e).flags & act::DOWN != 0) as u8 | ((ped_act(e).flags & act::COWER != 0) as u8) << 1 | (cowers as u8) << 2 | ((ped_act(e).flags & act::SURRENDER != 0) as u8) << 3 | (intim_here as u8) << 4;
                         now.insert((true, *key as u32), (host, down, u32::from(engine::death_state(a.ptr)), ped_has_health(a.ptr), ped_has_tasks(a.ptr)));
                     }
                 }
@@ -169,7 +182,10 @@ impl World {
                     if p == local || ours.contains(&p) || !crate::game::puppet::human_ped(p) || engine::position(p).distance(me) > 30.0 {
                         continue;
                     }
-                    now.insert((false, engine::entity_id(p) & 0xffff), (0, 0, u32::from(engine::death_state(p)), ped_has_health(p), ped_has_tasks(p)));
+                    // Our own NPCs: bit 1 runs the cower task, bit 3 runs the intimidated task (what we report).
+                    let tl = if ped_has_tasks(p) { ped_task_list(p) } else { Vec::new() };
+                    let fear = (tl.iter().any(|t| t.0 == TASK_TYPE_COWER && t.3) as u8) << 1 | (tl.iter().any(|t| t.0 == TASK_TYPE_INTIMIDATED && t.3) as u8) << 3;
+                    now.insert((false, engine::entity_id(p) & 0xffff), (0, fear, u32::from(engine::death_state(p)), ped_has_health(p), ped_has_tasks(p)));
                 }
                 for (k, v) in &now {
                     let old = self.rec.npcs.get(k);
@@ -192,10 +208,16 @@ impl World {
                 // Object sync counters, when they change.
                 {
                     use objects::{OBJ_ALREADY, OBJ_APPLIED, OBJ_GAVE_UP, OBJ_IN, OBJ_SENT, OBJ_TRIES};
-                    let c = [OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), OBJ_TRIES.load(Relaxed), OBJ_GAVE_UP.load(Relaxed), NPC_COWERS.load(Relaxed)];
+                    let c = [OBJ_SENT.load(Relaxed), OBJ_IN.load(Relaxed), OBJ_APPLIED.load(Relaxed), OBJ_ALREADY.load(Relaxed), OBJ_TRIES.load(Relaxed), OBJ_GAVE_UP.load(Relaxed), NPC_COWERS.load(Relaxed) + (NPC_SURRENDERS.load(Relaxed) << 32)];
                     if c != self.rec.sync {
-                        out.push(format!("rec: objsync sent={} in={} applied={} already={} tries={} gave_up={} pending={} npc_cowers={}", c[0], c[1], c[2], c[3], c[4], c[5], self.objs.pending.len(), c[6]));
+                        out.push(format!("rec: objsync sent={} in={} applied={} already={} tries={} gave_up={} pending={} npc_cowers={} npc_surrenders={}", c[0], c[1], c[2], c[3], c[4], c[5], self.objs.pending.len(), c[6] & 0xffff_ffff, c[6] >> 32));
                         self.rec.sync = c;
+                    }
+                }
+                if let Ok(mut n) = BODY_REF_NOTE.lock() {
+                    if !n.is_empty() {
+                        out.push(format!("rec: bodyref {}", n.trim()));
+                        n.clear();
                     }
                 }
                 let shots = COPY_DEATH_SHOTS.load(Relaxed) + DOWNED_SHOTS.load(Relaxed);

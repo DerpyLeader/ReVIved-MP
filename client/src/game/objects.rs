@@ -16,6 +16,7 @@ use super::*;
 
 const N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX: u64 = 0x4064_66F5_5553_0CC3;
 const N_SET_ENTITY_FULLY_LOOTED: u64 = 0x7001_6772_9430_A0C2;
+const N_BREAK_ENTITY_GLASS: u64 = 0x091C_F70C_D19B_72E9;
 
 const NEAR_M: f32 = 22.0;
 const EVERY_MS: u64 = 400;
@@ -91,6 +92,7 @@ impl World {
             self.objs.pending.drain(..cut);
         }
         let (n_frag, n_set_looted) = (self.native(N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX), self.native(N_SET_ENTITY_FULLY_LOOTED));
+        let n_glass = self.native(N_BREAK_ENTITY_GLASS);
         // SAFETY: live objects of the title's pool, script commands as its own scripts call them.
         unsafe {
             let me = engine::position(local);
@@ -134,6 +136,13 @@ impl World {
                                     for i in 0..16 {
                                         cmd::invoke(n, Args::new().handle(ho).i32(i), 0);
                                     }
+                                }
+                                // Glass (a display case's pane, 0bf59581) does not take fragment damage: the
+                                // tester's c93-102-play, neither way; c93-104-dry: fragment damage left it
+                                // whole, BREAK_ENTITY_GLASS turned "broken" on with fragment health 99, as his
+                                // own smash had. Both are given; each kind takes its own.
+                                if let Some(n) = n_glass {
+                                    cmd::invoke(n, Args::new().handle(ho).vec3(at).f32(3.0).vec3(Vec3::new(0.0, 0.0, -1.0)).f32(1000.0).i32(0).bool(true), 0);
                                 }
                             }
                             if todo & LOOTED != 0 {

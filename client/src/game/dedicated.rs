@@ -745,6 +745,8 @@ struct World {
     amb_ped_ko: BTreeMap<u16, Instant>,
     /// A123: copies we gave the cower task (their original cowers), and when.
     amb_ped_cower: BTreeMap<u16, Instant>,
+    /// Test only (`reactcopy`): act flags a copy is treated as having on top of what its host reports.
+    pub(super) test_act: BTreeMap<u16, u8>,
     /// A80 host: ped keys whose outfit went out already (cleared on a host change).
     amb_outfit_sent: BTreeSet<u16>,
     /// A115 (host): per reported ped, the fold of its outfit as last read, when, and when it was first read.
@@ -1860,6 +1862,7 @@ impl World {
                                     None => {
                                         // SAFETY: the title's own call (as its script outfit request makes it).
                                         let ok = unsafe { preset_stream(r) };
+                                        body_ref_note(format!("#{} stream={ok} mode={}", p.id, body_ref_mode()));
                                         self.body_extra.insert(p.id, (r, Instant::now(), if ok { 0 } else { 2 }));
                                     }
                                     Some((_, since, 0)) => unsafe {
@@ -1877,9 +1880,11 @@ impl World {
                                             } else {
                                                 cmd::call(&g::PED_APPLY_OUTFIT_REQUEST, Args::new().handle(Handle(engine::script_handle(actor.ptr))).u64(lo).u64(hi).bool(body_ref_mode() == 2), 1).bool()
                                             };
+                                            body_ref_note(format!("#{} loaded_after={:.1}s mode={} done={ok} refs_set={}", p.id, since.elapsed().as_secs_f32(), body_ref_mode(), OUTFIT_REFS_SET.load(Relaxed)));
                                             self.body_extra.insert(p.id, (r, since, if ok { 1 } else { 2 }));
                                             BODY_EXTRAS_APPLIED.fetch_add(ok as u64, Relaxed);
-                                        } else if since.elapsed() > Duration::from_secs(10) {
+                                        } else if since.elapsed() > Duration::from_secs(25) {
+                                            body_ref_note(format!("#{} not_loaded_in_25s", p.id));
                                             self.body_extra.insert(p.id, (r, since, 2));
                                         }
                                     },
@@ -3051,6 +3056,10 @@ impl World {
         let mut cower_at = std::mem::take(&mut self.amb_ped_cower);
         cower_at.retain(|k, _| self.amb_peds.contains_key(k));
         let n_cower = self.native(N_TASK_COWER);
+        let (n_hands, n_intim) = (self.native(N_TASK_HANDS_UP), self.native(N_TASK_INTIMIDATED));
+        let test_act = self.test_act.clone();
+        // Who a frightened copy is frightened of: the players' bodies here and our own ped.
+        let players_here: Vec<usize> = self.actors.values().filter(|b| b.live()).map(|b| b.ptr).chain(std::iter::once(engine::local_ped())).collect();
         scn_started.retain(|k, _| self.amb_peds.contains_key(k));
         let mut kill_sent = std::mem::take(&mut self.amb_ped_kill_sent);
         kill_sent.retain(|k| self.amb_peds.contains_key(k));
@@ -3329,13 +3338,44 @@ impl World {
                 // A123 (the tester, c93-102-play: "NPC cower animations aren't tracked"): the host's ped
                 // cowers, so does the copy, where the original is: the title's cower task for 4 s, given
                 // again every 3 s while the original still cowers, dropped when it stops.
-                if act.flags & act::COWER != 0 {
-                    if cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
-                        if let (Some(n), true) = (n_cower, ped_has_tasks(*p)) {
+                let react = (act.flags | test_act.get(&key).copied().unwrap_or(0)) & (act::COWER | act::SURRENDER);
+                if react != 0 {
+                    // Intimidated: the title's own task towards the nearest player, so the copy does what its
+                    // kind does (a guard kneels, a clerk crouches). The task stays until it is cleared, so it
+                    // is given once and again only if the copy has lost it; cower and hands-up run 4 s and
+                    // are given again every 3 s.
+                    let mode = SURRENDER_MODE.load(Relaxed);
+                    let intim = react & act::SURRENDER != 0 && mode == 0;
+                    let due = if intim {
+                        cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) && !ped_task_list(*p).iter().any(|t| t.0 == TASK_TYPE_INTIMIDATED)
+                    } else {
+                        cower_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+                    };
+                    if due && ped_has_tasks(*p) {
+                        let from = players_here.iter().copied().filter(|b| engine::death_state(*b) < g::death_state::DYING).min_by(|x, y| engine::position(*x).distance(cur).total_cmp(&engine::position(*y).distance(cur)));
+                        let from_h = from.map_or(Handle::NONE, |b| Handle(engine::script_handle(b)));
+                        let given = if react & act::SURRENDER != 0 && mode != 2 {
+                            match (mode, n_intim, n_hands, from) {
+                                (0, Some(n), _, Some(_)) => {
+                                    cmd::invoke(n, Args::new().handle(hd).handle(from_h).i32(0).bool(false).bool(false).bool(false).bool(false).bool(false), 1);
+                                    true
+                                }
+                                (_, _, Some(n), _) => {
+                                    cmd::invoke(n, Args::new().handle(hd).i32(4000).handle(from_h).i32(-1).i32(0), 0);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        } else {
+                            false
+                        };
+                        if given {
+                            NPC_SURRENDERS.fetch_add(1, Relaxed);
+                        } else if let Some(n) = n_cower {
                             cmd::invoke(n, Args::new().handle(hd).i32(4000).handle(Handle::NONE).i32(0), 0);
-                            cower_at.insert(key, Instant::now());
                             NPC_COWERS.fetch_add(1, Relaxed);
                         }
+                        cower_at.insert(key, Instant::now());
                     }
                     if err > 1.5 && at.distance(me_pos) >= 1.2 {
                         engine::set_entity_position(*p, at, true);
@@ -4079,8 +4119,18 @@ impl World {
         if in_scn {
             flags |= act::IN_SCENARIO;
         }
-        if yes(self, N_IS_PED_COWERING, None) {
+        // A123 (the tester's c93-105 marks 1 and 2: a guard on his knees and a clerk crouched in a corner on
+        // his screen, both standing on the other): `_IS_PED_COWERING` said no for all of them, and for peds
+        // given the cower task. What the title runs is in the ped's task list: 130 is the cower task
+        // (`TASK_COWER` put it there), 366 the intimidated task (the guard had 366, 358 and 367; the title's
+        // own `_IS_PED_INTIMIDATED`, fn 0x5E8F0E0, looks for 366 in this list).
+        let tasks = unsafe { ped_task_list(ped) };
+        let runs = |t: u16| tasks.iter().any(|x| x.0 == t && x.3);
+        if runs(TASK_TYPE_COWER) || yes(self, N_IS_PED_COWERING, None) {
             flags |= act::COWER;
+        }
+        if runs(TASK_TYPE_INTIMIDATED) {
+            flags |= act::SURRENDER;
         }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
         // a ragdoll (knocked over).
@@ -4225,8 +4275,11 @@ let full = ped_has_health(ped);
             let v = unsafe { engine::velocity(*ped) }.map_or(0.0, |v| v.x.hypot(v.y));
             let at = unsafe { engine::position(*ped) };
             let list: Vec<String> = tasks.iter().map(|(t, tree, lvl, on)| format!("{t}.{tree}.{lvl}{}", if *on { "" } else { "-" })).collect();
+            // A123: cowering / intimidated as the title answers, and for a copy what its host reports.
+            let fear: String = [b(self, N_IS_PED_COWERING, None), b(self, N_IS_PED_INTIMIDATED, None)].iter().collect();
+            let host_act = if copies { self.amb_peds.values().find(|(a, _, _, _)| a.ptr == *ped).map_or(0, |(_, e, _, _)| ped_act(e).flags) } else { 0 };
             out.push(format!(
-                "ped #{:04x} m={:08x} at=({:.1},{:.1},{:.1}) h={:.2} d={d:.0} v={v:.2} mbr={mbr:.2} still/walk/run={gait} writhe/ragdoll/was_ko/getting_up/fatal={down} death_state={dstate} scn={scn} scn_type={scn_type:08x} phone={phone} item={item} item_id=[{:08x},{:08x}] item_state={item_state:08x} grp={grp:x} in_grp={in_grp} conv={conv} carry={carry:x} tasks=[{}]",
+                "ped #{:04x} m={:08x} at=({:.1},{:.1},{:.1}) h={:.2} d={d:.0} v={v:.2} mbr={mbr:.2} still/walk/run={gait} writhe/ragdoll/was_ko/getting_up/fatal={down} death_state={dstate} cower/intim={fear} host_act={host_act:02x} scn={scn} scn_type={scn_type:08x} phone={phone} item={item} item_id=[{:08x},{:08x}] item_state={item_state:08x} grp={grp:x} in_grp={in_grp} conv={conv} carry={carry:x} tasks=[{}]",
                 key_of(self, *ped),
                 unsafe { engine::model_of(*ped) } as u32,
                 at.x, at.y, at.z,
@@ -5888,6 +5941,9 @@ pub(super) mod act {
     pub const DOWN: u8 = 1 << 4;
     /// A123: cowering (the title's own `_IS_PED_COWERING`): hands over the head, crouched, in fear.
     pub const COWER: u8 = 1 << 5;
+    /// A123: intimidated by a player (the title's task type 366, what `_IS_PED_INTIMIDATED` looks for):
+    /// a guard on his knees with his hands out, a clerk crouched in a corner, while a gun is on them.
+    pub const SURRENDER: u8 = 1 << 6;
 }
 pub(super) fn ped_act(e: &revived_proto::AmbientEntity) -> PedAct {
     let ok = |v: f32| v.is_finite() && (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0;
@@ -6159,6 +6215,16 @@ pub(super) static BODY_REF_TEST: std::sync::atomic::AtomicU8 = std::sync::atomic
 pub(super) static BODY_REF_INJECT: Mutex<Option<[u32; 3]>> = Mutex::new(None);
 /// Outfit assets streamed and loaded here (mode 3 writes only those into an outfit).
 pub(super) static BODY_REFS_LOADED: Mutex<Vec<[u32; 3]>> = Mutex::new(Vec::new());
+/// What happened to players' extra outfit assets, for the recorder (kept short).
+pub(super) static BODY_REF_NOTE: Mutex<String> = Mutex::new(String::new());
+fn body_ref_note(s: String) {
+    if let Ok(mut n) = BODY_REF_NOTE.lock() {
+        if n.len() < 1500 {
+            n.push_str(&s);
+            n.push(' ');
+        }
+    }
+}
 /// A player's outfit list as the body is dressed from it (with the test's injected reference).
 pub(super) fn body_list(id: u8) -> Option<Vec<[u32; 2]>> {
     let items = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&id).cloned()).filter(|i| !i.is_empty())?;
@@ -6697,6 +6763,18 @@ const N_GET_SCENARIO_POINT_TYPE_PED_IS_USING: u64 = 0xAA78_625D_D2FA_8E44;
 const N_IS_PED_ACTIVE_IN_SCENARIO: u64 = 0x7D37_D33C_55EC_A06B;
 pub(super) const N_IS_PED_COWERING: u64 = 0x0A8F_E2EB_4F79_373F;
 pub(super) const N_TASK_COWER: u64 = 0x716F_71EA_C14E_0161;
+pub(super) const N_TASK_HANDS_UP: u64 = 0x8658_06EF_0D15_4CE6;
+/// (victim, attacker, int, 5 bools): gives the victim the title's intimidated task (type 366) towards the
+/// attacker; refuses a dying attacker (fn 0x44E3D10).
+pub(super) const N_TASK_INTIMIDATED: u64 = 0xE88E_5D77_6CC5_33E5;
+pub(super) const N_IS_PED_INTIMIDATED: u64 = 0x47C1_D415_A888_64AA;
+pub(super) const TASK_TYPE_COWER: u16 = 130;
+pub(super) const TASK_TYPE_INTIMIDATED: u16 = 366;
+/// How a copy whose original is intimidated is made to show it: 0 the intimidated task towards the nearest
+/// player (the default), 1 the hands-up task, 2 the cower task. `reactmode` sets it in a test.
+pub(super) static SURRENDER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Copies given the intimidated (or hands-up) task because their original is intimidated.
+pub(super) static NPC_SURRENDERS: AtomicU64 = AtomicU64::new(0);
 /// A123: copies told to cower because their original does.
 pub(super) static NPC_COWERS: AtomicU64 = AtomicU64::new(0);
 const N_PED_HAS_USE_SCENARIO_TASK: u64 = 0x3786_3328_D6A1_C331;
