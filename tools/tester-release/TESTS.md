@@ -1,4 +1,4 @@
-# ReVIved 0.0.71 multi-player tests
+# ReVIved 0.0.72 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -102,7 +102,7 @@ read it dropped (or it died) in 5 of 6 cases.
 3. Not expected to work yet: the stash bag on the other player's back or on the floor after a death, the
    till, crouching, cover and peeking, the gun held behind the back, the grab and melee animations.
 
-## T4h. Guns put away, people who stay down (new in 0.0.71)
+## T4h. Guns put away, people who stay down (new in 0.0.72)
 1. Draw a pistol, put it away, draw it, aim, put it away. The other: is the gun gone from your character's
    hand each time, within about a second? Machine result: 3 of 3, 0.4 to 1.0 s.
 2. The host shoots a guard or pedestrian down without killing, then kills one. The other: does the first

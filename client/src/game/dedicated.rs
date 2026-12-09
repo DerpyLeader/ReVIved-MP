@@ -6077,10 +6077,14 @@ pub(super) static UNARM_RETRIES: AtomicU64 = AtomicU64::new(0);
 /// A123: deadly bullets fired at copies whose original is dead and that have no health component.
 pub(super) static COPY_DEATH_SHOTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static BODY_EXTRAS_APPLIED: AtomicU64 = AtomicU64::new(0);
-/// `REVIVED_BODY_REFS=0` turns the extra outfit asset on players' bodies off.
+/// `REVIVED_BODY_REFS=1` turns the extra outfit asset on players' bodies on. Off since 0.0.72: c93-102-play,
+/// the first time a player carried the stash bag with it on: the body went from 48 items to 0 and the bag's
+/// asset was all that was drawn (the tester: "people are invisible when holding bags"; both screens showed
+/// the other player as a floating bag). Applying an asset replaces what the body wears, as it does on NPC
+/// copies; a bag on a dressed body needs another way.
 fn body_refs_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("REVIVED_BODY_REFS").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| std::env::var("REVIVED_BODY_REFS").is_ok_and(|v| v == "1"))
 }
 pub(super) static OUTFITS_REDRESSED: AtomicU64 = AtomicU64::new(0);
 /// A115: body keys added to the title's list by `outfit_allow`, and distinct items that carried one.

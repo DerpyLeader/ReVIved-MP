@@ -1,4 +1,4 @@
-# ReVIved 0.0.71: multi-player test (2 to 16 players)
+# ReVIved 0.0.72: multi-player test (2 to 16 players)
 
 **Everyone needs this exact build**, client and server from this ZIP: the server refuses older clients with a
 "please update" message, and an older server can't read what this client sends.
@@ -17,9 +17,12 @@
   original, in one step (measured with two games: 36 of 36 pedestrians identical on both screens; in 0.0.63
   about half of the items arrived, and some copies had accessories with no body or no clothes at all). A copy
   is not drawn before it is dressed.
-- **0.0.71 replaces 0.0.70, which must not be used:** 0.0.70 stopped the game after a few minutes of walking or
-  driving (it used up one of the game's internal pools). 0.0.71 has the same features without that.
-- **New in 0.0.71, guns put away, and people who stay down:** a gun a player puts away is put away on the
+- **0.0.72 replaces 0.0.69, 0.0.70 and 0.0.71, which must not be used.** In 0.0.71 a player carrying the stash
+  bag was drawn as a floating bag with no body. Known in 0.0.72: the bag is not drawn on other players at all;
+  the glass of a smashed display case is not smashed on the other screens (what was taken from it is gone there).
+- **0.0.70 and 0.0.69:** 0.0.70 stopped the game after a few minutes of walking or
+  driving (it used up one of the game's internal pools). 0.0.72 has the same features without that.
+- **New in 0.0.72, guns put away, and people who stay down:** a gun a player puts away is put away on the
   other screens too (before, the body kept holding it). A pedestrian or guard the host shot down or killed
   stays down, or dies, on the other screens (before, it could get up and walk off there). A case smashed and
   emptied before you walked in is smashed and empty when you get there.
@@ -27,7 +30,7 @@
   on or takes off shows on the other players within about a second (before, only after that player's body
   was rebuilt, up to two minutes later, bare in between). A display case one player smashes is smashed for
   everyone, and one a player has emptied is empty for everyone (measured with two games: 8 of 8 cases, 0.6 to
-  1.8 s). Everyone needs 0.0.69 or newer (the server refuses older versions); use 0.0.71 on every PC.
+  1.8 s). Everyone needs 0.0.69 or newer (the server refuses older versions); use 0.0.72 on every PC.
 - **Since 0.0.68, shooting pedestrians as a joiner:** a pedestrian you hit on your screen is hit on the
   host's screen too, even when it stands a little to the side there. Your game reports the damage your shot
   did to its copy; the host's game fires that damage into the original from one metre away.
@@ -61,7 +64,7 @@ What's in the ZIP:
 
 | Path | What |
 |---|---|
-| `mods\revived-0.0.71-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
+| `mods\revived-0.0.72-lan.dll` | the ReVIved client (goes into `Larp\mods`; Join-Larp does it) |
 | `server\revived-server.exe` | the session server (host only) |
 | `presets\locations.tsv` | 1,112 named map locations for the in-game menu's Presets tab |
 | `Host-Server.cmd` | host: starts the server on your VPN address |
@@ -91,7 +94,7 @@ If the ping fails: on every PC, make sure Windows set the Radmin/Hamachi network
 
 ## 2. Unzip
 
-Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.71`. Don't run it from inside the ZIP.
+Extract the whole ZIP to a normal folder, e.g. `C:\ReVIved-0.0.72`. Don't run it from inside the ZIP.
 
 ## 3. Host: start the server
 
@@ -144,7 +147,7 @@ Logs to send after a session (every player):
 ## 7. Stop and undo
 
 Close larp. Host: Ctrl+C in the server window. To return to your normal setup, move
-`Larp\mods\revived-0.0.71-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
+`Larp\mods\revived-0.0.72-lan.dll` out of `mods` (or into `mods-off`), and copy your old save back from
 `Larp\save-backups\<date-time>\0009000000000001` into `Larp\data\7952987A\saves\` if you swapped saves.
 
 ## Troubleshooting

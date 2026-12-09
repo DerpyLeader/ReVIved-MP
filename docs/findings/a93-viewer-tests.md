@@ -869,3 +869,22 @@ All two-game runs nobody played; client builds c998..c1007 (0.0.69 line), server
 - Release ZIP 0.0.71 on the PC: `Downloads\revived\release-0.0.71\`, sha256
   `551045efea336265fc07301002bb0099b76114ec4dcccd010d832138dbcbdf03` (client DLL `9f528d79…fb01`, server
   `73a47181…fbf6`). 0.0.69 and 0.0.70 must not be published or used.
+- c93-102-play (0.0.71, c1010; 457 s, about 390 s in the world, both games played by the tester; ended when a
+  game was closed): no exception in either game's log (0.0.70 stopped after 232 and 369 s).
+  - Stash bag: host got it at 22:12:07 (`refs=[38c6b1c7.673ddfc2.ff0f0401]`, cloth bodies 1 -> 2); 9.7 s later
+    game 2's body of him went `48 -> 0 items`, and the screenshots of markers 1 to 4 show the other player on
+    each screen as the bag's straps in the air with no body (`body_extra`: the asset applied to a dressed body
+    replaces everything it wears). Off by default from 0.0.72 (`REVIVED_BODY_REFS=1` turns it on).
+  - Objects, both ways: looted 940112bd at (-921,-1042,8) host -> client, and 940112bd at (-920,-1039,8)
+    client -> host 2.5 s later (the tester: a case he emptied as host could not be emptied as client).
+    Broken: 4d1c6342 host -> client after 1.2 s; 2ef90805 after 10.8 s; 0bf59581 (the display case's glass:
+    with it a second object of the same model appears, broken, frag 0) reached the other game in neither
+    direction (host's at (-922,-1044,8), client's at (-920,-1038.5,8)). `_DAMAGE_OBJECT_FRAGMENT_BY_INDEX`
+    was only ever tried on 9614e598 / ed86c391 / bee30465; glass is open.
+  - Tester, by eye: other players' shooting looks wrong ("the gun making muzzle smoke and sliding back");
+    NPCs' cower animations are not shown on the other screen.
+  - Task types seen on the players (rec: tasks): 12+152 with aiming; 118 short bursts; 89+8b+120 for about
+    1.2 s at each melee smash of a case; d+14a+15d (+12a once) at each grab; 154 for 2 to 3 s (not identified).
+- Release ZIP 0.0.72 on the PC: `Downloads\revived\release-0.0.72\`, sha256
+  `cc9ac0fe662d7537572a8146e272fbb67d0ea6b86c1f0c7ec91a00ff48d17dd2` (client DLL `7c4bb91f…fa51`).
+  0.0.69, 0.0.70 and 0.0.71 must not be published or used.
