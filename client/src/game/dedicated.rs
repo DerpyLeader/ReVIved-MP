@@ -4651,12 +4651,34 @@ let full = ped_has_health(ped);
         }
     }
 
+    /// A106: the host's key is `entity_id & 0xffff`, so a key can come back for a different car. A copy whose
+    /// model is not the sample's is that old car: remove it (traffic or parked) so the spawn path makes a fresh
+    /// one, instead of steering the old copy to the new car's spot (A-2's test: cars at x=0 and x=8 became one
+    /// car at x=4). Model 0 means "unknown" on either side and never counts as a change.
+    fn drop_reused_key(&mut self, e: &revived_proto::AmbientEntity) {
+        if !model_changed(self.amb_cars.get(&e.key).map(|s| s.0.model), e.model)
+            && !model_changed(self.amb_parked.get(&e.key).map(|s| s.0.model), e.model)
+        {
+            return;
+        }
+        if let Some((car, _, _)) = self.amb_cars.remove(&e.key) {
+            car.remove();
+            self.amb_gone += 1;
+        }
+        if let Some((car, _, _)) = self.amb_parked.remove(&e.key) {
+            car.remove();
+            self.park_gone += 1;
+        }
+        KEY_REUSED.fetch_add(1, Relaxed);
+    }
+
     /// A101 receiver: the host's parked cars. For each one, use our own car if the same model stands within
     /// 2.5 m, else make one there; gone 5 s after the host stops sending it (ours: just forgotten).
     fn ambient_parked_tick(&mut self, active: bool, incoming: Vec<revived_proto::AmbientEntity>, now: Instant) {
         if active {
             let mine = unsafe { engine::ped_vehicle(engine::local_ped()) };
             for e in incoming {
+                self.drop_reused_key(&e);
                 if let Some(slot) = self.amb_cars.get_mut(&e.key) {
                     slot.1 = e; // traffic that parked: the traffic copy stays and settles there
                     slot.2 = now;
@@ -4835,6 +4857,7 @@ let full = ped_has_health(ped);
         crumb("traffic-copies");
         if active && parts_off & 2 == 0 {
             for e in incoming.into_iter() {
+                self.drop_reused_key(&e);
                 if let Some(slot) = self.amb_cars.get_mut(&e.key) {
                     slot.1 = e;
                     slot.2 = now;
@@ -5014,7 +5037,7 @@ pub fn report() -> String {
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(" key_reused={}", KEY_REUSED.load(Relaxed)) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -5813,6 +5836,12 @@ fn amb_mission() -> bool {
     *ON.get_or_init(|| std::env::var("REVIVED_AMB_MISSION").is_ok_and(|v| v == "1"))
 }
 pub(super) static MISSION_MARKED: AtomicU64 = AtomicU64::new(0);
+/// A106: ambient copies removed because the host's key came back for a car of another model.
+static KEY_REUSED: AtomicU64 = AtomicU64::new(0);
+/// A106: true when our copy's model (if any) is known and differs from a known incoming model.
+fn model_changed(ours: Option<u32>, incoming: u32) -> bool {
+    ours.is_some_and(|m| m != 0 && incoming != 0 && m != incoming)
+}
 const N_SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
 static N_RELEASE: AtomicU64 = AtomicU64::new(0);
 unsafe fn release_and_delete(veh: usize) {
