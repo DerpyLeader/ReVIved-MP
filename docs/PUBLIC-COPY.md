@@ -18,3 +18,7 @@ addresses were ever in the history).
 - Not in the copy: the `a2/*` branches, pull requests, releases and their ZIPs. Tags could not be pushed from
   Agent A's session (the push of tags was refused); a release made on the public copy makes its own tag.
 - The heartbeat workflow runs only in this repository (`if: github.repository == ...`).
+- The **Discord releases** workflow (`.github/workflows/discord-releases.yml`, A141) runs only in the public copy:
+  every release published there is posted to the Discord #releases channel. It needs the repository secret
+  `DISCORD_RELEASES_WEBHOOK` in the public copy (the #releases webhook URL, pasted by the owner; never in a file).
+  It reaches the public copy with the next copy.

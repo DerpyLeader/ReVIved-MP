@@ -1,0 +1,112 @@
+# Posts every published release of the public copy to the Discord #releases channel (A141).
+#
+# Runs only in DerpyLeader/ReVIved-MP, where releases are made. It needs one repository secret there,
+# DISCORD_RELEASES_WEBHOOK: the #releases webhook URL (Discord: Server Settings > Integrations > Webhooks >
+# ReVIvedMP (#releases) > Copy Webhook URL). Only the owner pastes it; it is never written in a file.
+# Without the secret the job does nothing and says so.
+#
+# Run it by hand (Actions > Discord releases > Run workflow) to post a release again; leave the tag empty for
+# the newest one.
+name: Discord releases
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to post (empty = newest release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: github.repository == 'DerpyLeader/ReVIved-MP'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            python3 -c 'import json,os; json.dump(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["release"], open("release.json","w"))'
+          elif [ -n "$INPUT_TAG" ]; then
+            gh api "repos/$REPO/releases/tags/$INPUT_TAG" > release.json
+          else
+            gh api "repos/$REPO/releases/latest" > release.json
+          fi
+
+      - name: Post to Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DISCORD_WEBHOOK:-}" ]; then
+            echo "::notice::DISCORD_RELEASES_WEBHOOK is not set in this repository; nothing posted."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os, re
+
+          r = json.load(open("release.json"))
+          if r.get("draft"):
+              raise SystemExit("draft release; not posted")
+          repo = os.environ["REPO_URL"]
+          tag = r["tag_name"]
+          name = r.get("name") or tag
+          url = r["html_url"]
+
+          body = (r.get("body") or "").replace("\r\n", "\n").strip()
+          # Embed descriptions stop at 4096 characters; keep room and point to the full notes.
+          if len(body) > 3500:
+              body = body[:3500].rsplit("\n", 1)[0] + f"\n\n[Read the full notes on GitHub]({url})"
+          if not body:
+              body = "No notes for this release."
+
+          assets = [a for a in r.get("assets", []) if a.get("state", "uploaded") == "uploaded"]
+          def size(n):
+              return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, n // 1024)} KB"
+          files = "\n".join(f"[{a['name']}]({a['browser_download_url']}) ({size(a['size'])})" for a in assets[:8])
+          if not files:
+              files = f"[Release page]({url})"
+
+          fields = [
+              {"name": "Download", "value": files[:1024]},
+              {"name": "Get started", "value": (
+                  "Extract the zip into its own folder and open `START-HERE.md`. "
+                  "Only download from GitHub: builds shared anywhere else aren't ours.")},
+          ]
+          if r.get("prerelease"):
+              fields.insert(0, {"name": "Pre-release", "value": "A test build, not yet the one everyone should use."})
+
+          embed = {
+              "title": name[:256],
+              "url": url,
+              "color": 0x2BD9FE,
+              "description": body,
+              "fields": fields,
+              "footer": {"text": f"{tag} · {repo.split('://', 1)[-1]}"},
+              "timestamp": r.get("published_at") or r.get("created_at"),
+          }
+          msg = {
+              "username": "ReVIvedMP",
+              "avatar_url": "https://cdn.discordapp.com/icons/1580128349156544584/9f3cd230d8b323f74a4cd5541b1da56a.webp?size=1024",
+              "content": f"**New release: {name}**"[:2000],
+              "embeds": [embed],
+              "allowed_mentions": {"parse": []},
+          }
+          json.dump(msg, open("discord.json", "w"))
+          print(f"posting {tag}: {len(body)} characters of notes, {len(assets)} files")
+          PY
+          curl -fsS -X POST -H "Content-Type: application/json" --data @discord.json \
+            "${DISCORD_WEBHOOK}?wait=true" -o /dev/null
+          echo "posted"
