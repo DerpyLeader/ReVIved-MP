@@ -17,3 +17,10 @@ Requested by agent-b: see DECISION NEEDED in tasks/b129-*.md notes. (1) Should A
 - 2026-12-09 Agent A: PvpState done in 0.0.79 (server sends to 0.0.79+ only; server/tests/pvp_state.rs). Client:
   bodies open to our shots when both are active (relationship group off PLAYER to CIVMALE, can-be-damaged on),
   closed when passive. c93-111-dry measures the game's block (bodypvp 0) against the fix (bodypvp 2).
+- 2026-12-09 c93-111-dry (0.0.79 c1018), measured: other players' bodies are made with GET_ENTITY_CAN_BE_DAMAGED =
+  false (the game's block; relationship group a448ef1c, not PLAYER 6f0783f5, damage multipliers unset).
+  bodypvp 2 sets it true when both are PvP-active and false again on /passive (4 opens, 4 closes, each read
+  back). PvpState flags followed /passive (0x22), the 30 s countdown (0x2a) and PvP back on (0x21). After the
+  fix the bodies took damage (hits_ignored 10: health drops without a shot of ours, the cars and spawns
+  around them; body #3 at 128/130); the test bullets hit cars (both players sat in cars), so a counted hit is
+  c93-112's job (both on foot).

@@ -31,8 +31,9 @@ const REL_GROUP_CIVFEMALE: u32 = 0x4703_3600;
 
 const NO_DAMAGE: [f32; g::damage::TYPES] = [0.0; g::damage::TYPES];
 const FULL_DAMAGE: [f32; g::damage::TYPES] = [1.0; g::damage::TYPES];
-/// The wanted maximum when never-wanted is switched off (the title's own, as the wanted cap restores it).
-const WANTED_MAX: u32 = 5;
+/// The wanted maximum when never-wanted is switched off and the one before is unknown (the game's own in free
+/// roam, c93-111).
+const WANTED_MAX: u32 = 6;
 /// `vehicle.rs`: the vehicle model's type (`eVehicleType`) at model info + this.
 const VEH_MODEL_TYPE_OFF: usize = 0x1dc;
 /// Models streaming key for the spawner (bodies use player ids, the test car 254).
@@ -76,6 +77,8 @@ pub(super) struct Trainer {
     god: Option<God>,
     pub(super) god_on: bool,
     pub(super) never_wanted: bool,
+    /// The game's wanted maximum before never wanted (c93-111: 6 in free roam), put back when it goes off.
+    wanted_max_before: Option<u32>,
     every_second: Option<Instant>,
     pub(super) vehicles: Vec<(&'static str, Vec<(u64, String)>)>,
     pub(super) models: Vec<(Option<u64>, String)>,
@@ -272,10 +275,13 @@ impl World {
                 self.trainer.never_wanted = on;
                 unsafe {
                     if on {
+                        if self.trainer.wanted_max_before.is_none() {
+                            self.trainer.wanted_max_before = Some(engine::max_wanted_level()).filter(|m| *m > 0);
+                        }
                         engine::clear_wanted_level(local);
                         engine::set_max_wanted_level(0);
                     } else {
-                        engine::set_max_wanted_level(WANTED_MAX);
+                        engine::set_max_wanted_level(self.trainer.wanted_max_before.take().unwrap_or(WANTED_MAX));
                     }
                     engine::set_ignored_by_police(local, on);
                 }
