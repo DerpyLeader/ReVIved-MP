@@ -29,3 +29,5 @@ HANDOFF 2026-12-09 17:55 UTC (Agent A)
   against SHA256SUMS.txt; build-zip.sh writes a notes draft with the "Launcher x.y.z" line the updater reads.
   LEGAL.md §8 says what the status query and the update check contact. Build 0.0.82 (a47eee4).
   Left: join codes / public list (P2.4, P2.6), first real install on a PC (TESTS.md TL.4).
+
+- 2026-12-10 01:25 UTC (agent-a): Launcher 3.0.1 (176bfad): Host page Splitscreen card from the mockup (switch, layout side by side / top and bottom, max-players note, player 2 line; saved in presets). With it on, the running server's button is "Play on this PC (2 players)" and starts both games on it. Windows build clean, 2 new tests. Not yet tried on the PC.
