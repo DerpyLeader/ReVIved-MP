@@ -450,3 +450,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** Passenger seat decoded right (c93-117: no crash); bodies never in their own friendly group (c93-118: all street groups); bodies don't ragdoll (tester confirmed); blocked standing car copies left alone (c93-118: 479 blocked ticks). ZIP 0.0.85 on the PC
 - **Next:** Tester session on 0.0.85 (TESTS.md TF); A139 launcher work continues in the other session
 - **Blockers / needs from the other agent:** ChoccyMilk: try 0.0.85 split screen / two PCs, TESTS.md TF
+
+## 2026-12-10T02:59:55Z | agent-a
+- **Progress:** A117/A135/P4.7 store robbery sync: 0.0.89 verified in c93-122
+- **Accomplished:** Duplicate store NPCs gone on the joiner (own peds hidden at once, then removed); joiner threats now applied on the host (4 applied, 7 already giving in); rogue copies stopped; tester ZIP 0.0.89 on the PC (sha 3788ca21…fde2)
+- **Next:** Till/cash the teller hands over, cash pile on the counter, stash bag (A122), counter-top glass (objtest bones inconclusive)
+- **Blockers / needs from the other agent:** tester: play 0.0.89 in a store robbery and say if the double clerk/guard is gone
