@@ -61,6 +61,8 @@ pub const AREA_MOVED_MARGIN_M: f64 = 15.0;
 /// [`AREA_FAR_M`] from its host or its host stops hosting.
 pub const AREA_DWELL_US: u64 = 10_000_000;
 pub const AREA_FAR_M: f64 = 2.0 * AREA_LEAVE_M;
+/// P4.7 (0.0.90): how long a player who threatened store staff counts as robbing (as wanted level 1 does).
+pub const ROB_HOLD_US: u64 = 180_000_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmbientStats {
@@ -123,6 +125,8 @@ pub struct Ambient {
     track: BTreeMap<u8, Option<Track>>,
     /// A116: players with a wanted level above 0, and the level (from their Wanted events).
     wanted: BTreeMap<u8, u8>,
+    /// P4.7 (0.0.90): players who asked to take their area over to rob a store (AmbientKill how 4), and when.
+    robbing: BTreeMap<u8, u64>,
     /// c93-109: when each player's source last changed, and the server time of the current `place`.
     changed_us: BTreeMap<u8, (u64, u8)>,
     now_us: u64,
@@ -195,13 +199,39 @@ impl Ambient {
     }
 
     fn wanted_level(&self, id: u8) -> u8 {
-        self.wanted.get(&id).copied().unwrap_or(0)
+        let robbing = self.robbing.get(&id).is_some_and(|t| self.now_us.saturating_sub(*t) < ROB_HOLD_US);
+        self.wanted.get(&id).copied().unwrap_or(0).max(robbing as u8)
+    }
+
+    /// When `id` last asked to rob (+1, so a time of 0 counts), or 0: never, or longer than [`ROB_HOLD_US`] ago.
+    fn rob_time(&self, id: u8) -> u64 {
+        self.robbing.get(&id).filter(|t| self.now_us.saturating_sub(**t) < ROB_HOLD_US).map_or(0, |t| t + 1)
+    }
+
+    /// P4.7 (0.0.90): follower `id` threatens store staff (AmbientKill how 4). A store's hold-up runs in the
+    /// store's own script, for that game's own player only: on the host the robber is a body, and the staff only
+    /// cower (the tester, 2026-12-09: "they just cower and dont behave like theyre being robbed"). So the robber
+    /// takes its area over, as a wanted follower does, and its own staff (kept hidden under the copies) come back.
+    /// Counts as wanted level 1 for [`ROB_HOLD_US`]. Returns (player, its new source) for everyone whose source
+    /// changed; nothing for a host, a player that can't host, or one asked within the last 2 s.
+    pub fn rob(&mut self, id: u8, now_us: u64) -> Vec<(u8, u8)> {
+        let host = self.source_of(id);
+        if id == 0 || host == 0 || host == id || !self.offers.contains(&id) {
+            return Vec::new();
+        }
+        if self.robbing.get(&id).is_some_and(|t| now_us.saturating_sub(*t) < 2_000_000) {
+            return Vec::new();
+        }
+        self.robbing.insert(id, now_us);
+        self.now_us = self.now_us.max(now_us);
+        self.assign()
     }
 
     /// Player `id` left. Returns (player, its new source) for everyone whose source changed.
     pub fn remove(&mut self, id: u8) -> Vec<(u8, u8)> {
         self.offers.remove(&id);
         self.wanted.remove(&id);
+        self.robbing.remove(&id);
         self.kill_rate.remove(&id);
         self.hit_rate.remove(&id);
         self.track.remove(&id);
@@ -257,16 +287,20 @@ impl Ambient {
         // A116: a wanted follower of a host that is not wanted takes the area over (the most wanted, then the
         // lowest id); everyone who followed that host follows it, if in reach (checked below).
         let hosts: Vec<u8> = self.source.iter().filter(|(p, s)| p == s).map(|(p, _)| *p).collect();
+        // P4.7 (0.0.90): a robbing follower (AmbientKill how 4) takes over a host that is not wanted and did not
+        // rob more recently: the newest robber hosts the store.
         for h in hosts {
-            if self.wanted_level(h) != 0 {
+            let real = |id: u8| self.wanted.get(&id).copied().unwrap_or(0);
+            if real(h) != 0 {
                 continue;
             }
+            let h_rob = self.rob_time(h);
             let next = self
                 .source
                 .iter()
-                .filter(|(p, s)| **s == h && **p != h && self.offers.contains(p) && self.wanted_level(**p) != 0)
+                .filter(|(p, s)| **s == h && **p != h && self.offers.contains(p) && (real(**p) != 0 || self.rob_time(**p) > h_rob))
                 .map(|(p, _)| *p)
-                .max_by_key(|p| (self.wanted_level(*p), std::cmp::Reverse(*p)));
+                .max_by_key(|p| (real(*p), self.rob_time(*p), std::cmp::Reverse(*p)));
             if let Some(next) = next {
                 for s in self.source.values_mut().filter(|s| **s == h) {
                     *s = next;
@@ -617,6 +651,35 @@ mod tests {
         b.place(&[(1, HOME), (2, FAR)], 6_000_000);
         b.place(&[(1, HOME), (2, FAR)], 12_000_000);
         assert_eq!(b.place(&[(1, HOME), (2, [5.0, 0.0, 0.0])], 12_100_000), vec![(1, 2)]);
+    }
+
+    /// P4.7 (0.0.90): a follower who threatens store staff takes its area over; a host or a player that can't
+    /// host can't; a second ask within 2 s changes nothing; it holds like wanted level 1 for ROB_HOLD_US.
+    #[test]
+    fn a_robbing_follower_takes_the_area_over() {
+        let mut a = Ambient::default();
+        a.offer(1, true);
+        a.offer(2, true);
+        a.join(3);
+        a.place(&[(1, HOME), (2, [10.0, 0.0, 0.0]), (3, [20.0, 0.0, 0.0])], 0);
+        assert_eq!(a.rob(1, 1_000_000), vec![]);
+        assert_eq!(a.rob(3, 1_000_000), vec![]);
+        assert_eq!(a.rob(2, 1_000_000), vec![(1, 2), (2, 2), (3, 2)]);
+        assert_eq!(a.rob(2, 2_000_000), vec![]);
+        // 1 robs back from 2 (now a follower): the area moves to 1 again.
+        assert_eq!(a.rob(1, 4_000_000), vec![(1, 1), (2, 1), (3, 1)]);
+        // The newest robber hosts: 2 again.
+        assert_eq!(a.rob(2, 7_000_000), vec![(1, 2), (2, 2), (3, 2)]);
+        // A wanted host keeps the area against a robber.
+        assert_eq!(a.set_wanted(2, 2), vec![]);
+        assert_eq!(a.rob(1, 10_000_000), vec![]);
+        // A wanted follower takes it from a robbing host that is not wanted.
+        let mut b = Ambient::default();
+        b.offer(1, true);
+        b.offer(2, true);
+        b.place(&[(1, HOME), (2, [10.0, 0.0, 0.0])], 0);
+        assert_eq!(b.rob(2, 1_000_000), vec![(1, 2), (2, 2)]);
+        assert_eq!(b.set_wanted(1, 1), vec![(1, 1), (2, 1)]);
     }
 
     /// B122 review: two wanted followers. The most wanted takes over; when the host's own level ends while

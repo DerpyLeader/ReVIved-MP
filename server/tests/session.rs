@@ -910,15 +910,16 @@ fn ambient_kills_reach_the_host_only_for_its_held_peds() {
         w.put(None, from, p);
     }
     w.deliver();
-    for (key, how) in [(7, 1), (500, 1), (9, 1), (7, 3)] {
+    for (key, how) in [(7, 1), (500, 1), (9, 1), (7, 3), (7, 5)] {
         w.clients[b].link.send_event(Event::AmbientKill { key, how });
     }
     w.clients[a].link.send_event(Event::AmbientKill { key: 7, how: 2 });
     w.run(5);
+    // 0.0.87: a threat (3) is taken, but not passed to a host older than 0.0.87 (this one); 5 means nothing.
     assert_eq!(kills(&w.clients[a]), vec![(7, 1)]);
     assert!(kills(&w.clients[b]).is_empty());
     let s = w.server.ambient.stats;
-    assert_eq!((s.kills_in, s.kills_dropped), (1, 4));
+    assert_eq!((s.kills_in, s.kills_dropped), (2, 4));
 }
 
 fn looks(c: &Client) -> Vec<u16> {

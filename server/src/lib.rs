@@ -378,6 +378,12 @@ impl Server {
                     }
                 }
                 // A110: a player's copy of the host's ped died there: tell the host (only), who kills the ped.
+                // P4.7 (0.0.90): how 4, "I threaten store staff": the sender takes its area over (Ambient::rob);
+                // nothing goes to the host.
+                Event::AmbientKill { how: 4, .. } if self.cfg.ambient => {
+                    let changed = self.ambient.rob(id, now_us);
+                    self.tell_sources(&changed);
+                }
                 Event::AmbientKill { key, how } if self.cfg.ambient => {
                     // B119/B120: only for a ped the sender's host holds, rate-limited per player.
                     if let Some(host) = self.ambient.kill(id, key, how, now_us) {

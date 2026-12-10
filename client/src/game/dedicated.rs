@@ -673,6 +673,12 @@ struct World {
     amb_confront_at: BTreeMap<u16, Instant>,
     /// 0.0.89: own peds hidden near us (until deleted).
     own_hidden: BTreeSet<usize>,
+    /// P4.7 (0.0.90): our own peds standing on the spot of a copy of the same model (store staff), kept hidden
+    /// instead of deleted: copy key -> (ped, pool generation). If we take the area over to rob the store, they
+    /// come back and the copies go, so our store's own script runs the hold-up for our player.
+    shadow: BTreeMap<u16, (usize, u32)>,
+    /// P4.7 (0.0.90): when we last asked to take the area over (AmbientKill how 4).
+    rob_sent: Option<Instant>,
     /// 0.0.88: when the rogue-copy check last ran.
     rogue_at: Option<Instant>,
     /// P4.7: copies we told the host we threaten, and when.
@@ -1460,6 +1466,8 @@ impl World {
                     HANDBACKS.fetch_add(1, Relaxed);
                 }
                 if followed && host & 0x100 != 0 && handover_on() {
+                    crumb("unshadow");
+                    self.unshadow();
                     crumb("adopt-copies");
                     self.adopt_copies();
                 } else if followed && host & 0xff != 0 {
@@ -3052,8 +3060,23 @@ impl World {
         }
         self.threat_sent.insert(key, Instant::now());
         self.threat_sent.retain(|_, t| t.elapsed() < Duration::from_secs(10));
+        // P4.7 (0.0.90): a copy our own store ped stands under is store staff. A store's hold-up runs in its own
+        // script for its own game's player only (the tester: on another player's host the staff "just cower and
+        // dont behave like theyre being robbed"), so we ask to host the area (how 4): our staff come back and our
+        // game runs the robbery. Once every 3 s; the plain threat (3) meanwhile, in case the server is older.
+        let shadowed = rob_takeover_on() && self.shadow.get(&key).is_some_and(|(p, g)| engine::Pool::Peds.slot_of(*p) == Some(*g));
+        let rob = shadowed && self.rob_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
         if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
-            q.push((key, 3));
+            if rob {
+                q.push((key, 4));
+            }
+            if !shadowed || !rob {
+                q.push((key, 3));
+            }
+        }
+        if rob {
+            self.rob_sent = Some(Instant::now());
+            ROB_ASKED.fetch_add(1, Relaxed);
         }
         NPC_THREATS_SENT.fetch_add(1, Relaxed);
     }
@@ -4988,6 +5011,80 @@ let full = ped_has_health(ped);
         true
     }
 
+    /// P4.7 (0.0.90): own ped `own` on foot within 1.5 m of a copy of the same model that has no shadow yet
+    /// (store staff: c93-119/122 put ours 0.0-0.3 m from the host's copy) becomes that copy's shadow: hidden,
+    /// walked through, not deleted.
+    fn shadow_of(&mut self, own: usize) -> bool {
+        if !rob_takeover_on() {
+            return false;
+        }
+        let Some(generation) = engine::Pool::Peds.slot_of(own) else { return false };
+        // SAFETY: live pool peds; plain reads.
+        let (at, model) = unsafe { (engine::position(own), engine::model_of(own) as u32) };
+        let Some(key) = self
+            .amb_peds
+            .iter()
+            .filter(|(k, (a, e, _, _))| a.live() && e.model == model && !self.shadow.contains_key(k) && unsafe { engine::ped_vehicle(a.ptr) }.is_none())
+            .map(|(k, (a, _, _, _))| (unsafe { engine::position(a.ptr) }.distance(at), *k))
+            .filter(|(d, _)| *d < 1.5)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, k)| k)
+        else {
+            return false;
+        };
+        if let (Some(n_vis), Some(n_col)) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION)) {
+            // SAFETY: a live pool ped.
+            unsafe {
+                let h = Handle(engine::script_handle(own));
+                cmd::invoke(n_vis, Args::new().handle(h).bool(false), 0);
+                cmd::invoke(n_col, Args::new().handle(h).bool(false).bool(false), 0);
+            }
+        }
+        self.undeletable.remove(&own);
+        self.staff_hidden.remove(&own);
+        self.delete_tried.remove(&own);
+        self.shadow.insert(key, (own, generation));
+        SHADOWS_MADE.fetch_add(1, Relaxed);
+        true
+    }
+
+    /// P4.7 (0.0.90): we host now (took the area over to rob a store, or our host left): each shadow comes back
+    /// and its copy goes; our other own peds hidden as duplicates of copies are deleted (the copies become ours).
+    fn unshadow(&mut self) {
+        let (n_vis, n_col) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION));
+        for (key, (ped, generation)) in std::mem::take(&mut self.shadow) {
+            if engine::Pool::Peds.slot_of(ped) != Some(generation) {
+                continue;
+            }
+            if let Some((mut copy, _, _, _)) = self.amb_peds.remove(&key) {
+                copy.release_outfit();
+                if copy.live() {
+                    // SAFETY: our own copy, a live pool ped.
+                    unsafe { engine::delete_ped(copy.ptr) };
+                }
+            }
+            if let (Some(n_vis), Some(n_col)) = (n_vis, n_col) {
+                // SAFETY: a live pool ped.
+                unsafe {
+                    let h = Handle(engine::script_handle(ped));
+                    cmd::invoke(n_vis, Args::new().handle(h).bool(true), 0);
+                    cmd::invoke(n_col, Args::new().handle(h).bool(true).bool(false), 0);
+                }
+            }
+            self.own_hidden.remove(&ped);
+            SHADOWS_BACK.fetch_add(1, Relaxed);
+        }
+        if rob_takeover_on() {
+            let live = engine::Pool::Peds.live();
+            for ped in std::mem::take(&mut self.own_hidden) {
+                if live.contains(&ped) {
+                    // SAFETY: a live pool ped of ours (never a copy or body: those are not in own_hidden).
+                    unsafe { engine::delete_ped(ped) };
+                }
+            }
+        }
+    }
+
     fn clear_local_walkers(&mut self, local: usize, max: usize) {
         let me = unsafe { engine::position(local) };
         let keep: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(self.amb_swap.values().map(|s| s.0)).collect();
@@ -4995,6 +5092,9 @@ let full = ped_has_health(ped);
         // Forget peds that are gone or whose pool slot is someone else now.
         self.delete_tried.retain(|p, (g, _)| engine::Pool::Peds.slot_of(*p) == Some(*g));
         self.undeletable.retain(|p, g| engine::Pool::Peds.slot_of(*p) == Some(*g) && !keep.contains(p));
+        // P4.7: a shadow lasts while it and its copy do.
+        let copy_keys: BTreeSet<u16> = self.amb_peds.iter().filter(|(_, (a, _, _, _))| a.live()).map(|(k, _)| *k).collect();
+        self.shadow.retain(|k, (p, g)| copy_keys.contains(k) && engine::Pool::Peds.slot_of(*p) == Some(*g) && !keep.contains(p));
         let mut done = 0;
         // 0.0.89 (c93-121: the store's own clerk, made again on the copy's spot, stood there visible between
         // passes; the tester: "biggest issue seems to be that duplicate npc glitch"): every own ped within 40 m of
@@ -5026,6 +5126,10 @@ let full = ped_has_health(ped);
                 continue;
             }
             if unsafe { engine::ped_vehicle(ped) }.is_some() || unsafe { engine::position(ped) }.distance(me) > 150.0 {
+                continue;
+            }
+            // P4.7 (0.0.90): our store staff under a copy are kept, hidden (see `shadow`).
+            if self.shadow.values().any(|(p, _)| *p == ped) || self.shadow_of(ped) {
                 continue;
             }
             if self.undeletable.contains_key(&ped) {
@@ -5521,7 +5625,11 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " confronts={} rogue_copies={} threats_sent={} threats_in={} threats_applied={} threats_no_body={} threats_already={} slowmo_reset={} slowmo_min={:.3} own_hidden={} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " shadows_made={} shadows_back={} shadows_now={} rob_asked={} confronts={} rogue_copies={} threats_sent={} threats_in={} threats_applied={} threats_no_body={} threats_already={} slowmo_reset={} slowmo_min={:.3} own_hidden={} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            SHADOWS_MADE.load(Relaxed),
+            SHADOWS_BACK.load(Relaxed),
+            w.shadow.len(),
+            ROB_ASKED.load(Relaxed),
             NPC_CONFRONTS.load(Relaxed),
             ROGUE_COPIES.load(Relaxed),
             NPC_THREATS_SENT.load(Relaxed),
@@ -7012,6 +7120,16 @@ pub(super) static NPC_THREATS_ALREADY: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_THREATS_IN: AtomicU64 = AtomicU64::new(0);
 /// 0.0.89: own peds hidden near us before their delete.
 pub(super) static OWN_HIDDEN: AtomicU64 = AtomicU64::new(0);
+/// P4.7 (0.0.90): own store staff kept hidden under a copy, brought back when we host, and area take-overs asked.
+pub(super) static SHADOWS_MADE: AtomicU64 = AtomicU64::new(0);
+pub(super) static SHADOWS_BACK: AtomicU64 = AtomicU64::new(0);
+pub(super) static ROB_ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// P4.7 (0.0.90): `REVIVED_ROB_TAKEOVER=0` turns the store take-over (and the shadows) off.
+fn rob_takeover_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_ROB_TAKEOVER").map_or(true, |v| v != "0"))
+}
 /// A135: copies turned to a player they tell off.
 pub(super) static NPC_CONFRONTS: AtomicU64 = AtomicU64::new(0);
 const N_IS_PED_IN_MELEE_COMBAT: u64 = 0xE152_AEA6_B1DF_64D3;
