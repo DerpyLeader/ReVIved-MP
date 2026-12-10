@@ -24,6 +24,10 @@ pub struct HostSettings {
     pub lobby: String,
     /// B129: "off", "opt-in", "on" or "teams".
     pub pvp: String,
+    /// The Splitscreen card: a second player on this PC plays too (two games), on a controller. Launcher only,
+    /// not in the server's file; saved with presets.
+    pub splitscreen: bool,
+    pub split_layout: crate::split::Layout,
     /// Not saved: typed each time.
     #[serde(skip)]
     pub password: String,
@@ -42,6 +46,8 @@ impl Default for HostSettings {
             tags: String::new(),
             lobby: "local".into(),
             pvp: "on".into(),
+            splitscreen: false,
+            split_layout: crate::split::Layout::SideBySide,
             password: String::new(),
         }
     }
@@ -241,6 +247,20 @@ mod tests {
         assert_eq!(vpn_of("25.1.2.3".parse().unwrap(), "x"), Some("Hamachi"));
         assert_eq!(vpn_of("192.168.1.5".parse().unwrap(), "Wi-Fi"), None);
         assert_eq!(vpn_of("10.0.0.2".parse().unwrap(), "Radmin VPN"), Some("Radmin VPN"));
+    }
+
+    #[test]
+    fn splitscreen_is_launcher_only() {
+        let s = HostSettings { splitscreen: true, split_layout: crate::split::Layout::TopBottom, ..Default::default() };
+        let t = server_toml(&s);
+        assert!(!t.contains("split"));
+        // Saved with a preset and read back; older presets without the fields load with it off.
+        let p = Preset { name: "Couch".into(), settings: s.clone() };
+        let back: Preset = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.settings.split_layout, crate::split::Layout::TopBottom);
+        assert!(back.settings.splitscreen);
+        let old: HostSettings = serde_json::from_str(r#"{"name":"x"}"#).unwrap();
+        assert!(!old.splitscreen);
     }
 
     #[test]

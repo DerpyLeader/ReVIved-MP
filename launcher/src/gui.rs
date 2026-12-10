@@ -1013,7 +1013,7 @@ impl App {
             Err(e) => return self.notes.push((BAD(), format!("Couldn't make the session folder: {e}"))),
         };
         let games = split::games(&req.larp_root, self.s.console, &plan.env, &req.name, &self.s.split, &dir);
-        match split::Running::start(&req.larp_root, &dir, games) {
+        match split::Running::start(&req.larp_root, &dir, games, self.s.split.layout) {
             Ok(run) => {
                 for n in notes {
                     self.notes.push((GOOD(), n));

@@ -48,6 +48,36 @@ impl Control {
     }
 }
 
+/// How the two game windows share the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+pub enum Layout {
+    /// Game 1 on the left half, game 2 on the right.
+    #[default]
+    SideBySide,
+    /// Game 1 on the top half, game 2 on the bottom.
+    TopBottom,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 2] = [Layout::SideBySide, Layout::TopBottom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Layout::SideBySide => "Side by side",
+            Layout::TopBottom => "Top and bottom",
+        }
+    }
+
+    /// Game `game`'s (0 or 1) rectangle as (x, y, width, height) inside a work area of `w` x `h` at (`x`, `y`).
+    pub fn rect(self, game: usize, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+        let g = game.min(1) as i32;
+        match self {
+            Layout::SideBySide => (x + g * (w / 2), y, w / 2, h),
+            Layout::TopBottom => (x, y + g * (h / 2), w, h / 2),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SplitSettings {
@@ -57,11 +87,13 @@ pub struct SplitSettings {
     pub control2: Control,
     /// Start a server on 127.0.0.1 for the test (else both join the address on Play).
     pub local_server: bool,
+    /// How the two windows share the screen (Host page's Splitscreen card).
+    pub layout: Layout,
 }
 
 impl Default for SplitSettings {
     fn default() -> Self {
-        Self { on: false, name2: String::new(), control1: Control::MouseKeyboard, control2: Control::Controller(1), local_server: true }
+        Self { on: false, name2: String::new(), control1: Control::MouseKeyboard, control2: Control::Controller(1), local_server: true, layout: Layout::SideBySide }
     }
 }
 
@@ -145,6 +177,7 @@ pub struct Running {
     game2: Option<Child>,
     pending: Option<Direct>,
     started: Instant,
+    layout: Layout,
     /// Per game: 0 = not placed, 1 = placed when its window came, 2 = placed again in the world.
     placed: [u8; 2],
     pub notes: Vec<String>,
@@ -154,7 +187,7 @@ pub struct Running {
 pub const SECOND_AFTER: Duration = Duration::from_secs(180);
 
 impl Running {
-    pub fn start(root: &Path, session: &Path, games: [Direct; 2]) -> std::io::Result<Running> {
+    pub fn start(root: &Path, session: &Path, games: [Direct; 2], layout: Layout) -> std::io::Result<Running> {
         let [g1, g2] = games;
         copy_data(root)?;
         let game1 = crate::larp::start_direct(root, &g1)?;
@@ -165,6 +198,7 @@ impl Running {
             game2: None,
             pending: Some(g2),
             started: Instant::now(),
+            layout,
             placed: [0; 2],
             notes: vec!["Game 1 is starting: at its title screen, click into it and press Enter (or A on its controller). Game 2 starts when game 1 is in the world.".into()],
         })
@@ -194,13 +228,13 @@ impl Running {
                 }
             }
         }
-        // Windows: each game takes half the screen when its window appears, and again once it's in the world
+        // Windows: each game takes its half of the screen (the layout's) when its window appears, and again once it's in the world
         // (the title can resize its window while loading).
         let pids = [Some(self.game1.id()), self.game2.as_ref().map(Child::id)];
         for (i, pid) in pids.iter().enumerate() {
             let Some(pid) = pid else { continue };
             let want = if in_world(&crate::sessions::status_path(&self.session, i as u8 + 1)) { 2 } else { 1 };
-            if self.placed[i] < want && place(*pid, i) {
+            if self.placed[i] < want && place(*pid, i, self.layout) {
                 self.placed[i] = want;
             }
         }
@@ -222,9 +256,10 @@ impl Running {
     }
 }
 
-/// Puts the process's main window on the left (0) or right (1) half of the work area. False if it has none yet.
+/// Puts the process's main window on game `side`'s half of the work area (left/right or top/bottom, by `layout`).
+/// False if it has no window yet.
 #[cfg(windows)]
-pub fn place(pid: u32, side: usize) -> bool {
+pub fn place(pid: u32, side: usize, layout: Layout) -> bool {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, MoveWindow, ShowWindow,
@@ -260,16 +295,16 @@ pub fn place(pid: u32, side: usize) -> bool {
     if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa as *mut RECT as *mut _, 0) } == 0 {
         return false;
     }
-    let half = (wa.right - wa.left) / 2;
+    let (x, y, w, h) = layout.rect(side, wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top);
     // SAFETY: moving a window of our own child process.
     unsafe {
         ShowWindow(f.found, SW_SHOWNOACTIVATE);
-        MoveWindow(f.found, wa.left + side as i32 * half, wa.top, half, wa.bottom - wa.top, 1) != 0
+        MoveWindow(f.found, x, y, w, h, 1) != 0
     }
 }
 
 #[cfg(not(windows))]
-pub fn place(_: u32, _: usize) -> bool {
+pub fn place(_: u32, _: usize, _: Layout) -> bool {
     false
 }
 
@@ -284,6 +319,20 @@ mod tests {
         let p3 = Control::Controller(3).env();
         assert!(p3.contains(&("LARP_CONTROLS".into(), "pad".into())) && p3.contains(&("REVIVED_PAD".into(), "2".into())));
         assert!(p3.contains(&("LARP_DUALSENSE".into(), "0".into())));
+    }
+
+    #[test]
+    fn layouts() {
+        // A 1920 x 1040 work area at (0, 0).
+        assert_eq!(Layout::SideBySide.rect(0, 0, 0, 1920, 1040), (0, 0, 960, 1040));
+        assert_eq!(Layout::SideBySide.rect(1, 0, 0, 1920, 1040), (960, 0, 960, 1040));
+        assert_eq!(Layout::TopBottom.rect(0, 0, 0, 1920, 1040), (0, 0, 1920, 520));
+        assert_eq!(Layout::TopBottom.rect(1, 0, 0, 1920, 1040), (0, 520, 1920, 520));
+        // Offset work area (taskbar on the left).
+        assert_eq!(Layout::TopBottom.rect(1, 60, 0, 1860, 1080), (60, 540, 1860, 540));
+        // Older settings files without the field still load, side by side.
+        let s: SplitSettings = serde_json::from_str(r#"{"on":true}"#).unwrap();
+        assert_eq!(s.layout, Layout::SideBySide);
     }
 
     #[test]

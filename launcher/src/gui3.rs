@@ -109,6 +109,19 @@ fn chip(ui: &mut Ui, on: bool, label: &str) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// An on/off switch like the mockups' (44 x 24, the knob slides right when on).
+fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(44.0, 24.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+    }
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(12), if *on { FILL() } else { EDGE() });
+    let x = if *on { rect.right() - 12.0 } else { rect.left() + 12.0 };
+    p.circle_filled(egui::pos2(x, rect.center().y), 10.0, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A stat tile: small label, big value, small line under it.
 fn tile(ui: &mut Ui, label: &str, big: &str, small: &str, w: f32) {
     egui::Frame::NONE.fill(CARD()).stroke(Stroke::new(1.0, LINE())).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(12, 10)).show(
@@ -342,6 +355,26 @@ impl App {
                 self.launch_join(&req, &plan);
             }
             _ => self.notes = vec![(MUTED(), format!("To join {name}, finish the steps below, then press LAUNCH."))],
+        }
+    }
+
+    /// The Host page's Splitscreen card: two games on this PC join the server it's running, in the card's layout.
+    /// Straight in when everything is set; otherwise the Join page says what's missing.
+    fn play_split_here(&mut self, host: &str, port: u16, name: &str) {
+        self.s.split.on = true;
+        self.s.split.local_server = true; // "On this PC": the server already running on Host
+        self.s.split.layout = self.s.hosting.split_layout;
+        self.s.host = host.to_string();
+        self.s.port = port;
+        self.page = Page::Play;
+        let req = self.request();
+        let problem = self.s.split.problem(&self.s.name);
+        match join::plan(&req) {
+            Ok((plan, _)) if problem.is_none() && self.live.is_none() => {
+                self.notes = vec![(GOOD(), format!("Starting two games on this PC for {name} ({})...", self.s.split.layout.label().to_lowercase()))];
+                self.launch_split(&req, &plan);
+            }
+            _ => self.notes = vec![(MUTED(), format!("To play {name} with two players on this PC, finish the steps below, then press LAUNCH."))],
         }
     }
 
@@ -969,7 +1002,13 @@ impl App {
         let mut join = None;
         columns!(ui, |ui| self.host_left(ui, running), |ui| self.host_right(ui, running, &mut join));
         if let Some((h, p, n)) = join {
-            self.join_server(&h, p, &n);
+            if self.s.hosting.splitscreen {
+                self.play_split_here(&h, p, &n);
+            } else {
+                // The card is off: one game joins (don't carry over a split screen set on the Join page).
+                self.s.split.on = false;
+                self.join_server(&h, p, &n);
+            }
             return;
         }
         if running || !self.server_lines.is_empty() {
@@ -1194,6 +1233,48 @@ impl App {
             ui.add_space(6.0);
             ui.label(text("Everyone plays from their own save (chosen on the Join page); world sync shares the people and cars.", 12.5, FAINT()));
         });
+        ui.add_space(14.0);
+        panel(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(strong("Splitscreen", 20.0, INK()));
+                    ui.label(text("Play with a second person on this PC. Player 2 uses a controller.", 13.0, MUTED()));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(!running, |ui| {
+                        switch(ui, &mut self.s.hosting.splitscreen).on_hover_text("Splitscreen");
+                    });
+                });
+            });
+            if self.s.hosting.splitscreen {
+                ui.add_space(10.0);
+                ui.add_enabled_ui(!running, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([120.0, 30.0], egui::Label::new(strong("Layout", 14.5, INK())));
+                        for l in split::Layout::ALL {
+                            if chip(ui, self.s.hosting.split_layout == l, l.label()).clicked() {
+                                self.s.hosting.split_layout = l;
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(text(
+                    format!("Both players count toward max players: 2 of {} places go to this PC.", self.s.hosting.max_players),
+                    13.0,
+                    MUTED(),
+                ));
+                ui.label(text(
+                    format!(
+                        "Player 2 plays as {} on {}. Change the name or controllers on the Join page.",
+                        self.s.split.name2_or(&self.s.name),
+                        self.s.split.control2.label()
+                    ),
+                    12.5,
+                    FAINT(),
+                ));
+            }
+        });
     }
 
     fn host_right(&mut self, ui: &mut Ui, running: bool, join: &mut Option<(String, u16, String)>) {
@@ -1266,7 +1347,8 @@ impl App {
                 self.server_note = Some((MUTED(), "Server stopped.".into()));
             }
             ui.add_space(6.0);
-            if sized_button(ui, "Join my server", ui.available_width(), true, true).clicked() {
+            let label = if h.splitscreen { "Play on this PC (2 players)" } else { "Join my server" };
+            if sized_button(ui, label, ui.available_width(), true, true).clicked() {
                 let host = if self.server_bind.is_empty() || self.server_bind == "0.0.0.0" { "127.0.0.1".to_string() } else { self.server_bind.clone() };
                 self.password = self.s.hosting.password.clone();
                 let name = if h.name.is_empty() { "your server".to_string() } else { h.name.clone() };
@@ -1310,7 +1392,13 @@ impl App {
                 all.extend(self.s.host_presets.iter().cloned());
                 egui::ComboBox::from_id_salt("presets3").width(150.0).selected_text(text("Load preset", 14.0, INK())).show_ui(ui, |ui| {
                     for p in &all {
-                        let summary = format!("{} · PvP {} · {} tags", p.name, p.settings.pvp, host::tags(&p.settings.tags).len());
+                        let summary = format!(
+                            "{} · PvP {} · {} tags{}",
+                            p.name,
+                            p.settings.pvp,
+                            host::tags(&p.settings.tags).len(),
+                            if p.settings.splitscreen { format!(" · splitscreen {}", p.settings.split_layout.label().to_lowercase()) } else { String::new() }
+                        );
                         if ui.selectable_label(false, summary).clicked() {
                             let keep = (self.s.hosting.bind.clone(), self.s.hosting.port, self.s.hosting.password.clone());
                             self.s.hosting = p.settings.clone();
