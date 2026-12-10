@@ -747,24 +747,41 @@ impl World {
         )
     }
 
-    /// `bodyshot [none]`: one bullet at the nearest body's chest from 1 m, owned by us (or by nobody), counted as
-    /// our shot for the hit check.
-    pub(super) fn body_shot(&mut self, local: usize, owner_us: bool) -> String {
+    /// `bodyshot MODE`: hurt the nearest body once, counted as our shot for the hit check (A79). MODE `us`: a pistol
+    /// bullet from 1 m owned by us (we are also the entity it ignores); `none`: the same bullet with no owner;
+    /// `apply`: the game's APPLY_DAMAGE_TO_PED (full damage path: proofs, reactions) with us as the source;
+    /// `apply0`: the same with no source. c93-112: an ownerless-ignore bullet owned by us did not hurt a body
+    /// whose can-be-damaged was on.
+    pub(super) fn body_shot(&mut self, local: usize, mode: &str) -> String {
         // SAFETY: live peds.
         unsafe {
             let me = engine::position(local);
             let Some((d, ptr, id)) = self.actors.iter().filter(|(_, a)| a.live()).map(|(id, a)| (engine::position(a.ptr).distance(me), a.ptr, *id)).min_by(|x, y| x.0.total_cmp(&y.0)) else {
                 return "no body".into();
             };
-            let Some(n) = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) else { return "SHOOT_SINGLE_BULLET_IGNORE_ENTITY not found".into() };
             let at = engine::position(ptr);
             let dist = me.distance(at).max(0.5);
-            let from = Vec3::new(at.x + (me.x - at.x) / dist, at.y + (me.y - at.y) / dist, at.z + 0.5);
-            let owner = if owner_us { Handle(engine::script_handle(local)) } else { Handle::NONE };
+            let from = Vec3::new(at.x + (me.x - at.x) / dist, at.y + (me.y - at.y) / dist, at.z + 0.35);
+            let to = Vec3::new(at.x, at.y, at.z + 0.3);
+            let us = Handle(engine::script_handle(local));
+            let hb = Handle(engine::script_handle(ptr));
             let (hp, _) = engine::health_and_max(ptr);
             self.last_local_shot = Some(Instant::now());
-            cmd::invoke(n, Args::new().vec3(from).vec3(Vec3::new(at.x, at.y, at.z + 0.4)).i32(25).bool(true).u32(0x7f02_43fe).handle(owner).bool(true).f32(-1.0).bool(false).handle(Handle::NONE).handle(Handle::NONE), 0);
-            format!("bullet at body #{id} ({d:.1} m) owner={} hp_before={hp:.0}", if owner_us { "us" } else { "none" })
+            let did = match mode {
+                "apply" | "apply0" => {
+                    let src = if mode == "apply" { us } else { Handle::NONE };
+                    cmd::call(&g::APPLY_DAMAGE_TO_PED, Args::new().handle(hb).i32(20).i32(-1).handle(src).bool(false).u32(0), 0);
+                    "APPLY_DAMAGE_TO_PED 20"
+                }
+                _ => {
+                    let Some(n) = self.native(N_SHOOT_SINGLE_BULLET_IGNORE_ENTITY) else { return "SHOOT_SINGLE_BULLET_IGNORE_ENTITY not found".into() };
+                    let owner = if mode == "none" { Handle::NONE } else { us };
+                    cmd::invoke(n, Args::new().vec3(from).vec3(to).i32(25).bool(true).u32(0x7f02_43fe).handle(owner).bool(true).f32(-1.0).bool(false).handle(owner).handle(Handle::NONE), 0);
+                    "pistol bullet 25 from 1 m"
+                }
+            };
+            let (now, _) = engine::health_and_max(ptr);
+            format!("{did} at body #{id} ({d:.1} m) mode={mode} hp {hp:.0} -> {now:.0} (same tick; the hit check runs next tick)")
         }
     }
 }

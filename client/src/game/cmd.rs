@@ -916,11 +916,14 @@ impl World {
                     "logged".into()
                 }
                 "door" => {
-                    // door open|shut|break N [near]: a door of the car we sit in, or (near) of the nearest
+                    // door open|shut|break N [near|left]: a door of the car we sit in, of the car we last sat in (left), or (near) of the nearest
                     // vehicle within 20 m that no player is in (A114 test).
                     let idx = b.and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
                     let me = engine::position(local);
-                    let car = if c == Some("near") {
+                    let car = if c == Some("left") {
+                        // The car we last sat in (the trunk check: "opened trunk on host side, client did not see it").
+                        self.veh_last_mine.map(|(v, _)| v).filter(|v| engine::Pool::Vehicles.slot_of(*v).is_some())
+                    } else if c == Some("near") {
                         let used: Vec<usize> = engine::Pool::Peds.live().into_iter().filter_map(|p| engine::ped_vehicle(p)).collect();
                         engine::Pool::Vehicles.live().into_iter().filter(|v| !used.contains(v)).map(|v| (engine::position(v).distance(me), v)).filter(|(d, _)| *d < 20.0).min_by(|x, y| x.0.total_cmp(&y.0)).map(|(_, v)| v)
                     } else {
@@ -962,7 +965,7 @@ impl World {
                         }
                         None => "a native is missing".into(),
                     };
-                    self.cmd.log.push(format!("vstat: label={} sent={} applied={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed)));
+                    self.cmd.log.push(format!("vstat: label={} sent={} applied={} left_reads={} {line}", a.unwrap_or("-"), VEH_STATUS_SENT.load(Relaxed), VEH_STATUS_APPLIED.load(Relaxed), VEH_STATUS_LEFT_READ.load(Relaxed)));
                     "logged".into()
                 }
                 "cloth" => {
@@ -1318,7 +1321,7 @@ impl World {
                     self.cmd.log.push(line);
                     "logged".into()
                 }
-                "bodyshot" => self.body_shot(local, a != Some("none")),
+                "bodyshot" => self.body_shot(local, a.unwrap_or("us")),
                 "strict" => {
                     let on = a == Some("on");
                     crate::game::IN_WORLD_STRICT.store(on, Relaxed);

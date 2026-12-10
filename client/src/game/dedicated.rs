@@ -668,6 +668,13 @@ struct World {
     /// car we sit in), what others want (player id or 0, key), and what each of our copies has had applied.
     veh_status_at: Option<Instant>,
     veh_status_cursor: usize,
+    /// The tester, 18:01: "opened trunk on host side, client did not see it". The car we last sat in, as (ptr,
+    /// pool slot): its doors (trunk = door 5), tyres and windows keep going out as our car (key 0) while we
+    /// stand within 30 m of it; and the car whose state key 0 last described.
+    veh_last_mine: Option<(usize, u32)>,
+    veh_status0_car: Option<usize>,
+    /// Per player, the car copy they last got out of (now in `parked`): their key 0 states apply to it.
+    parked_of: BTreeMap<u8, usize>,
     veh_status_sent: BTreeMap<u16, ([u8; 6], Instant)>,
     veh_status_want: BTreeMap<(u8, u16), [u8; 6]>,
     veh_status_have: BTreeMap<usize, [u8; 6]>,
@@ -2069,6 +2076,7 @@ impl World {
                         unsafe { leave_vehicle(actor.ptr, car.ptr, false) };
                     }
                     self.leaving.insert(p.id, (car.ptr, Instant::now()));
+                    self.parked_of.insert(p.id, car.ptr);
                     self.parked.push(car);
                 }
                 if let Some((veh, since)) = self.leaving.get(&p.id).copied() {
@@ -3615,8 +3623,25 @@ impl World {
         let Some(n) = VehNatives::get(self) else { return };
         // (1) and (2): what to read.
         let mut read: Vec<(u16, usize)> = Vec::new();
-        if let Some(car) = unsafe { engine::ped_vehicle(local) } {
+        let mine = unsafe { engine::ped_vehicle(local) };
+        if let Some(car) = mine {
+            self.veh_last_mine = engine::Pool::Vehicles.slot_of(car).map(|s| (car, s));
+        }
+        // Out of it: the car we left, while it is still that car and we are near it (trunk, doors, a shot-out tyre).
+        let left = self.veh_last_mine.filter(|(c, s)| {
+            mine.is_none() && engine::Pool::Vehicles.slot_of(*c) == Some(*s) && unsafe { engine::position(*c).distance(engine::position(local)) } <= 30.0
+        });
+        let status0 = mine.or(left.map(|(c, _)| c));
+        if status0 != self.veh_status0_car {
+            // Another car (or none): its state starts from "nothing sent".
+            self.veh_status_sent.remove(&0);
+            self.veh_status0_car = status0;
+        }
+        if let Some(car) = status0 {
             read.push((0, car));
+            if mine.is_none() {
+                VEH_STATUS_LEFT_READ.fetch_add(1, Relaxed);
+            }
         }
         if AMBIENT_HOST.load(Relaxed) & 0x100 != 0 {
             let keys: Vec<u16> = self.amb_last_keys.iter().filter(|(kind, _)| *kind == revived_proto::AmbientKind::Vehicle as u8).map(|(_, k)| *k).collect();
@@ -3672,10 +3697,7 @@ impl World {
                 }
             }
         }
-        // Leaving a car: the next one starts from "nothing sent".
-        if unsafe { engine::ped_vehicle(local) }.is_none() {
-            self.veh_status_sent.remove(&0);
-        }
+
         // (3) apply.
         let incoming: Vec<(u8, u16, [u8; 6])> = super::VEHICLE_STATUS_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
         for (id, key, bits) in incoming {
@@ -3686,7 +3708,11 @@ impl World {
         let wants: Vec<((u8, u16), [u8; 6])> = self.veh_status_want.iter().map(|(k, v)| (*k, *v)).collect();
         for ((id, key), bits) in wants {
             let car = if id != 0 {
-                self.cars.get(&id).filter(|c| c.live() && c.settled.is_some()).map(|c| c.ptr)
+                self.cars.get(&id).filter(|c| c.live() && c.settled.is_some()).map(|c| c.ptr).or_else(|| {
+                    // They are out of it: the copy they left, still parked here.
+                    let p = *self.parked_of.get(&id)?;
+                    self.parked.iter().find(|c| c.ptr == p && c.live()).map(|c| c.ptr)
+                })
             } else {
                 self.amb_cars.get(&key).or_else(|| self.amb_parked.get(&key)).filter(|(c, _, _)| c.live() && (c.settled.is_some() || c.adopted)).map(|(c, _, _)| c.ptr)
             };
@@ -5993,6 +6019,8 @@ pub(super) fn veh_room() -> bool {
     ok
 }
 pub(super) static VEH_PENDING_MAX: AtomicU64 = AtomicU64::new(0);
+/// Passes that read the car we had got out of (its doors, trunk, tyres, windows).
+pub(super) static VEH_STATUS_LEFT_READ: AtomicU64 = AtomicU64::new(0);
 pub(super) static VEH_FINISHED: AtomicU64 = AtomicU64::new(0);
 pub(super) static VEH_DROPPED: AtomicU64 = AtomicU64::new(0);
 pub(super) static VEH_REFUSED: AtomicU64 = AtomicU64::new(0);
