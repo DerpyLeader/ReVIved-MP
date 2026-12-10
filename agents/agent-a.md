@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A139: Host page Splitscreen card from the mockup (layout side by side / top and bottom), launcher 3.0.1
-touching: launcher/src/split.rs launcher/src/host.rs launcher/src/gui3.rs launcher/src/gui.rs launcher/Cargo.toml launcher/Cargo.lock launcher/README.md
-updated: 2026-12-10T01:14:09Z
+doing: A125 crash: passenger seat number off by one (game 2 closed when a player got in his car); A137 PvP: gun lowered at other players, diagnosis + fix; 0.0.83
+touching: client/src/game/dedicated.rs client/src/game/trainer.rs client/src/game/cmd.rs Cargo.toml Cargo.lock
+updated: 2026-12-10T01:41:36Z
