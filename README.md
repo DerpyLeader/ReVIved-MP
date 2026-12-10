@@ -111,8 +111,17 @@ a home network.
 - **Three humans on three PCs have played together** (0.0.73 and 0.0.74, 10 and 18 minutes). The host's game
   ran clean; the joiners' games closed four times. Their logs gave three causes: one was ours and is fixed in
   0.0.75, one is the graphics driver under larp, one is still open (see Roadblocks).
-- **Tester build:** 0.0.75. Everyone in a session needs it: the server refuses clients older than 0.0.69.
-  0.0.73 and 0.0.74 were published as releases; 0.0.75 is the one to use.
+- **The ReVIvedMP Launcher 3.0** (0.0.82, 3.0.1): a server list with live players, ping and uptime, Quick Join,
+  a Host form with presets and a Splitscreen card, five themes, and updates with roll-back from GitHub releases.
+- **A new F8 menu** (0.0.91), built from the tester's design: teleports, god mode and the rest of Self, models,
+  a vehicle spawner with search and favourites, hotkeys, in the launcher's theme. See [The F8 menu](#the-f8-mod-menu).
+- **PvP** (0.0.78 to 0.0.84): a server rule (off, opt-in, on, teams) and passive mode; other players can be shot
+  (the game protected Jason and Lucia), and nobody ragdolls on only one screen.
+- **Cars together** (0.0.77 to 0.0.85): passengers ride in the driver's car, getting into another player's car no
+  longer closes their game, and parked cars no longer spin or wiggle on other screens.
+- **Store robberies, round two** (0.0.86 to 0.0.91): no duplicate clerks or guards, NPC copies never start fights
+  on their own, and the player who threatens the staff runs the hold-up in their own game.
+- **Tester build:** 0.0.91 (published as a release). Everyone in a session should use the same build.
 
 ## End goal: features and how far along each is
 
@@ -157,7 +166,7 @@ The plan has eight phases, each with milestones and small steps that each name t
 | 0 Foundations | Other players as real characters on foot and in cars, shared clock, weather, traffic, pedestrians, police (the old M0–M3 and most of M5) | **Done** |
 | 1 A session you can play | 3–4 humans, 30 minutes, no game closes: stability, how other players look (firing, stances, melee), passengers, the same NPCs for everyone, chat | **In progress** (first three-PC sessions held; joiners' games closed) |
 | 2 Easy joining: Launcher 3.0 and community servers | A server browser with live ping, players and uptime; Quick Join; favourites; join codes; public (optionally password-locked), private and local/VPN lobbies; hosting with a name, description, up to 5 tags and up to 64 players, saved as presets; connections that get through home routers, with our own relay that keeps the host's IP hidden; one-click updates and roll-back from GitHub | **In progress** (Launcher 3.0 built; list, code and relay services not started) |
-| 3 Server rules, trainer, PvP | Roles and permissions, PvP off/opt-in/on with a passive mode, a vMenu-style trainer (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | Not started (F8 teleport exists) |
+| 3 Server rules, trainer, PvP | Roles and permissions, PvP off/opt-in/on with a passive mode, a vMenu-style trainer (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | **In progress** (the F8 menu and trainer in 0.0.91, the PvP rule and passive mode; roles not started) |
 | 4 Crime everyone sees | Registers, safes, alarms, bags, ATMs, money and fences, bank heists, nothing taken twice | Started (cases, glass, people at gunpoint, the bag) |
 | 5 Police and consequences | Evidence-based wanted level: face, outfit, vehicle known; witnesses, incident zones | Started (stars and chases sync) |
 | 6 The rest of the world | Regional weather and storms, wildlife, interiors, vehicle fuel/trunk/locks, shared jobs | Not started |
@@ -238,6 +247,24 @@ never reached a limit that five minutes of real walking did (0.0.70, below).
 ## Achievements log
 
 Newest first. Task numbers point at `tasks/` and the findings docs.
+
+**2026-12-09 (0.0.76 → 0.0.91)**
+- **ReVIvedMP Launcher 3.0** (A139): built to the tester's mockups. Servers page with live status asked of each
+  server (players, ping, uptime, version), Quick Join, the Host form with presets, Settings with five themes,
+  Update (GitHub releases, SHA-256 checked, last three versions kept) and Info. 3.0.1 adds the Splitscreen card.
+- **The F8 menu redesign** (A143, 0.0.91): the tester's design, drawn in the game's own UI layer: a page tree
+  with toggles, sliders, lists, search, favourites, saved spots and hotkeys. Every feature of the design is
+  planned in [docs/F8-MENU.md](docs/F8-MENU.md); the ones that need more research are shown locked.
+- **Trainer and PvP** (A137, A140, B129): god mode, never wanted (the game's own wanted maximum put back
+  after), a vehicle spawner from the game's own list, a model changer, teleports. Shooting other players needed
+  their bodies moved out of a group the game treats as friends of the player; their ragdoll is off so a hit
+  never knocks a body over on one screen only.
+- **A passenger crash** (0.0.83): the seat number sent for a passenger was read one off, and putting a ped into
+  a seat the car doesn't have closed the game. Decoded right and checked against the car's seats.
+- **Store robberies** (0.0.86 to 0.0.91): the joiner's own staff now hide the moment the host's copy is there,
+  copies never fight on their own, and threats reach the host's real clerk. A hold-up is run by the store's own
+  script for that game's player only, so the player who threatens the staff now takes the area over (AmbientKill
+  4, like a wanted player) and their game runs it. A script's own NPCs are never deleted (a crash, 0.0.90).
 
 **2026-12-08 night to 2026-12-09 (0.0.66 → 0.0.75)**
 - **Players' logs found three crashes in one evening** (A126). Both joiners' games closed in the 0.0.73
@@ -473,8 +500,9 @@ ranking right now:
 
 Builds go to the tester's PC first and are checked there in two-game runs; the tester publishes a GitHub
 release when one is ready for others. Published so far: 0.0.21 (LAN test), 0.0.30 and 0.0.37 (two-PC sessions),
-0.0.46, 0.0.73 and 0.0.74. **0.0.75 is the current build** (0.0.69 to 0.0.72 should not be used: 0.0.70
-stopped the game after a few minutes, 0.0.71 drew a carried bag without its player). The kit is
+0.0.46, 0.0.73, 0.0.74, 0.0.75 and 0.0.91. **0.0.91 is the current build** (0.0.69 to 0.0.72 should not be
+used: 0.0.70 stopped the game after a few minutes, 0.0.71 drew a carried bag without its player). From Launcher
+3.0 on, the launcher installs new releases itself (Settings › Updates › Check now). The kit is
 `ReVIved-<version>-Multiplayer-Windows.zip`, built by [tools/tester-release](tools/tester-release/) (start with
 its `START-HERE.md`, then `TESTS.md`).
 
