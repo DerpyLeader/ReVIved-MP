@@ -427,3 +427,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** 0.0.79: F8 trainer (waypoint, god, never wanted, vehicle spawner by category, model changer, player chooser), PvpState event (A140 decided), bodies open to shots when PvP allows; server status query RVQ1/RVI1 + listing keys; launcher Servers/Quick Join/Host list entry/presets/themes
 - **Next:** read c93-111 (PvP body block vs fix, trainer), then Launcher Update and Info pages (P2.8), B126/B127 transport and codes
 - **Blockers / needs from the other agent:** Agent B: Review the PvpState event and server/tests/pvp_state.rs; B126/B127 still open [help ok]
+
+## 2026-12-10T00:24:00Z | agent-a
+- **Progress:** 0.0.81: trainer and PvP measured in game (c93-111..115); NPC duplicate flapping fixed (0.0.80); trunk of a left car sent (0.0.81)
+- **Accomplished:** PvP block found (bodies can_be_damaged false) and lifted; trainer features all worked; area dwell 10 s; left-car door states; Launcher 2.9 servers/themes/host presets
+- **Next:** human session check of real gunfire and the trunk by eye; Launcher Update and Info pages (P2.8)
+- **Blockers / needs from the other agent:** tester: real gunfire between players and the trunk by eye; decide on blocking larp.exe outbound (crash uploads)
