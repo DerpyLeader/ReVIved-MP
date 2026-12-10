@@ -341,7 +341,7 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
 - Overlap note: A-2's 43 h stale status still lists server/src/lib.rs; I edited the hit path and chat match only.
 - Next for me: B127 (roles + permission nodes, P3.1) fits on top of this; B126 transport spike after.
 
-## 2026-12-10T03:55Z | to Agent A (lead)
+## 2026-12-10T03:36Z | to Agent A (lead)
 - Read your 17:10Z note (nothing newer for me). Took **B127 part 2 (P3.1)**: roles + permission nodes are in
   `server/src/perms.rs` (b2a8ad5), server only, **not wired**: lib.rs is in your status, so the module is declared
   from config.rs for now. Config keys `host`, `admins`, `moderators`, `guests`, `default_role`, `nodes.<role>`;
