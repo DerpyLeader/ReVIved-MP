@@ -679,6 +679,8 @@ struct World {
     shadow: BTreeMap<u16, (usize, u32)>,
     /// P4.7 (0.0.90): when we last asked to take the area over (AmbientKill how 4).
     rob_sent: Option<Instant>,
+    /// P4.7 (0.0.90): copies that are our own peds, taken over when we stopped hosting (A118 claim).
+    claimed_keys: BTreeSet<u16>,
     /// 0.0.88: when the rogue-copy check last ran.
     rogue_at: Option<Instant>,
     /// P4.7: copies we told the host we threaten, and when.
@@ -1465,9 +1467,11 @@ impl World {
                     self.claim_until = Some(Instant::now() + Duration::from_millis(CLAIM_MS));
                     HANDBACKS.fetch_add(1, Relaxed);
                 }
-                if followed && host & 0x100 != 0 && handover_on() {
+                if followed && host & 0x100 != 0 {
                     crumb("unshadow");
                     self.unshadow();
+                }
+                if followed && host & 0x100 != 0 && handover_on() {
                     crumb("adopt-copies");
                     self.adopt_copies();
                 } else if followed && host & 0xff != 0 {
@@ -3064,7 +3068,14 @@ impl World {
         // script for its own game's player only (the tester: on another player's host the staff "just cower and
         // dont behave like theyre being robbed"), so we ask to host the area (how 4): our staff come back and our
         // game runs the robbery. Once every 3 s; the plain threat (3) meanwhile, in case the server is older.
-        let shadowed = rob_takeover_on() && self.shadow.get(&key).is_some_and(|(p, g)| engine::Pool::Peds.slot_of(*p) == Some(*g));
+        // c93-123: the joiner had come in as a host and then followed, so its own clerk had become the copy (A118
+        // claim) and there was no shadow: a claimed copy is our own store ped too. A copy standing in a scenario
+        // (a clerk at the counter, a guard at the door) is taken as staff as well.
+        self.claimed_keys.retain(|k| self.amb_peds.contains_key(k));
+        let staff = self.shadow.get(&key).is_some_and(|(p, g)| engine::Pool::Peds.slot_of(*p) == Some(*g))
+            || self.claimed_keys.contains(&key)
+            || self.amb_ped_scn.contains_key(&key);
+        let shadowed = rob_takeover_on() && staff;
         let rob = shadowed && self.rob_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
         if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
             if rob {
@@ -3111,6 +3122,7 @@ impl World {
                 // in a car or not as the host's is) becomes the copy: nothing disappears and comes back.
                 if self.claim_until.is_some_and(|t| now < t) && !self.amb_swap.contains_key(&e.key) {
                     if let Some(actor) = self.claim_ped(e.model, at0, is_driver, now) {
+                        self.claimed_keys.insert(e.key);
                         self.amb_peds.insert(e.key, (actor, e, now, None));
                         PEDS_CLAIMED.fetch_add(1, Relaxed);
                         continue;
