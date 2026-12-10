@@ -681,6 +681,8 @@ struct World {
     rob_sent: Option<Instant>,
     /// P4.7 (0.0.90): copies that are our own peds, taken over when we stopped hosting (A118 claim).
     claimed_keys: BTreeSet<u16>,
+    /// Shadows seen away from their copy's spot (counted once each).
+    strayed: BTreeSet<usize>,
     /// 0.0.88: when the rogue-copy check last ran.
     rogue_at: Option<Instant>,
     /// P4.7: copies we told the host we threaten, and when.
@@ -3055,11 +3057,22 @@ impl World {
                 }
             }
         }
+        // c93-125: game 1, a follower since the other took the store over, deleted 3 shadows that had walked off
+        // and stopped 20 s later in the title's own thread (image+0xcfc28d; the tester: "non area owner crashed").
+        // Store staff belong to the store's script; one that walks off is kept hidden, never deleted.
         for k in strayed {
-            if let Some((p, _)) = self.shadow.remove(&k) {
-                // SAFETY: a live pool ped of ours (checked above).
-                unsafe { engine::delete_ped(p) };
-                SHADOWS_STRAYED.fetch_add(1, Relaxed);
+            if let Some((p, _)) = self.shadow.get(&k).copied() {
+                if let (Some(n_vis), Some(n_col)) = (n_vis, n_col) {
+                    // SAFETY: a live pool ped (checked above).
+                    unsafe {
+                        let h = Handle(engine::script_handle(p));
+                        cmd::invoke(n_vis, Args::new().handle(h).bool(false), 0);
+                        cmd::invoke(n_col, Args::new().handle(h).bool(false).bool(false), 0);
+                    }
+                }
+                if self.strayed.insert(p) {
+                    SHADOWS_STRAYED.fetch_add(1, Relaxed);
+                }
             }
         }
         let shadows: Vec<(u16, usize)> = self.shadow.iter().filter(|(_, (p, g))| engine::Pool::Peds.slot_of(*p) == Some(*g)).map(|(k, (p, _))| (*k, *p)).collect();
@@ -5135,9 +5148,14 @@ let full = ped_has_health(ped);
         if rob_takeover_on() {
             let live = engine::Pool::Peds.live();
             for ped in std::mem::take(&mut self.own_hidden) {
-                if live.contains(&ped) {
-                    // SAFETY: a live pool ped of ours (never a copy or body: those are not in own_hidden).
-                    unsafe { engine::delete_ped(ped) };
+                // SAFETY: a live pool ped of ours (never a copy or body: those are not in own_hidden). A script's
+                // ped (not ambient: store staff) stays, hidden; deleting one under its script can stop the game.
+                unsafe {
+                    if live.contains(&ped) && engine::is_ambient(ped) {
+                        engine::delete_ped(ped);
+                    } else if live.contains(&ped) {
+                        self.own_hidden.insert(ped);
+                    }
                 }
             }
         }
@@ -5188,6 +5206,11 @@ let full = ped_has_health(ped);
             }
             // P4.7 (0.0.90): our store staff under a copy are kept, hidden (see `shadow`).
             if self.shadow.values().any(|(p, _)| *p == ped) || self.shadow_of(ped) {
+                continue;
+            }
+            // c93-125 (see `rogue_copy_tick`): a script's own ped (not ambient) is only hidden (the pass above), never
+            // deleted from under its script.
+            if rob_takeover_on() && !unsafe { engine::is_ambient(ped) } {
                 continue;
             }
             if self.undeletable.contains_key(&ped) {
