@@ -1862,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "revived-proto"
-version = "0.0.79"
+version = "0.0.81"
 dependencies = [
  "sha2",
 ]
