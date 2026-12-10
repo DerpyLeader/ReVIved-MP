@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A139 P2.7/P2.8: Launcher 3.0 to the mockups (top bar, Servers, Quick Join, Host, Settings, Update, Info), updater, 0.0.82
-touching: launcher/ docs/branding/screenshots/ README.md LEGAL.md docs/ROADMAP.md tools/tester-release/ Cargo.toml Cargo.lock
-updated: 2026-12-10T01:00:11Z
+doing: A139: Host page Splitscreen card from the mockup (layout side by side / top and bottom), launcher 3.0.1
+touching: launcher/src/split.rs launcher/src/host.rs launcher/src/gui3.rs launcher/src/gui.rs launcher/Cargo.toml launcher/Cargo.lock launcher/README.md
+updated: 2026-12-10T01:14:09Z
