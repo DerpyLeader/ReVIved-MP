@@ -354,6 +354,12 @@ impl World {
                                     cmd::invoke(n, Args::new().handle(ho), 0);
                                     "FIX_OBJECT_FRAGMENT"
                                 }),
+                                // 0.0.87: the counter case's glass top (tester: "glass breaking on the table top glass
+                                // did not synch").
+                                "bones" => self.native(0xBE5A_A490_7B9D_41DC).map(|n| {
+                                    cmd::invoke(n, Args::new().handle(ho), 0);
+                                    "BREAK_ALL_OBJECT_FRAGMENT_BONES"
+                                }),
                                 _ => None,
                             };
                             format!("{} on #{:05x} model={:08x} at=({:.1},{:.1},{:.1}) d={d:.1}", did.unwrap_or("nothing (mode or native missing)"), engine::entity_id(o) & 0x1ffff, engine::model_of(o) as u32, at.x, at.y, at.z)
@@ -825,6 +831,30 @@ impl World {
                     let n_force = self.native(N_FORCE_PED_DEATH);
                     let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { let was = engine::death_state(*p); kill_npc(*p, n_force); format!("#{k:04x}@{d:.0}m(state {was})") }).collect();
                     format!("killed copies [{}]", done.join(" "))
+                }
+                "facenpc" => {
+                    // 0.0.87 `facenpc [MODEL]`: turn us and the camera to the nearest copy of the host's peds (of
+                    // that model), for threat tests with the runner's `fire`.
+                    let want: Option<u32> = a.and_then(|m| u32::from_str_radix(m, 16).ok());
+                    let here = engine::position(local);
+                    let best = self
+                        .amb_peds
+                        .iter()
+                        .filter(|(_, (x, e, _, _))| x.live() && want.is_none_or(|m| e.model == m))
+                        .map(|(k, (x, e, _, _))| (engine::position(x.ptr).distance(here), *k, x.ptr, e.model))
+                        .min_by(|x, y| x.0.total_cmp(&y.0));
+                    match best {
+                        None => "no copy".into(),
+                        Some((d, k, p, m)) => {
+                            let at = engine::position(p);
+                            let rad = (-(at.x - here.x)).atan2(at.y - here.y);
+                            engine::set_ped_heading(local, rad);
+                            if let Some(n) = self.native(0x224E_1DBA_852E_7778) {
+                                cmd::invoke(n, Args::new().f32(rad.to_degrees()), 0);
+                            }
+                            format!("facing copy #{k:04x} model={m:08x} {d:.1} m")
+                        }
+                    }
                 }
                 "ownpeds" => {
                     // A117 `ownpeds R LABEL`: our own peds (not made by ReVIved) within R m: model, distance, ambient

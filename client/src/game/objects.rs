@@ -17,6 +17,12 @@ use super::*;
 const N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX: u64 = 0x4064_66F5_5553_0CC3;
 const N_SET_ENTITY_FULLY_LOOTED: u64 = 0x7001_6772_9430_A0C2;
 const N_BREAK_ENTITY_GLASS: u64 = 0x091C_F70C_D19B_72E9;
+const N_BREAK_ALL_OBJECT_FRAGMENT_BONES: u64 = 0xBE5A_A490_7B9D_41DC;
+
+fn obj_bones_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_OBJ_BONES").is_ok_and(|v| v == "1"))
+}
 
 const NEAR_M: f32 = 22.0;
 const EVERY_MS: u64 = 400;
@@ -99,6 +105,7 @@ impl World {
         }
         let (n_frag, n_set_looted) = (self.native(N_DAMAGE_OBJECT_FRAGMENT_BY_INDEX), self.native(N_SET_ENTITY_FULLY_LOOTED));
         let n_glass = self.native(N_BREAK_ENTITY_GLASS);
+        let n_bones = self.native(N_BREAK_ALL_OBJECT_FRAGMENT_BONES);
         // SAFETY: live objects of the title's pool, script commands as its own scripts call them.
         unsafe {
             let me = engine::position(local);
@@ -153,6 +160,12 @@ impl World {
                                 // own smash had. Both are given; each kind takes its own.
                                 if let Some(n) = n_glass {
                                     cmd::invoke(n, Args::new().handle(ho).vec3(at).f32(3.0).vec3(Vec3::new(0.0, 0.0, -1.0)).f32(1000.0).i32(0).bool(true), 0);
+                                }
+                                // 0.0.87 test (`REVIVED_OBJ_BONES=1`): the counter case's glass top, which neither of the
+                                // two above breaks (tester 2026-12-09: "glass breaking on the table top glass did not
+                                // synch").
+                                if let Some(n) = n_bones.filter(|_| obj_bones_on()) {
+                                    cmd::invoke(n, Args::new().handle(ho), 0);
                                 }
                             }
                             if todo & LOOTED != 0 {

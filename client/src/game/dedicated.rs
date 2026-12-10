@@ -391,6 +391,36 @@ struct Actor {
 }
 
 impl Actor {
+    /// A117: a fresh actor for another ped (`ptr`), as `claim_ped` makes one: nothing of the old ped's outfit or
+    /// tasks carries over.
+    fn clone_for(&self, ptr: usize, generation: u32, at: Vec3) -> Actor {
+        Actor {
+            ptr,
+            generation,
+            outfit: None,
+            outfit_applied: None,
+            origin: at,
+            last_goal: None,
+            off_since: None,
+            high_since: Some(Instant::now() - Duration::from_secs(30)),
+            high_fixed: None,
+            pinned: false,
+            was_jump: false,
+            was_climb: false,
+            arm_check: None,
+            arm_retries: 0,
+            aim_at: None,
+            held: None,
+            dressed: true,
+            killed: None,
+            own_outfit: false,
+            weapon_shown: 0,
+            arming: None,
+            ammo_seen: None,
+            health_seen: None,
+            aim: None,
+        }
+    }
     fn live(&self) -> bool {
         self.ptr != engine::local_ped()
             && engine::Pool::Peds.slot_of(self.ptr) == Some(self.generation)
@@ -639,6 +669,8 @@ struct World {
     /// later = the game keeps it (store staff a script owns): it is skipped from then on instead of taking one of
     /// the 8 deletions of every half second again and again ("two clerks" for ~33 s, c93-106).
     delete_tried: BTreeMap<usize, (u32, Instant)>,
+    /// P4.7: copies we told the host we threaten, and when.
+    threat_sent: BTreeMap<u16, Instant>,
     /// A117: own peds the game would not delete: ptr -> generation.
     undeletable: BTreeMap<usize, u32>,
     /// A117: of those, the ones hidden because a copy of the host's stands on their spot.
@@ -1478,6 +1510,9 @@ impl World {
             self.ambient_cars_tick(suppress);
             if ambient_peds_on() {
                 self.ambient_peds_tick(suppress);
+                if suppress {
+                    self.threat_tick();
+                }
             }
             if self.test_ambient_echo && self.ambient_echo_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(200)) {
                 self.ambient_echo_last = Some(Instant::now());
@@ -1680,6 +1715,17 @@ impl World {
                             self.test_cars.push(Car { slot: engine::Pool::Vehicles.slot_of(ptr), settled: None, finished: false, ptr, model: low, params, born: Instant::now(), awake, seated: false, adopted: false, started: false, last_heading: None });
                             self.detail = format!("test: spawned car {low:08x} at ({:.1},{:.1})", at.x, at.y);
                         }
+                    }
+                }
+            }
+            // 0.0.86 (tester 2026-12-09: "turn the slow mo off during focus"): with other players around, no
+            // slow motion at all here (focus aiming included): the game's time scale goes back to 1 whenever it
+            // is below. `REVIVED_SLOWMO=1` lets it be (single player feel).
+            if !dead && !peers.is_empty() && slowmo_blocked_on() {
+                if let Some(v) = time_scale_now().filter(|v| *v < 0.99) {
+                    SLOWMO_MIN.fetch_min((v.max(0.0) * 1000.0) as u64, Relaxed);
+                    if engine::set_time_scale(1.0) {
+                        SLOWMO_RESET.fetch_add(1, Relaxed);
                     }
                 }
             }
@@ -2731,6 +2777,26 @@ impl World {
                     if engine::death_state(ptr) >= g::death_state::DYING {
                         continue;
                     }
+                    if how == 3 {
+                        // P4.7 (0.0.87): a joiner threatens this ped with a gun: it gives in to the armed body
+                        // nearest to it (the report names no player), as it would to our own gun.
+                        if ped_has_tasks(ptr) {
+                            let at = engine::position(ptr);
+                            let threat = self
+                                .actors
+                                .values()
+                                .filter(|b| b.live() && b.weapon_shown != 0)
+                                .map(|b| (engine::position(b.ptr).distance(at), b.ptr))
+                                .filter(|(d, _)| *d < 25.0)
+                                .min_by(|a, b| a.0.total_cmp(&b.0));
+                            let intimidated = self.native(N_IS_PED_INTIMIDATED).is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))), 1).bool());
+                            if let (Some((_, body)), Some(n), false) = (threat, self.native(N_TASK_INTIMIDATED), intimidated) {
+                                cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).handle(Handle(engine::script_handle(body))).i32(0).bool(false).bool(false).bool(false).bool(false).bool(false), 1);
+                                NPC_THREATS_APPLIED.fetch_add(1, Relaxed);
+                            }
+                        }
+                        continue;
+                    }
                     if how >= 0x80 {
                         // A119: a hit, not a death: handled below (a ped without health yet is left out;
                         // the copy's death, if it comes, is reported on its own).
@@ -2907,6 +2973,30 @@ impl World {
     /// A80 receiver, peds: create the host's on-foot peds (at most 16, model streamed in first), walk them
     /// to the host's position with the bodies' nav task, warp when > 8 m off, kill when DEAD, remove
     /// ~1.5 s after the host stops sending them.
+    /// P4.7 (0.0.87, tester 2026-12-09: "when client threatened guard and teller they just walked out"): a
+    /// joiner who points a gun at a copy of the host's ped tells the host (AmbientKill, how 3), at most once a
+    /// second per ped; the host's own ped then gives in to that player, and every copy follows it as for the
+    /// host's own threats.
+    fn threat_tick(&mut self) {
+        let Some(n_aim) = self.native(N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT) else { return };
+        let mut out = [0u64; 2];
+        // SAFETY: (player 0, Entity* out) -> bool; the out buffer is a 16-byte handle.
+        let aimed = unsafe { cmd::invoke(n_aim, Args::new().i32(0).ptr(out.as_mut_ptr()), 1).bool() };
+        if !aimed || out == [0, 0] || super::LOCAL_WEAPON.load(Relaxed) & 0xffff_ffff == 0 {
+            return;
+        }
+        let Some(key) = self.amb_peds.iter().find(|(_, (a, _, _, _))| a.live() && unsafe { engine::script_handle(a.ptr) }[0] == out[0]).map(|(k, _)| *k) else { return };
+        if self.threat_sent.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.threat_sent.insert(key, Instant::now());
+        self.threat_sent.retain(|_, t| t.elapsed() < Duration::from_secs(10));
+        if let Ok(mut q) = super::AMBIENT_KILLS_OUT.lock() {
+            q.push((key, 3));
+        }
+        NPC_THREATS_SENT.fetch_add(1, Relaxed);
+    }
+
     fn ambient_peds_tick(&mut self, suppress: bool) {
         let active = (suppress || self.test_ambient_echo) && !TEST_AMBIENT_OFF.load(Relaxed);
         let now = Instant::now();
@@ -4776,6 +4866,41 @@ let full = ped_has_health(ped);
 
     /// A80 (with REVIVED_AMBIENT_PEDS): delete up to `max` of our own on-foot ambient peds within 150 m, since
     /// the host's arrive as copies. Never the player, our bodies or copies.
+    /// A117 (0.0.87): our own ped `own` on foot, standing within 1 m of a copy of the host's ped of the same
+    /// model, replaces that copy (keeps its key, report and state); the copy we made is deleted.
+    fn own_takes_copy(&mut self, own: usize) -> bool {
+        if !staff_claim_on() || !unsafe { ped_claimable(own) } {
+            return false;
+        }
+        let (at, model) = unsafe { (engine::position(own), engine::model_of(own) as u32) };
+        let Some(key) = self
+            .amb_peds
+            .iter()
+            .filter(|(_, (a, e, _, _))| a.live() && e.model == model && unsafe { engine::ped_vehicle(a.ptr) }.is_none())
+            .map(|(k, (a, _, _, _))| (unsafe { engine::position(a.ptr) }.distance(at), *k))
+            .filter(|(d, _)| *d < 1.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, k)| k)
+        else {
+            return false;
+        };
+        let Some(generation) = engine::Pool::Peds.slot_of(own) else { return false };
+        let Some((mut old, e, seen, extra)) = self.amb_peds.remove(&key) else { return false };
+        let mut actor = old.clone_for(own, generation, at);
+        // Dressed as the host's ped, as a new copy would be (the store may have dressed ours another way).
+        if let Some(items) = super::AMBIENT_OUTFITS_IN.lock().ok().and_then(|m| m.get(&key).cloned()) {
+            actor.dressed = false;
+            actor.stream_items(&items);
+        }
+        old.release_outfit();
+        if old.live() {
+            unsafe { engine::delete_ped(old.ptr) };
+        }
+        self.amb_peds.insert(key, (actor, e, seen, extra));
+        STAFF_CLAIMED.fetch_add(1, Relaxed);
+        true
+    }
+
     fn clear_local_walkers(&mut self, local: usize, max: usize) {
         let me = unsafe { engine::position(local) };
         let keep: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(self.amb_swap.values().map(|s| s.0)).collect();
@@ -4804,6 +4929,13 @@ let full = ped_has_health(ped);
                 self.delete_tried.remove(&ped);
                 self.undeletable.insert(ped, g);
                 WALKERS_UNDELETABLE.fetch_add(1, Relaxed);
+                continue;
+            }
+            // c93-119: the store's staff stood exactly on their copies (same model, 0.0-0.1 m) for 40 s while
+            // walkers_cleared rose by the full budget: deleted, the store made them again on the same spot. Our
+            // own ped on a copy's spot with the copy's model becomes that copy (the copy we made goes): the store
+            // keeps its ped, and there is one on the screen.
+            if self.own_takes_copy(ped) {
                 continue;
             }
             unsafe { engine::delete_ped(ped) };
@@ -5270,7 +5402,11 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " threats_sent={} threats_applied={} slowmo_reset={} slowmo_min={:.3} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            NPC_THREATS_SENT.load(Relaxed),
+            NPC_THREATS_APPLIED.load(Relaxed),
+            SLOWMO_RESET.load(Relaxed),
+            SLOWMO_MIN.load(Relaxed) as f32 / 1000.0,
             KEY_REUSED.load(Relaxed),
             WALKERS_UNDELETABLE.load(Relaxed),
             w.undeletable.len(),
@@ -6726,6 +6862,18 @@ fn handover_on() -> bool {
 }
 const N_SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
 const N_SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
+
+/// 0.0.86: slow motion while alive (focus) put back to normal speed: times, and the lowest scale seen x1000.
+pub(super) static SLOWMO_RESET: AtomicU64 = AtomicU64::new(0);
+/// P4.7 (0.0.87): threats on the host's peds sent (follower) and applied (host).
+pub(super) static NPC_THREATS_SENT: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_THREATS_APPLIED: AtomicU64 = AtomicU64::new(0);
+const N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: u64 = 0xF47C_F152_597E_83EE;
+pub(super) static SLOWMO_MIN: AtomicU64 = AtomicU64::new(1000);
+fn slowmo_blocked_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_SLOWMO").map_or(true, |v| v != "1"))
+}
 
 /// A117 (0.0.86): counters for the "two clerks" work, in the 5 s report.
 pub(super) static WALKERS_UNDELETABLE: AtomicU64 = AtomicU64::new(0);

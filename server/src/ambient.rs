@@ -516,11 +516,13 @@ impl Ambient {
         let ok = host != 0
             && from != 0
             && from != host
-            // 1 died, 2 went down; from 0x80 a hit (A119: the low 7 bits are the damage in steps of 2).
-            && matches!(how, 1 | 2 | 0x80..=0xFF)
+            // 1 died, 2 went down, 3 (0.0.87) threatened at gunpoint; from 0x80 a hit (A119: the low 7 bits are the
+            // damage in steps of 2).
+            && matches!(how, 1..=3 | 0x80..=0xFF)
             && self.areas.get(&host).is_some_and(|a| a.entities.contains_key(&(AmbientKind::Ped as u8, key)));
         // B123: hits and deaths have separate budgets: a burst of hits must not drop the one death report.
-        let (rates, max) = if how >= 0x80 { (&mut self.hit_rate, MAX_HITS_PER_SEC) } else { (&mut self.kill_rate, MAX_KILLS_PER_SEC) };
+        // 0.0.87: threats (3) come once a second per ped while a gun points at it: on the hits' budget too.
+        let (rates, max) = if how >= 0x80 || how == 3 { (&mut self.hit_rate, MAX_HITS_PER_SEC) } else { (&mut self.kill_rate, MAX_KILLS_PER_SEC) };
         let rate = rates.entry(from).or_insert((now_us, 0));
         if now_us.saturating_sub(rate.0) >= 1_000_000 {
             *rate = (now_us, 0);
@@ -564,8 +566,9 @@ mod tests {
         assert_eq!(a.kill(2, 8, 1, 0), None, "a car isn't killed this way");
         assert_eq!(a.kill(2, 9, 1, 0), None, "key not held");
         assert_eq!(a.kill(2, 7, 0, 0), None, "bad how");
-        assert_eq!(a.kill(2, 7, 3, 0), None, "bad how");
-        assert_eq!((a.stats.kills_in, a.stats.kills_dropped), (2, 6));
+        assert_eq!(a.kill(2, 7, 3, 0), Some(1), "threatened (0.0.87)");
+        assert_eq!(a.kill(2, 7, 4, 0), None, "bad how");
+        assert_eq!((a.stats.kills_in, a.stats.kills_dropped), (3, 6));
         // Handover: the old host's keys mean nothing to the new one.
         a.remove(1);
         assert_eq!(a.host(), 2);

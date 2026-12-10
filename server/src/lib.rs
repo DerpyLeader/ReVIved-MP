@@ -382,7 +382,10 @@ impl Server {
                     // B119/B120: only for a ped the sender's host holds, rate-limited per player.
                     if let Some(host) = self.ambient.kill(id, key, how, now_us) {
                         if let Some(h) = self.players.get_mut(&host) {
-                            h.conn.send_event(Event::AmbientKill { key, how });
+                            // 0.0.87: "threatened" (3) only to a host that knows it; an older one would kill the ped.
+                            if how != 3 || h.version >= [0, 0, 87] {
+                                h.conn.send_event(Event::AmbientKill { key, how });
+                            }
                         }
                     }
                 }
