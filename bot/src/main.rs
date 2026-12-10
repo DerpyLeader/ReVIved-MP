@@ -36,7 +36,8 @@
 //! `--ride-with NAME_OR_ID` (B125/A125): rides as a passenger in that player's car. While the player is in a
 //! car, the bot reports itself in the same car (model, position, rotation, velocity of the car as the bot last
 //! saw it, so it trails the driver by the link's delay as a real passenger's copy does) at `--ride-seat N`
-//! (default 1, the front passenger; 0 is the driver's seat, which a passenger never reports). While the player is
+//! (default 2, the front passenger as a client sends it: 0 is the driver, any other seat is its slot + 1, so slot 1
+//! is 2; 0 is never reported by a passenger). While the player is
 //! on foot or unknown, the bot does what it would do without the flag. `--ride-lag-ms MS` uses the car as seen
 //! that long ago instead, like a passenger game whose copy of the car runs behind (A125: the driver's game
 //! accepts a passenger within 4 m plus 0.6 s of travel). It logs getting in and out.
@@ -174,7 +175,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut ambient_host = 0u16;
     let (mut ambient_models, mut ambient_swap_every) = (Vec::new(), None);
     let mut ambient_paths = Vec::new();
-    let (mut ride_with, mut ride_seat, mut ride_lag_us) = (None, 1u8, 0u64);
+    let (mut ride_with, mut ride_seat, mut ride_lag_us) = (None, 2u8, 0u64);
     let mut shape = Shape::Bot;
     let mut bad = BadLink { latency_us: 0, jitter_us: 0, loss: 0.0, rng: 1, dropped: 0 };
     let ms = |f: &str, v: &str| -> Result<u64, String> {
@@ -957,7 +958,7 @@ mod tests {
     fn ride_flags_parse_and_refuse_the_drivers_seat() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let r = a(&["--ride-with", "choccy"]).unwrap().ride.unwrap();
-        assert_eq!(r, ("choccy".to_string(), 1, 0));
+        assert_eq!(r, ("choccy".to_string(), 2, 0));
         let r = a(&["--ride-with", "3", "--ride-seat", "2", "--ride-lag-ms", "250"]).unwrap().ride.unwrap();
         assert_eq!(r, ("3".to_string(), 2, 250_000));
         assert!(a(&["--ride-with", "x", "--ride-seat", "0"]).is_err());

@@ -94,7 +94,7 @@ model     u32    ped model hash (joaat), 0 = unknown/default
 health    u8, armor u8
 weapon    u32    hash, 0 = none
 -- if in_vehicle --
-veh_model u32, veh_type u8, seat u8
+veh_model u32, veh_type u8, seat u8 (0 = driver, any other seat = its slot in the car + 1, so the front passenger is 2; 0xff = not known; until 0.0.83 receivers took it as the slot itself, one seat too far)
 veh_pos   f64×3, veh_rot f32×4 (quaternion), veh_vel f32×3, veh_angvel f32×3
 steer f32, throttle u8, brake u8
 -- if in_vehicle and veh_colours (0.0.47+) --

@@ -23,6 +23,24 @@ const N_SET_ENTITY_CAN_BE_DAMAGED: u64 = 0x46F1_79E0_F2F9_2ADD;
 const N_GET_ENTITY_CAN_BE_DAMAGED: u64 = 0x0D0F_FA02_8A20_618C;
 const N_SET_ENTITY_INVINCIBLE: u64 = 0x3BD9_0347_5A3C_78C9;
 const N_SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP: u64 = 0x79B6_1FEA_F10E_504E;
+// 0.0.83 (tester 2026-12-09: "even with PVP on my gun is still lowered when hovering over the other player"):
+// what the game thinks of a body, and the levers that may make it a target. Names and hashes from the SHVI list
+// (tools/shvi), signatures as GTA V's.
+const N_IS_PED_FRIENDLY_WITH: u64 = 0x3FC6_097E_2684_3D85;
+const N_IS_PED_GROUP_MEMBER: u64 = 0xCB98_EE6E_644F_E1C7;
+const N_GET_PED_GROUP_INDEX: u64 = 0x4B18_598A_0E9D_1ECC;
+const N_REMOVE_PED_FROM_GROUP: u64 = 0x04EB_943D_128B_FF80;
+const N_GET_RELATIONSHIP_BETWEEN_PEDS: u64 = 0xF150_8EDE_145A_52C5;
+const N_SET_RELATIONSHIP_BETWEEN_GROUPS: u64 = 0xC8A5_C852_40DA_1476;
+const N_GET_PED_CONFIG_FLAG: u64 = 0x376D_4AEC_811A_CEE7;
+const N_SET_PED_CONFIG_FLAG: u64 = 0x40BE_3B9C_E6EC_01B3;
+const N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: u64 = 0xF47C_F152_597E_83EE;
+const N_IS_PLAYER_FREE_AIMING: u64 = 0xB41E_3162_6C90_6982;
+const N_IS_PED_SHOOTING: u64 = 0x32F8_0E5E_CB9E_97D7;
+const N_SET_GAMEPLAY_CAM_WORLD_HEADING: u64 = 0x224E_1DBA_852E_7778;
+const N_GET_GAMEPLAY_CAM_RELATIVE_HEADING: u64 = 0xFB76_6755_3B54_0AC9;
+/// Config flags compared between a body and a street ped (`bodyaim diag`).
+const CONFIG_FLAGS: i32 = 640;
 
 /// joaat of the relationship group names (checked: joaat("COP") is the REL_GROUP_COP the game uses).
 pub(super) const REL_GROUP_PLAYER: u32 = 0x6F07_83F5;
@@ -104,6 +122,8 @@ pub(super) struct Trainer {
     pub(super) teams: bool,
     pub(super) team: u8,
     pub(super) chat: Vec<String>,
+    /// `bodyaim watch S`: until when, and frames (all, free-aiming, aimed at a body, shooting).
+    aim_watch: Option<(Instant, String, [u32; 4])>,
     /// The answer to the last action, for the menu and the log.
     pub(super) result: String,
     pub(super) log: Vec<String>,
@@ -252,6 +272,7 @@ impl World {
         self.model_step(local);
         self.pvp_view(peers);
         self.body_pvp();
+        self.aim_watch_tick(local);
         if self.menu.log.is_none() && !self.trainer.log.is_empty() {
             self.menu.log = Some(self.trainer.log.remove(0));
         }
@@ -712,6 +733,175 @@ impl World {
                 n_invincible.is_some(),
                 n_by_group.is_some()
             ));
+        }
+    }
+
+    /// `bodyaim ...` (0.0.83 test command): why the local player's gun stays lowered on a body.
+    /// `diag LABEL`: per body: friendly either way, relationship either way, in our ped group, config flags that
+    /// differ from a street ped's. `face [ID]`: turn us and the camera to that body (default the nearest).
+    /// `watch S LABEL`: count frames we free-aim, aim at a body, shoot, for S seconds. `group`: take bodies out of
+    /// our ped group. `rel N`: relationship N (0 companion .. 5 hate) both ways between PLAYER and each body's group.
+    /// `flag N on|off`: config flag N on every body.
+    pub(super) fn body_aim(&mut self, local: usize, args: &[&str]) -> String {
+        let bodies: Vec<(u8, usize)> = self.actors.iter().filter(|(_, a)| a.live()).map(|(id, a)| (*id, a.ptr)).collect();
+        if bodies.is_empty() {
+            return "bodyaim: no body".into();
+        }
+        let me = Handle(unsafe { engine::script_handle(local) });
+        let n = |w: &mut Self, h: u64| w.native(h);
+        match args.first().copied() {
+            Some("diag") => {
+                let (Some(n_friend), Some(n_member), Some(n_gidx), Some(n_rel), Some(n_flag)) =
+                    (n(self, N_IS_PED_FRIENDLY_WITH), n(self, N_IS_PED_GROUP_MEMBER), n(self, N_GET_PED_GROUP_INDEX), n(self, N_GET_RELATIONSHIP_BETWEEN_PEDS), n(self, N_GET_PED_CONFIG_FLAG))
+                else {
+                    return "bodyaim diag: a native is missing".into();
+                };
+                let n_group = n(self, N_GET_PED_RELATIONSHIP_GROUP_HASH);
+                let body_ptrs: Vec<usize> = bodies.iter().map(|b| b.1).collect();
+                let here = unsafe { engine::position(local) };
+                let street = engine::Pool::Peds
+                    .live()
+                    .into_iter()
+                    .filter(|p| *p != local && !body_ptrs.contains(p) && super::super::puppet::human_ped(*p) && unsafe { ped_has_tasks(*p) })
+                    .min_by(|a, b| unsafe { engine::position(*a).distance(here).total_cmp(&engine::position(*b).distance(here)) });
+                // SAFETY: live peds; natives take handles.
+                unsafe {
+                    let flags = |p: usize| -> Vec<bool> {
+                        let h = Handle(engine::script_handle(p));
+                        (0..CONFIG_FLAGS).map(|f| cmd::invoke(n_flag, Args::new().handle(h).i32(f).bool(false), 1).bool()).collect()
+                    };
+                    let my_group = cmd::invoke(n_gidx, Args::new().handle(me), 1).i32();
+                    let street_flags = street.map(flags);
+                    let mut parts = vec![format!("my_ped_group={my_group} street_ped={}", street.is_some())];
+                    for (id, p) in &bodies {
+                        let h = Handle(engine::script_handle(*p));
+                        let rel_grp = n_group.map_or(0, |g| cmd::invoke(g, Args::new().handle(h), 1).u32());
+                        let body_flags = flags(*p);
+                        let diff: Vec<String> = match &street_flags {
+                            Some(sf) => (0..CONFIG_FLAGS as usize).filter(|f| sf[*f] != body_flags[*f]).map(|f| format!("{f}{}", if body_flags[f] { "+" } else { "-" })).collect(),
+                            None => (0..CONFIG_FLAGS as usize).filter(|f| body_flags[*f]).map(|f| f.to_string()).collect(),
+                        };
+                        parts.push(format!(
+                            "#{id}: friendly me->it={} it->me={} rel me->it={} it->me={} in_my_group={} its_group={} rel_group={rel_grp:08x} flags_vs_street=[{}]",
+                            cmd::invoke(n_friend, Args::new().handle(me).handle(h), 1).bool(),
+                            cmd::invoke(n_friend, Args::new().handle(h).handle(me), 1).bool(),
+                            cmd::invoke(n_rel, Args::new().handle(me).handle(h), 1).i32(),
+                            cmd::invoke(n_rel, Args::new().handle(h).handle(me), 1).i32(),
+                            cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool(),
+                            cmd::invoke(n_gidx, Args::new().handle(h), 1).i32(),
+                            diff.join(",")
+                        ));
+                    }
+                    if let Some(sp) = street {
+                        let h = Handle(engine::script_handle(sp));
+                        parts.push(format!(
+                            "street ped: friendly me->it={} rel me->it={} rel_group={:08x}",
+                            cmd::invoke(n_friend, Args::new().handle(me).handle(h), 1).bool(),
+                            cmd::invoke(n_rel, Args::new().handle(me).handle(h), 1).i32(),
+                            n_group.map_or(0, |g| cmd::invoke(g, Args::new().handle(h), 1).u32())
+                        ));
+                    }
+                    format!("bodyaim diag {}: {}", args.get(1).unwrap_or(&"-"), parts.join(" | "))
+                }
+            }
+            Some("face") => {
+                let here = unsafe { engine::position(local) };
+                let want: Option<u8> = args.get(1).and_then(|v| v.parse().ok());
+                let Some((id, p)) = bodies.iter().filter(|(i, _)| want.is_none_or(|w| w == *i)).min_by(|a, b| unsafe { engine::position(a.1).distance(here).total_cmp(&engine::position(b.1).distance(here)) }).copied() else {
+                    return "bodyaim face: no such body".into();
+                };
+                // SAFETY: live peds; a heading in radians (quat_heading's), the camera's in degrees.
+                unsafe {
+                    let at = engine::position(p);
+                    let rad = (-(at.x - here.x)).atan2(at.y - here.y);
+                    engine::set_ped_heading(local, rad);
+                    if let Some(n_cam) = n(self, N_SET_GAMEPLAY_CAM_WORLD_HEADING) {
+                        cmd::invoke(n_cam, Args::new().f32(rad.to_degrees()), 0);
+                    }
+                    let rel = n(self, N_GET_GAMEPLAY_CAM_RELATIVE_HEADING).map(|c| cmd::invoke(c, &Args::new(), 1).f32());
+                    format!("bodyaim face #{id}: {:.1} m, heading {:.0} deg, camera relative heading {rel:?}", at.distance(here), rad.to_degrees())
+                }
+            }
+            Some("watch") => {
+                let secs: f32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(5.0);
+                self.trainer.aim_watch = Some((Instant::now() + Duration::from_secs_f32(secs), args.get(2).unwrap_or(&"-").to_string(), [0; 4]));
+                format!("bodyaim watch {secs} s")
+            }
+            Some("group") => {
+                let (Some(n_member), Some(n_gidx), Some(n_remove)) = (n(self, N_IS_PED_GROUP_MEMBER), n(self, N_GET_PED_GROUP_INDEX), n(self, N_REMOVE_PED_FROM_GROUP)) else {
+                    return "bodyaim group: a native is missing".into();
+                };
+                // SAFETY: live peds.
+                unsafe {
+                    let my_group = cmd::invoke(n_gidx, Args::new().handle(me), 1).i32();
+                    let mut out = Vec::new();
+                    for (id, p) in &bodies {
+                        let h = Handle(engine::script_handle(*p));
+                        let was = cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool();
+                        cmd::invoke(n_remove, Args::new().handle(h), 0);
+                        out.push(format!("#{id} member {was} -> {}", cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool()));
+                    }
+                    format!("bodyaim group: {}", out.join(", "))
+                }
+            }
+            Some("rel") => {
+                let level: i32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(3);
+                let (Some(n_set), Some(n_group)) = (n(self, N_SET_RELATIONSHIP_BETWEEN_GROUPS), n(self, N_GET_PED_RELATIONSHIP_GROUP_HASH)) else {
+                    return "bodyaim rel: a native is missing".into();
+                };
+                // SAFETY: live peds; (level, group, group).
+                unsafe {
+                    let mut out = Vec::new();
+                    for (id, p) in &bodies {
+                        let g = cmd::invoke(n_group, Args::new().handle(Handle(engine::script_handle(*p))), 1).u32();
+                        cmd::invoke(n_set, Args::new().i32(level).u32(REL_GROUP_PLAYER).u32(g), 0);
+                        cmd::invoke(n_set, Args::new().i32(level).u32(g).u32(REL_GROUP_PLAYER), 0);
+                        out.push(format!("#{id} {g:08x}"));
+                    }
+                    format!("bodyaim rel {level}: {}", out.join(", "))
+                }
+            }
+            Some("flag") => {
+                let (Some(f), on) = (args.get(1).and_then(|v| v.parse::<i32>().ok()), args.get(2) != Some(&"off")) else {
+                    return "usage: bodyaim flag N on|off".into();
+                };
+                let Some(n_set) = n(self, N_SET_PED_CONFIG_FLAG) else { return "bodyaim flag: native missing".into() };
+                for (_, p) in &bodies {
+                    // SAFETY: live peds.
+                    unsafe { cmd::invoke(n_set, Args::new().handle(Handle(engine::script_handle(*p))).i32(f).bool(on), 0) };
+                }
+                format!("bodyaim flag {f} {on} on {} bodies", bodies.len())
+            }
+            _ => "usage: bodyaim diag LABEL | face [ID] | watch S LABEL | group | rel N | flag N on|off".into(),
+        }
+    }
+
+    /// `bodyaim watch`: one frame's count; the totals go to the log when the time is up.
+    fn aim_watch_tick(&mut self, local: usize) {
+        let Some((until, label, mut c)) = self.trainer.aim_watch.take() else { return };
+        let bodies: Vec<[u64; 2]> = self.actors.values().filter(|a| a.live()).map(|a| unsafe { engine::script_handle(a.ptr) }).collect();
+        // SAFETY: natives on the local player (player index 0) and our ped.
+        unsafe {
+            c[0] += 1;
+            if self.native(N_IS_PLAYER_FREE_AIMING).is_some_and(|n| cmd::invoke(n, Args::new().i32(0), 1).bool()) {
+                c[1] += 1;
+            }
+            if let Some(n) = self.native(N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT) {
+                let mut out = [0u64; 2];
+                if cmd::invoke(n, Args::new().i32(0).ptr(out.as_mut_ptr()), 1).bool() && out != [0, 0] && bodies.iter().any(|b| b[0] == out[0]) {
+                    c[2] += 1;
+                }
+            }
+            if self.native(N_IS_PED_SHOOTING).is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))), 1).bool()) {
+                c[3] += 1;
+            }
+        }
+        if Instant::now() < until {
+            self.trainer.aim_watch = Some((until, label, c));
+        } else {
+            let line = format!("bodyaim watch {label}: frames={} free_aiming={} at_body={} shooting={} hits_sent={}", c[0], c[1], c[2], c[3], self.hits_sent);
+            self.cmd.log.push(line.clone());
+            self.trainer.log.push(line);
         }
     }
 

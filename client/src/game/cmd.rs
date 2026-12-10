@@ -1322,6 +1322,16 @@ impl World {
                     "logged".into()
                 }
                 "bodyshot" => self.body_shot(local, a.unwrap_or("us")),
+                "bodyaim" => {
+                    let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+                    let out = self.body_aim(local, &args);
+                    if out.len() > 200 {
+                        self.cmd.log.push(out);
+                        "logged".into()
+                    } else {
+                        out
+                    }
+                }
                 "strict" => {
                     let on = a == Some("on");
                     crate::game::IN_WORLD_STRICT.store(on, Relaxed);

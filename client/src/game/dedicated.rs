@@ -962,6 +962,17 @@ impl World {
         map.get(&hash).copied()
     }
 
+    /// A125, 0.0.83: puts a body in a passenger seat of `car` as the seat was sent. `vehicle::seat_of` sends 0 for the
+    /// driver and the seat's slot + 1 for anyone else (the driver is slot 0), so the slot is `seat - 1` and the
+    /// script's seat number (-1 = driver, 0 = front passenger) is `seat - 2`. Before 0.0.83 the slot was taken to be
+    /// `seat` itself: a front passenger went to slot 2, a back seat or no seat at all in a two-seat car, and the
+    /// game closed a second later (tester 2026-12-09, split screen: game 2 closed when game 1 got into his car).
+    /// The seat has to exist and be free (we may be sitting in it); else the first free passenger seat; else none.
+    fn seat_passenger(&mut self, body: usize, car: usize, seat: u8) -> bool {
+        let natives = (self.native(N_IS_VEHICLE_SEAT_FREE), self.native(N_SET_PED_INTO_VEHICLE));
+        seat_passenger_with(natives, body, car, seat)
+    }
+
     /// A70: makes sure player `id`'s car exists (their model, else any loaded vehicle model), keeps
     /// the body in its seat, and moves the car to their transform with a matching velocity.
     fn drive_car(&mut self, id: u8, v: &revived_proto::VehicleState, body: usize, vel_hint: [f32; 3]) {
@@ -993,7 +1004,7 @@ impl World {
             if let Some((_, ptr)) = shared {
                 self.entry_wait.remove(&id);
                 if unsafe { engine::ped_vehicle(body) } != Some(ptr) {
-                    unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) };
+                    self.seat_passenger(body, ptr, v.seat);
                 }
                 // Its own car goes only once the body is out of it (deleting a car can take its occupant).
                 if self.cars.get(&id).is_some_and(|c| c.ptr != ptr) && unsafe { engine::ped_vehicle(body) } == Some(ptr) {
@@ -1026,7 +1037,11 @@ impl World {
             if let Some(owner) = shared {
                 let ptr = self.cars[&owner].ptr;
                 if unsafe { engine::ped_vehicle(body) } != Some(ptr) {
-                    unsafe { engine::seat_ped(body, ptr, v.seat.min(15) as u32) };
+                    if v.seat == 0 {
+                        unsafe { engine::seat_ped(body, ptr, 0) };
+                    } else {
+                        self.seat_passenger(body, ptr, v.seat);
+                    }
                 }
                 return;
             }
@@ -1115,6 +1130,7 @@ impl World {
             self.native(N_SET_ENTITY_ANGULAR_VELOCITY),
         );
         let (mut err_max, mut snaps) = (self.car_err_max, 0u64);
+        let seat_natives = (self.native(N_IS_VEHICLE_SEAT_FREE), self.native(N_SET_PED_INTO_VEHICLE));
         let Some(car) = self.cars.get_mut(&id) else { return };
         if !car.live() {
             return;
@@ -1143,7 +1159,11 @@ impl World {
             }
             car.seated = inside;
             if !inside {
-                engine::seat_ped(body, car.ptr, v.seat.min(15) as u32);
+                if v.seat == 0 || v.seat == 0xff {
+                    engine::seat_ped(body, car.ptr, 0);
+                } else {
+                    seat_passenger_with(seat_natives, body, car.ptr, v.seat);
+                }
                 self.seat_attempts += 1;
             }
             let now = engine::position(car.ptr);
@@ -5121,7 +5141,13 @@ pub fn report() -> String {
     let amb_err = std::mem::take(&mut w.amb_err_max);
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
-        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(" key_reused={}", KEY_REUSED.load(Relaxed)) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
+        HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
+            " key_reused={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            KEY_REUSED.load(Relaxed),
+            PASSENGER_SEAT_MOVED.load(Relaxed),
+            PASSENGER_NO_SEAT.load(Relaxed),
+            PASSENGER_LAST.lock().map(|s| s.clone()).unwrap_or_default()
+        ) + " crumb=" + &CRUMB.lock().map(|c| c.clone()).unwrap_or_default() + &stall + " " + &blips + &w.paint.report()
 }
 
 /// A85: round-trip time to the server in ms (u32::MAX = unknown) and our player id (0 = none),
@@ -6343,7 +6369,39 @@ pub(super) static OUTFIT_CAPTURES_SKIPPED: AtomicU64 = AtomicU64::new(0);
 /// A125: a passenger's own car given up once its body sat in the driver's car.
 pub(super) static PASSENGER_CARS_DROPPED: AtomicU64 = AtomicU64::new(0);
 /// A125: 1 once a passenger has ridden in another player's car (or ours) here.
+/// See `seat_passenger` (natives looked up by the caller).
+fn seat_passenger_with(natives: (Option<usize>, Option<usize>), body: usize, car: usize, seat: u8) -> bool {
+    let (Some(n_free), Some(n_into)) = natives else {
+        return false;
+    };
+    crumb("passenger-seat");
+    // SAFETY: a live body and car (checked by the caller this tick); natives take their handles.
+    unsafe {
+        let hc = Handle(engine::script_handle(car));
+        let max = cmd::call(&g::GET_VEHICLE_MAX_PASSENGERS, Args::new().handle(hc), 1).i32().clamp(0, 15);
+        let free = |s: i32| s >= 0 && s < max && cmd::invoke(n_free, Args::new().handle(hc).i32(s), 1).bool();
+        let wanted = seat as i32 - 2;
+        let Some(s) = (if free(wanted) { Some(wanted) } else { (0..max).find(|s| free(*s)) }) else {
+            PASSENGER_NO_SEAT.fetch_add(1, Relaxed);
+            crumb("passenger-seat-none");
+            return false;
+        };
+        if s != wanted {
+            PASSENGER_SEAT_MOVED.fetch_add(1, Relaxed);
+        }
+        cmd::invoke(n_into, Args::new().handle(Handle(engine::script_handle(body))).handle(hc).i32(s), 0);
+        *PASSENGER_LAST.lock().unwrap_or_else(|e| e.into_inner()) = format!("sent {seat} -> seat {s} of {max}");
+        crumb("passenger-seated");
+        engine::ped_vehicle(body) == Some(car)
+    }
+}
+
 pub(super) static PASSENGERS_SHARED: AtomicU64 = AtomicU64::new(0);
+/// 0.0.83: passengers put in another free seat (theirs was taken or doesn't exist here), and ones with no free seat.
+pub(super) static PASSENGER_SEAT_MOVED: AtomicU64 = AtomicU64::new(0);
+pub(super) static PASSENGER_NO_SEAT: AtomicU64 = AtomicU64::new(0);
+/// 0.0.83: the last passenger seating, for the 5 s report.
+pub(super) static PASSENGER_LAST: Mutex<String> = Mutex::new(String::new());
 /// `REVIVED_BODY_REFS=1` turns the extra outfit asset on players' bodies on. Off since 0.0.72: c93-102-play,
 /// the first time a player carried the stash bag with it on: the body went from 48 items to 0 and the bag's
 /// asset was all that was drawn (the tester: "people are invisible when holding bags"; both screens showed
@@ -6584,6 +6642,7 @@ const N_GET_VEHICLE_PED_IS_ENTERING: u64 = 0x27C8_5A03_06D9_6E51;
 const N_GET_SEAT_PED_IS_TRYING_TO_ENTER: u64 = 0x29BE_432D_90B3_7A53;
 const N_GET_SEAT_PED_IS_USING: u64 = 0xDDD5_FF1A_B189_34A8;
 const N_IS_VEHICLE_SEAT_FREE: u64 = 0x355B_131B_1FAD_3E4E;
+const N_SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
 const N_TASK_ENTER_VEHICLE: u64 = 0xB92F_6357_3DF1_AF55;
 
 /// A114: the title's vehicle part queries and setters (handlers read from 1.0.2.1; the door and tyre ones
