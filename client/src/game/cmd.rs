@@ -124,7 +124,9 @@ impl World {
             }
             if let Some((to, since)) = self.cmd.travel {
                 engine::request_collision_at(to);
-                let ground = engine::ground_z(Vec3::new(to.x, to.y, to.z + 3.0)).filter(|z| (z - to.z).abs() <= 6.0);
+                // c93-119/120: probed from 3 m above, game 2 found the jewellery store's roof (10.3) over its floor (7.6)
+                // and stood on it, with the store's inside not loaded around it. From 1 m above: the floor.
+                let ground = engine::ground_z(Vec3::new(to.x, to.y, to.z + 1.0)).filter(|z| (z - to.z).abs() <= 3.0);
                 let waited = since.elapsed().as_secs_f32();
                 if let Some(z) = ground {
                     engine::set_ped_position(local, Vec3::new(to.x, to.y, z + 0.2), true);

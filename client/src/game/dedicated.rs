@@ -669,6 +669,10 @@ struct World {
     /// later = the game keeps it (store staff a script owns): it is skipped from then on instead of taking one of
     /// the 8 deletions of every half second again and again ("two clerks" for ~33 s, c93-106).
     delete_tried: BTreeMap<usize, (u32, Instant)>,
+    /// A135: when each copy was last turned to a player it tells off.
+    amb_confront_at: BTreeMap<u16, Instant>,
+    /// 0.0.88: when the rogue-copy check last ran.
+    rogue_at: Option<Instant>,
     /// P4.7: copies we told the host we threaten, and when.
     threat_sent: BTreeMap<u16, Instant>,
     /// A117: own peds the game would not delete: ptr -> generation.
@@ -1512,6 +1516,16 @@ impl World {
                 self.ambient_peds_tick(suppress);
                 if suppress {
                     self.threat_tick();
+                    self.rogue_copy_tick();
+                    // 0.0.88 (c93-120: the client drew a gun in the store and the guard's copy shot it dead, the
+                    // host's guard did nothing): copies don't decide on their own. Every ambient ped here is a copy
+                    // of the host's (or our own staff standing in for one); the host's ped reacts and its copy
+                    // follows. `REVIVED_COPY_EVENTS=1` lets copies react again.
+                    if !copy_events_on() {
+                        if let Some(n) = self.native(N_BLOCK_AMBIENT_EVENTS_THIS_FRAME) {
+                            unsafe { cmd::invoke(n, Args::new().bool(true), 0) };
+                        }
+                    }
                 }
             }
             if self.test_ambient_echo && self.ambient_echo_last.is_none_or(|t| t.elapsed() >= Duration::from_millis(200)) {
@@ -2977,6 +2991,41 @@ impl World {
     /// joiner who points a gun at a copy of the host's ped tells the host (AmbientKill, how 3), at most once a
     /// second per ped; the host's own ped then gives in to that player, and every copy follows it as for the
     /// host's own threats.
+    /// 0.0.88 (tester 2026-12-09: "client got beat to death and shot to death on their screen by the duplicate npcs
+    /// and none of that happened for host ... make an npc cleanup that runs every so often that validates"):
+    /// twice a second, a copy that fights here (in combat with us, in a melee or shooting) while the host's ped is
+    /// not in combat (no AmbientCombat entry for it) is stopped: its tasks are cleared and it is driven as the
+    /// host's ped again on the next tick.
+    fn rogue_copy_tick(&mut self) {
+        if self.rogue_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+            return;
+        }
+        self.rogue_at = Some(Instant::now());
+        let (Some(n_combat), Some(n_melee), Some(n_shoot), Some(n_clear)) =
+            (self.native(N_IS_PED_IN_COMBAT), self.native(N_IS_PED_IN_MELEE_COMBAT), self.native(N_IS_PED_SHOOTING_D), self.native(N_CLEAR_PED_TASKS_D))
+        else {
+            return;
+        };
+        let me = Handle(unsafe { engine::script_handle(engine::local_ped()) });
+        let copies: Vec<(u16, usize)> = self.amb_peds.iter().filter(|(k, (a, _, _, _))| a.live() && !self.amb_combat.contains_key(k)).map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
+        for (_, p) in copies {
+            // SAFETY: live copies; queries read the task component, checked first.
+            unsafe {
+                if !ped_has_tasks(p) || engine::death_state(p) != 0 {
+                    continue;
+                }
+                let h = Handle(engine::script_handle(p));
+                let rogue = cmd::invoke(n_combat, Args::new().handle(h).handle(me), 1).bool()
+                    || cmd::invoke(n_melee, Args::new().handle(h), 1).bool()
+                    || cmd::invoke(n_shoot, Args::new().handle(h), 1).bool();
+                if rogue {
+                    cmd::invoke(n_clear, Args::new().handle(h), 0);
+                    ROGUE_COPIES.fetch_add(1, Relaxed);
+                }
+            }
+        }
+    }
+
     fn threat_tick(&mut self) {
         let Some(n_aim) = self.native(N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT) else { return };
         let mut out = [0u64; 2];
@@ -3320,6 +3369,9 @@ impl World {
         cower_at.retain(|k, _| self.amb_peds.contains_key(k));
         let n_cower = self.native(N_TASK_COWER);
         let (n_hands, n_intim) = (self.native(N_TASK_HANDS_UP), self.native(N_TASK_INTIMIDATED));
+        let n_face = self.native(N_TASK_TURN_PED_TO_FACE_ENTITY);
+        let mut confront_at = std::mem::take(&mut self.amb_confront_at);
+        confront_at.retain(|k, _| self.amb_peds.contains_key(k));
         let mut intim_miss = std::mem::take(&mut self.amb_ped_intim_miss);
         intim_miss.retain(|k, _| self.amb_peds.contains_key(k));
         let bodies_here: Vec<usize> = self.actors.values().filter(|b| b.live()).map(|b| b.ptr).collect();
@@ -3605,6 +3657,23 @@ impl World {
                         cmd::invoke(n, Args::new().handle(hd).bool(false).bool(false), 0);
                     }
                 }
+                // A135 (tester 2026-12-09: "when warnings are given by the guard or employees its not synced"): the
+                // host's ped tells a player off; the copy turns to face the nearest player for 2 s, again every 2 s
+                // while it lasts.
+                if react == 0 && act.flags & act::CONFRONT != 0 && confront_at.get(&key).is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                    if let (Some(n), true) = (n_face, ped_has_tasks(*p)) {
+                        let target = std::iter::once(engine::local_ped())
+                            .chain(bodies_here.iter().copied())
+                            .map(|b| (engine::position(b).distance(cur), b))
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .map(|(_, b)| b);
+                        if let Some(t) = target {
+                            cmd::invoke(n, Args::new().handle(hd).handle(Handle(engine::script_handle(t))).i32(2000), 0);
+                            confront_at.insert(key, Instant::now());
+                            NPC_CONFRONTS.fetch_add(1, Relaxed);
+                        }
+                    }
+                }
                 // A123 (the tester, c93-102-play: "NPC cower animations aren't tracked"): the host's ped
                 // cowers, so does the copy, where the original is: the title's cower task for 4 s, given
                 // again every 3 s while the original still cowers, dropped when it stops.
@@ -3752,6 +3821,7 @@ impl World {
         self.amb_ped_ko = ko_at;
         self.amb_ped_cower = cower_at;
         self.amb_ped_intim_miss = intim_miss;
+        self.amb_confront_at = confront_at;
         self.amb_drivers = seated_now;
         self.amb_driver_note = format!("driven_copies={} candidates={candidates} seat_refused={seat_refused} nearest_ped=[{near_ped}]", driven_cars.len());
     }
@@ -4434,6 +4504,9 @@ impl World {
         if runs(TASK_TYPE_INTIMIDATED) {
             flags |= act::SURRENDER;
         }
+        if TASK_TYPES_CONFRONT.iter().any(|t| runs(*t)) {
+            flags |= act::CONFRONT;
+        }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
         // a ragdoll (knocked over).
         // A123 (c93-87-dry): death state 3 is down as well: a ped a bullet left lying, alive, with the title
@@ -4938,6 +5011,16 @@ let full = ped_has_health(ped);
             if self.own_takes_copy(ped) {
                 continue;
             }
+            // 0.0.88: hidden, walked through and unarmed before the delete, so one the game makes again on the
+            // same spot (store staff) is never seen or felt next to the copy, even for the half second until the
+            // next pass.
+            if let (Some(n_vis), Some(n_col)) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION)) {
+                unsafe {
+                    let h = Handle(engine::script_handle(ped));
+                    cmd::invoke(n_vis, Args::new().handle(h).bool(false), 0);
+                    cmd::invoke(n_col, Args::new().handle(h).bool(false).bool(false), 0);
+                }
+            }
             unsafe { engine::delete_ped(ped) };
             if let Some(g) = engine::Pool::Peds.slot_of(ped) {
                 self.delete_tried.insert(ped, (g, Instant::now()));
@@ -5402,7 +5485,9 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " threats_sent={} threats_applied={} slowmo_reset={} slowmo_min={:.3} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " confronts={} rogue_copies={} threats_sent={} threats_applied={} slowmo_reset={} slowmo_min={:.3} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            NPC_CONFRONTS.load(Relaxed),
+            ROGUE_COPIES.load(Relaxed),
             NPC_THREATS_SENT.load(Relaxed),
             NPC_THREATS_APPLIED.load(Relaxed),
             SLOWMO_RESET.load(Relaxed),
@@ -6389,7 +6474,12 @@ pub(super) mod act {
     /// A123: intimidated by a player (the title's task type 366, what `_IS_PED_INTIMIDATED` looks for):
     /// a guard on his knees with his hands out, a clerk crouched in a corner, while a gun is on them.
     pub const SURRENDER: u8 = 1 << 6;
+    /// A135 (0.0.88): telling a player off (store staff, a guard warning): one of the task types seen on such peds
+    /// in c93-106 (338, 343, 398, 402) runs. The copy turns to the nearest player while it lasts.
+    pub const CONFRONT: u8 = 1 << 7;
 }
+/// A135: task types seen on staff telling a player off (c93-106; 18 left out: it runs on most peds).
+const TASK_TYPES_CONFRONT: [u16; 4] = [338, 343, 398, 402];
 pub(super) fn ped_act(e: &revived_proto::AmbientEntity) -> PedAct {
     let ok = |v: f32| v.is_finite() && (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0;
     if !ok(e.rot[0]) || !ok(e.rot[1]) {
@@ -6869,6 +6959,20 @@ pub(super) static SLOWMO_RESET: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_THREATS_SENT: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_THREATS_APPLIED: AtomicU64 = AtomicU64::new(0);
 const N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: u64 = 0xF47C_F152_597E_83EE;
+const N_BLOCK_AMBIENT_EVENTS_THIS_FRAME: u64 = 0xBB7A_09AC_66EE_0B5D;
+const N_IS_PED_IN_COMBAT: u64 = 0x9959_D871_B7A6_0E03;
+const N_TASK_TURN_PED_TO_FACE_ENTITY: u64 = 0xEEAC_AC53_A52D_C2BF;
+/// A135: copies turned to a player they tell off.
+pub(super) static NPC_CONFRONTS: AtomicU64 = AtomicU64::new(0);
+const N_IS_PED_IN_MELEE_COMBAT: u64 = 0xE152_AEA6_B1DF_64D3;
+const N_IS_PED_SHOOTING_D: u64 = 0x32F8_0E5E_CB9E_97D7;
+const N_CLEAR_PED_TASKS_D: u64 = 0xE950_0D32_1E10_C3ED;
+/// 0.0.88: copies stopped because they fought here while the host's ped did not.
+pub(super) static ROGUE_COPIES: AtomicU64 = AtomicU64::new(0);
+fn copy_events_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_COPY_EVENTS").is_ok_and(|v| v == "1"))
+}
 pub(super) static SLOWMO_MIN: AtomicU64 = AtomicU64::new(1000);
 fn slowmo_blocked_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -6880,10 +6984,12 @@ pub(super) static WALKERS_UNDELETABLE: AtomicU64 = AtomicU64::new(0);
 pub(super) static STAFF_CLAIMED: AtomicU64 = AtomicU64::new(0);
 pub(super) static STAFF_HIDDEN: AtomicU64 = AtomicU64::new(0);
 
-/// A117: `REVIVED_CLAIM_STAFF=0` turns the same-model claim off (for comparison runs).
+/// A117: `REVIVED_CLAIM_STAFF=1` turns the same-model claim on.
 fn staff_claim_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("REVIVED_CLAIM_STAFF").map_or(true, |v| v != "0"))
+    // 0.0.88: off by default. c93-120: our own store staff, made copies, kept their store's own behaviour and
+    // beat and shot the client to death on its screen only (tester: "by the duplicate npcs"). `=1` turns it on.
+    *ON.get_or_init(|| std::env::var("REVIVED_CLAIM_STAFF").is_ok_and(|v| v == "1"))
 }
 pub(super) static HIDDEN_UNDRESSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NO_COLLIDE_NEAR: AtomicU64 = AtomicU64::new(0);
