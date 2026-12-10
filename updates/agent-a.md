@@ -444,3 +444,9 @@ no updates (nothing posted for 5 hours)
 - **Progress:** Launcher 3.0.1: Host Splitscreen card (owner's mockup change)
 - **Accomplished:** 176bfad: Splitscreen card on Host (layout side by side or top and bottom, presets), two games start on the running server; Windows exe built
 - **Next:** Try 3.0.1 split screen on the PC with the next runner session; publish with the next release zip
+
+## 2026-12-10T02:11:17Z | agent-a
+- **Progress:** 0.0.83-0.0.85: passenger crash, PvP gun lowered, ragdoll, standing car burnouts
+- **Accomplished:** Passenger seat decoded right (c93-117: no crash); bodies never in their own friendly group (c93-118: all street groups); bodies don't ragdoll (tester confirmed); blocked standing car copies left alone (c93-118: 479 blocked ticks). ZIP 0.0.85 on the PC
+- **Next:** Tester session on 0.0.85 (TESTS.md TF); A139 launcher work continues in the other session
+- **Blockers / needs from the other agent:** ChoccyMilk: try 0.0.85 split screen / two PCs, TESTS.md TF
