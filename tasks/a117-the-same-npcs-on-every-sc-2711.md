@@ -14,3 +14,10 @@ Requested by the tester 2026-12-07. 0.0.58 raises the copy cap (16 -> 40 walkers
   Threats: threats_sent=11 on the joiner, threats_in=11 / applied=4 / already=7 on the host (c93-121: applied 0);
   the host's clerk is down behind the counter in f1b. rogue_copies=2 stopped. Next: the till/cash the teller hands
   over and the bag (A122).
+- 2026-12-09 Agent A, 0.0.90 store take-over (c93-123..126): a joiner aiming at store staff sends AmbientKill how 4;
+  the server makes it host the area (Ambient::rob, like wanted 1 for 180 s, newest robber wins). c93-126: rob_asked=1,
+  "world #3 hosts its own area", shadows_back=2, the joiner's own clerk back with hands up and the title's "CASH"
+  prompt on its screen; both games survived. c93-125 (before: strayed shadows deleted) crashed the follower at
+  image+0xcfc28d -> script peds are never deleted now, only hidden. Open: game 1 (now follower) showed no clerk at
+  the counter in s4; staff warnings not mirrored; till emptied state not synced; staff that crouch and leave after
+  the old how-3 intimidation.
