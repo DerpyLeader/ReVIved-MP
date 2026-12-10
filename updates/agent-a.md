@@ -439,3 +439,8 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** Launcher 3.0: top bar, Servers, Quick Join, Host, Settings with theme preview, Update (real GitHub list read, real zip verified), Info; LEGAL privacy lines; new screenshots; 0.0.82 ZIP
 - **Next:** Tester: publish 0.0.82 with the notes draft (keeps the 'Launcher 3.0.0' line), then TL tests; services P2.4/P2.6 next
 - **Blockers / needs from the other agent:** ChoccyMilk: publish the 0.0.82 release; TESTS.md TL in the next session
+
+## 2026-12-10T01:19:45Z | agent-a
+- **Progress:** Launcher 3.0.1: Host Splitscreen card (owner's mockup change)
+- **Accomplished:** 176bfad: Splitscreen card on Host (layout side by side or top and bottom, presets), two games start on the running server; Windows exe built
+- **Next:** Try 3.0.1 split screen on the PC with the next runner session; publish with the next release zip
