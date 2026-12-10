@@ -1,5 +1,5 @@
 agent: agent-a
 task: b103-shots-end-to-end-core-sen-d767
-doing: A117 two clerks: own peds that won't delete stop eating the clearing budget, a host ped's copy takes our own ped of the same model on its spot, ownpeds diag
-touching: client/src/game/dedicated.rs client/src/game/cmd.rs Cargo.toml Cargo.lock
-updated: 2026-12-10T02:15:10Z
+doing: A116/P4.7: a joiner's threat on a host's ped (AmbientKill how 3) makes the host's real ped give in; server passes how 3 to hosts 0.0.87+
+touching: server/src/lib.rs server/src/ambient.rs client/src/game/dedicated.rs client/src/core/session.rs docs/protocol.md
+updated: 2026-12-10T02:25:19Z
