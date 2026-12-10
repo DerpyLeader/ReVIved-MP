@@ -24,3 +24,9 @@ Requested by agent-b: see DECISION NEEDED in tasks/b129-*.md notes. (1) Should A
   fix the bodies took damage (hits_ignored 10: health drops without a shot of ours, the cars and spawns
   around them; body #3 at 128/130); the test bullets hit cars (both players sat in cars), so a counted hit is
   c93-112's job (both on foot).
+- 2026-12-09 c93-113/114/115 (0.0.81 c1020): with bodypvp 0 (bodies as the game makes them,
+  can_be_damaged false) APPLY_DAMAGE_TO_PED did nothing (130 -> 130); with the fix (can_be_damaged true)
+  APPLY_DAMAGE_TO_PED took 20 (150 -> 130 on game 2's body, 130 -> 110 on the bot's) with us or nobody as the
+  source, an ownerless pistol bullet landed too, and each was counted and sent (hits_sent 3 per run). A bullet
+  "owned by us" while our ped held no gun did not land (the title likely checks the owner's weapon); real shots
+  come from a held gun: to confirm by hand in the next human session (T0.7 in TESTS.md).
