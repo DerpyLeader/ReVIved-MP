@@ -635,6 +635,14 @@ struct World {
     clear_last: Option<Instant>,
     traffic_cleared: u64,
     walkers_cleared: u64,
+    /// A117 (0.0.86): own peds we asked the game to delete: ptr -> (pool generation, when). Still there a second
+    /// later = the game keeps it (store staff a script owns): it is skipped from then on instead of taking one of
+    /// the 8 deletions of every half second again and again ("two clerks" for ~33 s, c93-106).
+    delete_tried: BTreeMap<usize, (u32, Instant)>,
+    /// A117: own peds the game would not delete: ptr -> generation.
+    undeletable: BTreeMap<usize, u32>,
+    /// A117: of those, the ones hidden because a copy of the host's stands on their spot.
+    staff_hidden: BTreeSet<usize>,
     /// REVIVED_TEST_SUPPRESS=1 (runner tests only): suppress as if another player hosted.
     test_suppress: bool,
     /// A80 receiver: the host's traffic cars here, by key (car, the newest state, when last relayed).
@@ -2937,6 +2945,47 @@ impl World {
                         self.amb_swap.insert(e.key, (ptr, generation, now));
                     }
                 }
+                // A117 (0.0.86): our own ped of the same model on the host's ped's spot (store staff both games
+                // made the same way) becomes its copy, any time: one clerk, and our game's own scripts keep it.
+                if staff_claim_on() && !self.amb_swap.contains_key(&e.key) {
+                    let taken: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).collect();
+                    let local = engine::local_ped();
+                    // SAFETY: live pool peds; plain reads.
+                    let near = unsafe {
+                        engine::Pool::Peds
+                            .live()
+                            .into_iter()
+                            .filter(|p| *p != local && !taken.contains(p) && super::puppet::human_ped(*p) && engine::model_of(*p) as u32 == e.model && engine::ped_vehicle(*p).is_none())
+                            .map(|p| (engine::position(p).distance(at0), p))
+                            .filter(|(d, _)| *d < 2.5)
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                    };
+                    if let Some((_, own)) = near {
+                        if unsafe { ped_claimable(own) } && !is_driver {
+                            {
+                                let actor = self.claim_ped(e.model, at0, false, now).filter(|a| a.ptr == own);
+                                self.swap_candidate = None;
+                                if let Some(a) = actor {
+                                    self.undeletable.remove(&a.ptr);
+                                    self.delete_tried.remove(&a.ptr);
+                                    if self.staff_hidden.remove(&a.ptr) {
+                                        if let (Some(n_vis), Some(n_col)) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION)) {
+                                            // SAFETY: a live pool ped.
+                                            unsafe {
+                                                let h = Handle(engine::script_handle(a.ptr));
+                                                cmd::invoke(n_vis, Args::new().handle(h).bool(true), 0);
+                                                cmd::invoke(n_col, Args::new().handle(h).bool(true).bool(false), 0);
+                                            }
+                                        }
+                                    }
+                                    self.amb_peds.insert(e.key, (a, e, now, None));
+                                    STAFF_CLAIMED.fetch_add(1, Relaxed);
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
                 let req_id = 150 + (e.key % 40) as u8;
                 let Some(full) = self.models.resolve(e.model) else { continue };
                 let Some(hash) = self.models.ready(full, req_id) else { continue };
@@ -4730,8 +4779,12 @@ let full = ped_has_health(ped);
     fn clear_local_walkers(&mut self, local: usize, max: usize) {
         let me = unsafe { engine::position(local) };
         let keep: Vec<usize> = self.actors.values().map(|a| a.ptr).chain(self.amb_peds.values().map(|(a, _, _, _)| a.ptr)).chain(self.amb_swap.values().map(|s| s.0)).collect();
+        let live = engine::Pool::Peds.live();
+        // Forget peds that are gone or whose pool slot is someone else now.
+        self.delete_tried.retain(|p, (g, _)| engine::Pool::Peds.slot_of(*p) == Some(*g));
+        self.undeletable.retain(|p, g| engine::Pool::Peds.slot_of(*p) == Some(*g) && !keep.contains(p));
         let mut done = 0;
-        for ped in engine::Pool::Peds.live() {
+        for ped in live {
             if done >= max {
                 break;
             }
@@ -4741,10 +4794,49 @@ let full = ped_has_health(ped);
             if unsafe { engine::ped_vehicle(ped) }.is_some() || unsafe { engine::position(ped) }.distance(me) > 150.0 {
                 continue;
             }
+            if self.undeletable.contains_key(&ped) {
+                continue;
+            }
+            if let Some((g, t)) = self.delete_tried.get(&ped).copied() {
+                if t.elapsed() < Duration::from_secs(1) {
+                    continue; // asked already; the game removes it shortly
+                }
+                self.delete_tried.remove(&ped);
+                self.undeletable.insert(ped, g);
+                WALKERS_UNDELETABLE.fetch_add(1, Relaxed);
+                continue;
+            }
             unsafe { engine::delete_ped(ped) };
+            if let Some(g) = engine::Pool::Peds.slot_of(ped) {
+                self.delete_tried.insert(ped, (g, Instant::now()));
+            }
             done += 1;
             self.walkers_cleared += 1;
         }
+        // Own peds the game keeps, standing where a copy of the host's stands (same job, maybe another model):
+        // hidden and walked through, so there is one clerk on the screen. Only while that copy is there.
+        let copies: Vec<Vec3> = self.amb_peds.values().filter(|(a, _, _, _)| a.live()).map(|(a, _, _, _)| unsafe { engine::position(a.ptr) }).collect();
+        let (Some(n_vis), Some(n_col)) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION)) else { return };
+        for (ped, _) in self.undeletable.clone() {
+            // SAFETY: a live pool ped (checked by the retain above this tick).
+            unsafe {
+                let at = engine::position(ped);
+                let covered = copies.iter().any(|c| c.distance(at) < 2.0);
+                let hidden = self.staff_hidden.contains(&ped);
+                if covered != hidden {
+                    let h = Handle(engine::script_handle(ped));
+                    cmd::invoke(n_vis, Args::new().handle(h).bool(!covered), 0);
+                    cmd::invoke(n_col, Args::new().handle(h).bool(!covered).bool(false), 0);
+                    if covered {
+                        self.staff_hidden.insert(ped);
+                        STAFF_HIDDEN.fetch_add(1, Relaxed);
+                    } else {
+                        self.staff_hidden.remove(&ped);
+                    }
+                }
+            }
+        }
+        self.staff_hidden.retain(|p| self.undeletable.contains_key(p));
     }
 
     /// A80: delete up to `max` of our own moving/driven traffic cars within 150 m (and the peds in them),
@@ -5178,8 +5270,13 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " key_reused={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
             KEY_REUSED.load(Relaxed),
+            WALKERS_UNDELETABLE.load(Relaxed),
+            w.undeletable.len(),
+            STAFF_CLAIMED.load(Relaxed),
+            STAFF_HIDDEN.load(Relaxed),
+            w.staff_hidden.len(),
             CAR_REST_TICKS.load(Relaxed),
             CAR_BLOCKED_TICKS.load(Relaxed),
             PASSENGER_SEAT_MOVED.load(Relaxed),
@@ -6628,6 +6725,18 @@ fn handover_on() -> bool {
     *ON.get_or_init(|| std::env::var("REVIVED_HANDOVER").map_or(true, |v| v != "0"))
 }
 const N_SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
+const N_SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
+
+/// A117 (0.0.86): counters for the "two clerks" work, in the 5 s report.
+pub(super) static WALKERS_UNDELETABLE: AtomicU64 = AtomicU64::new(0);
+pub(super) static STAFF_CLAIMED: AtomicU64 = AtomicU64::new(0);
+pub(super) static STAFF_HIDDEN: AtomicU64 = AtomicU64::new(0);
+
+/// A117: `REVIVED_CLAIM_STAFF=0` turns the same-model claim off (for comparison runs).
+fn staff_claim_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_CLAIM_STAFF").map_or(true, |v| v != "0"))
+}
 pub(super) static HIDDEN_UNDRESSED: AtomicU64 = AtomicU64::new(0);
 pub(super) static NO_COLLIDE_NEAR: AtomicU64 = AtomicU64::new(0);
 pub(super) static MOVE_TICKS: AtomicU64 = AtomicU64::new(0);

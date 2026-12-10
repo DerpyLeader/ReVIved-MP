@@ -826,6 +826,39 @@ impl World {
                     let done: Vec<String> = near.iter().take(n).map(|(d, k, p)| { let was = engine::death_state(*p); kill_npc(*p, n_force); format!("#{k:04x}@{d:.0}m(state {was})") }).collect();
                     format!("killed copies [{}]", done.join(" "))
                 }
+                "ownpeds" => {
+                    // A117 `ownpeds R LABEL`: our own peds (not made by ReVIved) within R m: model, distance, ambient
+                    // or script-owned, deletable so far, hidden, and the nearest copy of the host's (same model / any).
+                    let r: f32 = a.and_then(|v| v.parse().ok()).unwrap_or(25.0);
+                    let here = engine::position(local);
+                    let ours: Vec<usize> = self.actors.values().map(|x| x.ptr).chain(self.amb_peds.values().map(|(x, _, _, _)| x.ptr)).collect();
+                    let copies: Vec<(u32, Vec3)> = self.amb_peds.values().filter(|(x, _, _, _)| x.live()).map(|(x, e, _, _)| (e.model, engine::position(x.ptr))).collect();
+                    let mut rows = Vec::new();
+                    for p in engine::Pool::Peds.live() {
+                        if p == local || ours.contains(&p) || !super::super::puppet::human_ped(p) {
+                            continue;
+                        }
+                        let at = engine::position(p);
+                        let d = at.distance(here);
+                        if d > r {
+                            continue;
+                        }
+                        let m = engine::model_of(p) as u32;
+                        let same = copies.iter().filter(|(cm, _)| *cm == m).map(|(_, c)| c.distance(at)).fold(f32::INFINITY, f32::min);
+                        let any = copies.iter().map(|(_, c)| c.distance(at)).fold(f32::INFINITY, f32::min);
+                        rows.push(format!(
+                            "{m:08x} d={d:.1} ambient={} tasks={} in_car={} undeletable={} hidden={} copy_same={same:.1} copy_any={any:.1}",
+                            engine::is_ambient(p),
+                            ped_has_tasks(p),
+                            engine::ped_vehicle(p).is_some(),
+                            self.undeletable.contains_key(&p),
+                            self.staff_hidden.contains(&p)
+                        ));
+                    }
+                    let line = format!("ownpeds: label={} r={r} own={} copies={} | {}", b.unwrap_or("-"), rows.len(), copies.len(), rows.join(" | "));
+                    self.cmd.log.push(line);
+                    "logged".into()
+                }
                 "npcs" => {
                     // npcs LABEL: NPC sync counters and, for our copies, how they compare to the host's report.
                     let mut errs: Vec<f32> = Vec::new();
