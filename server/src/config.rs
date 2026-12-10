@@ -17,6 +17,9 @@
 //! description = ""            # A139: 200 characters
 //! tags = "freeroam, pvp"      # A139: up to 5 tags of 20 characters, comma-separated
 //! lobby = "local"             # A139: "local" (address / VPN), "private" (code), "public" (listed)
+//! host = ""                   # B127 (P3.1): roles and permission nodes, see perms.rs:
+//! admins = ""                 #   host, admins, moderators, guests = comma-separated names
+//! default_role = "player"     #   everyone not named; nodes.<role> = "+node, -node.*" changes a role's nodes
 //! ```
 
 use std::fmt;
@@ -24,6 +27,10 @@ use std::fmt;
 use revived_net::proto::{info, parse_hex32};
 
 use crate::pvp::Rule;
+
+// B127: declared here, not in lib.rs, while lib.rs is in the lead's status; move the line to lib.rs when wiring.
+#[path = "perms.rs"]
+pub mod perms;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -47,6 +54,8 @@ pub struct Config {
     pub description: String,
     pub tags: Vec<String>,
     pub lobby: u8,
+    /// B127 (P3.1): who has which role, and each role's permission nodes.
+    pub roles: perms::RolesConfig,
 }
 
 impl Default for Config {
@@ -68,6 +77,7 @@ impl Default for Config {
             description: String::new(),
             tags: Vec::new(),
             lobby: 0,
+            roles: perms::RolesConfig::default(),
         }
     }
 }
@@ -198,6 +208,9 @@ impl Config {
                         _ => return Err(err(format!("ambient: expected true or false, got {v:?}"))),
                     }
                 }
+                k if perms::RolesConfig::is_key(k) => {
+                    c.roles.set(k, &string()?).map_err(err)?;
+                }
                 _ => return Err(err(format!("unknown key {k:?}"))),
             }
         }
@@ -249,6 +262,18 @@ mod tests {
         assert_eq!(Config::parse("max_players = 0").unwrap_err().line, 1);
         assert_eq!(Config::parse("exe_sha256 = \"12\"").unwrap_err().line, 1);
         assert_eq!(Config::parse("port").unwrap_err().line, 1);
+    }
+
+    #[test]
+    fn roles_keys() {
+        let c = Config::parse("host = \"Owner\"\nadmins = \"a, b\"\ndefault_role = \"guest\"\nnodes.guest = \"trainer.self.heal\"").unwrap();
+        assert_eq!(c.roles.role_of("owner"), perms::Role::Host);
+        assert_eq!(c.roles.role_of("B"), perms::Role::Admin);
+        assert_eq!(c.roles.role_of("x"), perms::Role::Guest);
+        assert!(c.roles.allows(perms::Role::Guest, "trainer.self.heal"));
+        assert_eq!(Config::parse("x = 1\nnodes.player = \"trainer.fly\"").unwrap_err().line, 1);
+        assert_eq!(Config::parse("nodes.player = \"trainer.fly\"").unwrap_err().line, 1);
+        assert!(Config::parse("admins = bare").is_err());
     }
 
     #[test]
