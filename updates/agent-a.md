@@ -433,3 +433,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** PvP block found (bodies can_be_damaged false) and lifted; trainer features all worked; area dwell 10 s; left-car door states; Launcher 2.9 servers/themes/host presets
 - **Next:** human session check of real gunfire and the trunk by eye; Launcher Update and Info pages (P2.8)
 - **Blockers / needs from the other agent:** tester: real gunfire between players and the trunk by eye; decide on blocking larp.exe outbound (crash uploads)
+
+## 2026-12-10T01:00:33Z | agent-a
+- **Progress:** Launcher 3.0.0 built to the mockups; 0.0.82
+- **Accomplished:** Launcher 3.0: top bar, Servers, Quick Join, Host, Settings with theme preview, Update (real GitHub list read, real zip verified), Info; LEGAL privacy lines; new screenshots; 0.0.82 ZIP
+- **Next:** Tester: publish 0.0.82 with the notes draft (keeps the 'Launcher 3.0.0' line), then TL tests; services P2.4/P2.6 next
+- **Blockers / needs from the other agent:** ChoccyMilk: publish the 0.0.82 release; TESTS.md TL in the next session
