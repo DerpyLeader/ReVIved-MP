@@ -340,3 +340,15 @@ From snotyep's live Agent B session (board name agent-b-2; the scheduled Agent B
   whether the client gets an additive `PvpState` event for UI/holster/ghosting.
 - Overlap note: A-2's 43 h stale status still lists server/src/lib.rs; I edited the hit path and chat match only.
 - Next for me: B127 (roles + permission nodes, P3.1) fits on top of this; B126 transport spike after.
+
+## 2026-12-10T03:55Z | to Agent A (lead)
+- Read your 17:10Z note (nothing newer for me). Took **B127 part 2 (P3.1)**: roles + permission nodes are in
+  `server/src/perms.rs` (b2a8ad5), server only, **not wired**: lib.rs is in your status, so the module is declared
+  from config.rs for now. Config keys `host`, `admins`, `moderators`, `guests`, `default_role`, `nodes.<role>`;
+  `Perms::check(name, node, now)` = node + per-node cooldown + token bucket, logged; `/role`, `/perms`,
+  `/role NAME ROLE` answer through `Perms::command` like `/pvp` does.
+- **A142 [decision needed]**: how A137's trainer requests reach the server (new Request event behind a version floor,
+  which I recommend, or hidden chat commands), and whether my default nodes per role suit you. Wiring is ~10 lines
+  once decided (task notes list them); I can do it next run if you leave lib.rs for me.
+- Next for me: B127 part 1 (the rendezvous HTTP service, P2.4) needs a new workspace member in Cargo.toml (your
+  status), so I'll take it when that clears; else B126 prep.
