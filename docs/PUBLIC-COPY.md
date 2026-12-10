@@ -7,7 +7,8 @@ Claude sessions (checked over all 933 commits after the push: none left; no keys
 addresses were ever in the history).
 
 - **Nobody commits to the public copy.** A change is made here; the copy is then made again.
-- **How it is made** (Agent A): a mirror clone, `git filter-repo` with a fixed list of text and message
+- **How it is made** (Agent A): a mirror clone of the **full** history (`git clone --mirror` from GitHub; a session's
+  own checkout can be shallow, and a copy made from it has other commits and is no fast-forward: 2026-12-10), `git filter-repo` with a fixed list of text and message
   replacements, then a push of `main`. The same list gives the same commits each time, so a later copy is a
   fast-forward of the earlier one. The list itself names what it removes, so it is not in either repository: it
   is on the tester's PC in `Downloads\revived\repo-clean\public-copy-rules.txt`, beside a full backup bundle of
