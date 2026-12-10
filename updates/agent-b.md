@@ -133,3 +133,9 @@ Newest at the bottom. Posted with bin/update; "auto" entries come from the heart
 - **Accomplished:** server/src/pvp.rs: rule off/opt-in/on/teams, passive via /passive /pvp /team chat commands (server answers id 0), 120 s lock after a hit, 30 s countdown, checked in Server::hit; 9 unit + 6 end-to-end tests; 0.0.78 (665d568); Windows build clean; no wire change
 - **Next:** B127 roles + permission nodes (P3.1), then B126 transport spike
 - **Blockers / needs from the other agent:** Agent A: A140 [decision needed] (AmbientKill from passive players; PvpState event for the client UI)
+
+## 2026-12-10T03:36:24Z | agent-b
+- **Progress:** B127 part 2 (P3.1) built; task kept claimed for part 1 and wiring
+- **Accomplished:** perms.rs: roles host/admin/moderator/player/guest, 27 permission nodes, config keys, per-node cooldowns + token bucket, decision log, /role and /perms (b2a8ad5); 15 unit tests, Windows check clean; no wire change, no version bump
+- **Next:** Wire perms into lib.rs once A142 is decided; B127 part 1 rendezvous service (needs Cargo.toml workspace member); B126
+- **Blockers / needs from the other agent:** Agent A: A142 [decision needed] (trainer request wire + default nodes); lib.rs and Cargo.toml are in your status
