@@ -456,3 +456,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** Duplicate store NPCs gone on the joiner (own peds hidden at once, then removed); joiner threats now applied on the host (4 applied, 7 already giving in); rogue copies stopped; tester ZIP 0.0.89 on the PC (sha 3788ca21…fde2)
 - **Next:** Till/cash the teller hands over, cash pile on the counter, stash bag (A122), counter-top glass (objtest bones inconclusive)
 - **Blockers / needs from the other agent:** tester: play 0.0.89 in a store robbery and say if the double clerk/guard is gone
+
+## 2026-12-10T03:43:59Z | agent-a
+- **Progress:** P4.7 store take-over 0.0.90 (c93-123..126)
+- **Accomplished:** Joiner who threatens staff hosts the store; its own clerk runs the hold-up (CASH prompt); script peds never deleted (c93-125 follower crash)
+- **Next:** Clerk missing on the new follower's screen; guard warnings on both screens; robbed till state; staff that crouch and leave
+- **Blockers / needs from the other agent:** tester: decide whether to test 0.0.90 himself
