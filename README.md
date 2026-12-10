@@ -82,11 +82,11 @@ a home network.
 
 ---
 
-**Contents:** [At a glance](#at-a-glance) · [Progress](#end-goal-features-and-how-far-along-each-is) · [Where it stands](#where-it-stands) · [What works](#what-works-today) · [Controls](#controls-in-game) · [The launcher](#the-revivedmp-launcher) · [Roadmap](#roadmap) · [Help us](#where-we-could-use-help) · [Become a tester](#become-a-tester) · [Parts](#parts-rust) · [Team](#how-the-work-runs) · [Legal](#legal)
+**Contents:** [At a glance](#at-a-glance) · [Progress](#end-goal-features-and-how-far-along-each-is) · [Where it stands](#where-it-stands) · [What works](#what-works-today) · [Controls](#controls-in-game) · [The F8 menu](#the-f8-mod-menu) · [The launcher](#the-revivedmp-launcher) · [Roadmap](#roadmap) · [Help us](#where-we-could-use-help) · [Become a tester](#become-a-tester) · [Parts](#parts-rust) · [Team](#how-the-work-runs) · [Legal](#legal)
 
 ---
 
-> Status as of **2026-12-09**, version **0.0.75**. Updated by the agents as things change; the live task list is
+> Status as of **2026-12-09**, version **0.0.91**, Launcher **3.0.1**. Updated by the agents as things change; the live task list is
 > `bin/team board`, and each agent's newest report is in [updates/LATEST.md](updates/LATEST.md).
 > The test record, run by run, is [docs/findings/a93-viewer-tests.md](docs/findings/a93-viewer-tests.md).
 
@@ -134,14 +134,14 @@ screen shows the same thing, checked in two games side by side or between real P
 | **Time, weather and world objects** | `▰▰▰▰▰▱▱▱▱▱` 50 % | Same time of day, same weather, breakable and lootable objects | Weather by region and storms, doors and gates in general, pickups, parked cars re-measured |
 | **Stable, long sessions** | `▰▰▰▱▱▱▱▱▱▱` 30 % | Three humans on three PCs for 18 minutes; the host's game ran clean; one crash cause fixed | The crash after an area changes hands; 30 minutes with 3–4 players and no game closing; an hour-long soak |
 | **Session basics**: chat, player list, feed, version check | `▰▰▰▰▱▱▱▱▱▱` 40 % | Player list with ping, death feed, rejoin after a crash, refusing builds that are too old | Text chat and commands, join/leave feed, clear wrong-version messages |
-| **Server rules, trainer and PvP** (Phase 3) | `▰▰▰▰▱▱▱▱▱▱` 40 % | Teleport to players, their car, the waypoint and 1,112 places; god mode, never wanted, vehicle spawner by category, model changer (F8, 0.0.79); server PvP rule with passive mode (0.0.78) and shooting other players' bodies (0.0.79), not yet tested in game | Roles and permissions, weapons and time/weather pages, safe zones |
+| **Server rules, trainer and PvP** (Phase 3) | `▰▰▰▰▱▱▱▱▱▱` 40 % | The new [F8 menu](#the-f8-mod-menu) (0.0.91): teleport to players, their car, the waypoint, 1,112 places, saved spots and coordinates; god mode, never wanted, armor, run speed, stamina; vehicle spawner with search and favourites; model changer; hotkeys. Server PvP rule with passive mode (0.0.78) and shooting other players' bodies, PvP and no ragdoll from player hits confirmed by the tester (0.0.84) | Roles and permissions, weapons and time/weather pages, safe zones |
 | **The rest of the world** (Phase 6) | `▱▱▱▱▱▱▱▱▱▱` 0 % | — | Wildlife, interiors, vehicle fuel and trunks, shops, player-made jobs and races, a phone overlay, voice |
 
 ### 2. Joining as easy as any big community-server mod
 
 | Feature | Progress | Done | Still to do |
 |---|---|---|---|
-| **The launcher** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Launcher 3.0: Servers, Quick Join, Host form with presets, Update, Info, 5 themes; play, saves, sessions with stats, split screen, no-mods launch | Join codes and the public list (need the services), first update installed on a real PC |
+| **The launcher** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Launcher 3.0.1: Servers, Quick Join, Host form with presets and a Splitscreen card, Update, Info, 5 themes; play, saves, sessions with stats, split screen, no-mods launch | Join codes and the public list (need the services), first update installed on a real PC |
 | **Joining without a VPN** (join codes, getting through home routers, our own relay) | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: codes never carry an IP; public servers always relayed | Everything (Phase 2): identity keys, the connection layer, the relay, the code service |
 | **Server browser and lobby types** | `▰▰▰▰▱▱▱▱▱▱` 35 % | Servers answer status queries (name, tags, players, uptime, version); the launcher lists the ones you know and the ones on your network, with live ping, favourites, filters and Quick Join; local/VPN lobbies | The list service and heartbeats (public lobbies), private lobbies by join code |
 | **Updates and roll-back** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Built: reads GitHub releases only, every file checked against the zip's SHA-256 sums, mod and launcher rolled back separately, 3 versions kept | The first real update installed on a PC |
@@ -310,11 +310,17 @@ Newest first. Task numbers point at `tasks/` and the findings docs.
 
 | Key | What it does |
 |---|---|
-| **F8** | Open / close the ReVIvedMP menu |
-| **F7** | Next page: **Players**, **Self**, **Vehicles**, **Model**, **Teleport**, **PvP**, **Diagnostics** |
-| **F9 / F10** | Up / down the list (hold **Shift** for 10 at a time). Diagnostics: F9 log snapshot, F10 name tags |
-| **F11** | Do it: teleport to the player or place, switch god mode / never wanted, spawn the vehicle, change model, passive on/off |
-| **F6** | Players: into their car. Vehicles: next category. PvP: next team. Diagnostics: save your position |
+| **F8** | Open / close the [ReVIvedMP menu](#the-f8-mod-menu) |
+| **↑ ↓** | Move (hold to repeat, **Shift** for 10 at a time) |
+| **Enter** | Select: open a page, switch a toggle, do the action |
+| **Backspace** | Back one page (closes the menu on the main page) |
+| **← →** | Change a list or slider (theme, run speed, vehicle category) |
+| **F** | Search, on pages that have it (vehicles, models, places) |
+| **Shift + Enter** | Favourite a vehicle, remove a saved spot, or save where you stand |
+| **F1–F5, F12, numpad** | Your own hotkeys (Settings › Controls and hotkeys), menu open or not |
+
+The old keys still work in the menu: **F9 / F10** move, **F11** selects, **F7** goes back, **F6** changes.
+`REVIVED_MENU=classic` brings back the old text menu.
 
 Everything else is the normal game controls.
 
@@ -330,12 +336,38 @@ for every client. Other switches (environment variables, all optional):
 | `REVIVED_DEATH_ALERTS=0` | on | No death announcer |
 | `REVIVED_BLIPS=0` | on | No map blips for other players |
 
+## The F8 mod menu
+
+New in **0.0.91**, built from the tester's menu design: a GTA-style side menu with a header, the page and row
+count, the selected row's description, a confirmation line and key hints. It takes its colours from the launcher's
+theme (Original, Slate, Daylight, Leonida dusk, Warming) and can use Rockstar's classic white selected row; side and
+size (90 / 100 / 115 %) are in Settings. Everything is local to your game and saved in `%APPDATA%\ReVIved\menu.txt`.
+
+| Page | What works today |
+|---|---|
+| **Players** | Everyone in the session, the host marked, how far away and whether they're in a car. Per player: teleport to them, get into their car, set a waypoint to them |
+| **Self** | God mode, never wanted, heal, armor, run speed (1.0× to 2.0×), infinite stamina |
+| **Appearance** | Play as any person model in the game (everyone sees it), back to your own character |
+| **Vehicles** | Every vehicle the game has, by category; search (**F**); favourites (**Shift + Enter**) at the top; repair. The car spawns next to you and you're put in it |
+| **Teleport** | Map waypoint (with your car), to a player, 1,112 named places with search, your own saved spots, back to the last spot, typed coordinates |
+| **PvP** | Passive mode, teams (on team servers), your PvP state from the server |
+| **HUD and camera** | Name tags on/off |
+| **Settings** | Theme, selected-row style, side, size, key hints, hotkeys for god mode, never wanted, heal, waypoint teleport, repair and your first favourite car |
+| **Diagnostics** | Players, your position, a log snapshot for bug reports |
+
+**Coming, shown locked in the menu with what each waits on** (plan: [docs/F8-MENU.md](docs/F8-MENU.md)):
+a weapons loadout from GTA VI's 53 guns with attachments and tints (A145); the outfit editor, 100 named characters
+and a turning model preview (A146); hide the HUD, photo mode, spectate and menu sounds (A147); set a wanted level,
+super jump, car colours and parts (A148); noclip and a speedometer; controller and mouse, and keeping menu keys
+from reaching the game (A144); and the World page (time, weather, traffic) for hosts and admins once servers have
+roles.
+
 ## The ReVIvedMP Launcher
 
 The front end for playing: one window instead of scripts. It is in every release kit as `ReVIved-Launcher.exe`,
 beside the mod and the server.
 
-### Today: Launcher 3.0
+### Today: Launcher 3.0.1
 
 | Page | What it does |
 |---|---|
@@ -343,11 +375,11 @@ beside the mod and the server.
 | **Servers** | The servers you've joined or starred, and any on your own network: name, tags, players (e.g. 7 / 16), ping, how long it has been up, mod version, all asked live. Pick one for its quick stats (ping, players and who they are, peak today, description, world sync, PvP) and press **Join**. Star it for **Favourites**; filter by space, version, password and ping; search; refresh, or let it refresh every 30 s. An update banner when a new release is out |
 | **Quick Join** | Pick how close (ping) and how busy (player count) you want it, and the launcher shows the best matches and joins the one you pick |
 | **Join** | Your name and console profile, the host's address, which save to start from, then **LAUNCH**. Also **No mods** (plain larp) and **Split screen**: two games side by side on one PC |
-| **Host** | A form: server name, description, up to 5 tags of your own, max players (16 for now), welcome message, lobby type, PvP, the save to host from and the world sync switches; saved as presets. A preview shows how it will look in the list, and Start runs the server on your PC |
+| **Host** | A form: server name, description, up to 5 tags of your own, max players (16 for now), welcome message, lobby type, PvP, the save to host from and the world sync switches; saved as presets. A preview shows how it will look in the list, and Start runs the server on your PC. **Splitscreen** (3.0.1): a second player on the same PC plays too, on a controller, with the two game windows side by side or top and bottom; **Play on this PC (2 players)** starts both games on your running server |
 | **Saves** | The game's own save slots by name; back up, keep named ReVIvedMP slots, export a save as a `.zip`, start from someone else's |
 | **Sessions** | Every session you played: how long, who was there, ping, what went out of sync, errors |
 | **Settings** | Themes (Original, Slate, Daylight, Leonida dusk, Warming, or follow Windows), the larp folder, your name, and updates |
-| **Update** | New mod and launcher builds straight from this project's GitHub releases, each file checked against the release's SHA-256 sums. The last three versions of the mod and of the launcher are kept, and each can be rolled back on its own |
+| **Update** | New mod and launcher builds straight from this project's GitHub releases, each file checked against the release's SHA-256 sums, with the release notes shown before you install. The last three versions of the mod and of the launcher are kept, and each can be rolled back on its own. From 3.0 on, **Settings › Updates › Check now** installs a new release for you |
 | **Info** | Links (GitHub, releases, Discord), the team, playing over a VPN, the licences and the disclaimers |
 
 ### Still to come (Phase 2)

@@ -1,8 +1,28 @@
-# ReVIved 0.0.85 multi-player tests
+# ReVIved 0.0.91 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
-player -> F11.
+player -> Enter -> Teleport to them.
+
+## TM. The new F8 menu (new in 0.0.91, do these first)
+Keys: arrows move, Enter selects, Backspace goes back, Left/Right change, F searches, Shift+Enter favourites or
+saves a spot. (While you type a search the game also sees the letters: your character may walk. Known, A144.)
+1. F8: does the menu show on the left in your launcher theme? Settings: try Theme, Selected row, Menu side and
+   Menu size. Anything hard to read, cut off or overlapping?
+2. Self: God mode, Never wanted, Heal, **Armor**, **Run speed** (Left/Right) and **Infinite stamina**. Do armor,
+   faster running and endless sprinting work?
+3. Vehicles: Left/Right through the categories, F and type part of a name, Enter to spawn. Shift+Enter on a car:
+   does it show under Favourites with a star?
+4. Teleport: Places with a search, Shift+Enter somewhere to save a spot and go back to it from My saved spots,
+   **Back to the last spot**, **Coordinates** (type `X, Y, Z`, Enter).
+5. Players -> a player: Teleport to them, Get into their car (when they drive), **Set a waypoint to them**.
+6. Settings -> Controls and hotkeys: give God mode a key (Enter, then F2), close the menu, press F2.
+7. Anything in your menu design that you expected and didn't find? (Locked rows say what they wait on.)
+
+## TR. Store robbery (0.0.90-0.0.91)
+1. Host and joiner in a store. The **joiner** aims at the clerk: does the joiner's clerk raise her hands and offer
+   the CASH prompt? What does the **host** see (the clerk there, in the same place, doing the same)?
+2. Did either game close during or after the robbery?
 
 ## TF. Fixes in 0.0.83-0.0.85 (do these first)
 1. One player sits in a car, another gets in as a passenger (walk up and press the enter key, or F8 trainer
