@@ -1,6 +1,6 @@
 [package]
 name = "revived-launcher"
-version = "3.1.1"        # the launcher's own version; 3.1.1 = vodka support + the Mods page (this local build)
+version = "3.1.2"        # the launcher's own version; 3.1.2 = the plugins kept inside the ReVIved folder via a junction (this local build)
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
