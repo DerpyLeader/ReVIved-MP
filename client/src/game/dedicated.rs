@@ -1907,6 +1907,7 @@ impl World {
                     self.detail = "local model unavailable".into()
                 }
             }
+            let n_can_ragdoll = self.native(trainer::N_SET_PED_CAN_RAGDOLL);
             if let Some(actor) = self.actors.get_mut(&p.id) {
                 if !actor.own_outfit && actor.outfit.is_none() && actor.live() {
                     if let Some(items) = super::REMOTE_OUTFITS.lock().ok().and_then(|m| m.get(&p.id).cloned()).filter(|i| !i.is_empty()) {
@@ -2061,7 +2062,11 @@ impl World {
                     }
                 }
                 if p.dead && actor.killed.is_none() && actor.live() {
-                    // The game's own death: health to 0 (ragdoll and death animation included).
+                    // The game's own death: health to 0 (ragdoll and death animation included). Bodies have ragdoll off
+                    // (0.0.84, trainer.rs): on again for the fall.
+                    if let Some(n) = n_can_ragdoll {
+                        unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(actor.ptr))).bool(true), 0) };
+                    }
                     unsafe { set_health(actor.ptr, 0.0) };
                     actor.killed = Some(Instant::now());
                     self.deaths += 1;

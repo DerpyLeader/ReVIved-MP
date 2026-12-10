@@ -27,20 +27,19 @@ const N_SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP: u64 = 0x79B6_1FEA_F10E_
 // what the game thinks of a body, and the levers that may make it a target. Names and hashes from the SHVI list
 // (tools/shvi), signatures as GTA V's.
 const N_IS_PED_FRIENDLY_WITH: u64 = 0x3FC6_097E_2684_3D85;
-const N_IS_PED_GROUP_MEMBER: u64 = 0xCB98_EE6E_644F_E1C7;
-const N_GET_PED_GROUP_INDEX: u64 = 0x4B18_598A_0E9D_1ECC;
-const N_REMOVE_PED_FROM_GROUP: u64 = 0x04EB_943D_128B_FF80;
 const N_GET_RELATIONSHIP_BETWEEN_PEDS: u64 = 0xF150_8EDE_145A_52C5;
 const N_SET_RELATIONSHIP_BETWEEN_GROUPS: u64 = 0xC8A5_C852_40DA_1476;
-const N_GET_PED_CONFIG_FLAG: u64 = 0x376D_4AEC_811A_CEE7;
 const N_SET_PED_CONFIG_FLAG: u64 = 0x40BE_3B9C_E6EC_01B3;
 const N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: u64 = 0xF47C_F152_597E_83EE;
 const N_IS_PLAYER_FREE_AIMING: u64 = 0xB41E_3162_6C90_6982;
 const N_IS_PED_SHOOTING: u64 = 0x32F8_0E5E_CB9E_97D7;
 const N_SET_GAMEPLAY_CAM_WORLD_HEADING: u64 = 0x224E_1DBA_852E_7778;
 const N_GET_GAMEPLAY_CAM_RELATIVE_HEADING: u64 = 0xFB76_6755_3B54_0AC9;
-/// Config flags compared between a body and a street ped (`bodyaim diag`).
-const CONFIG_FLAGS: i32 = 640;
+/// 0.0.84 (tester 2026-12-09: "they would ragdol on the shooters side but not the person being shot. they shouldnt
+/// ragdol"): other players' bodies never ragdoll here; only their own game decides how they fall.
+pub(super) const N_SET_PED_CAN_RAGDOLL: u64 = 0xA95A_B1D5_4ED7_C88F;
+const N_SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT: u64 = 0x16F5_45DA_2066_C11A;
+const N_IS_PED_RAGDOLL_T: u64 = 0xA7E3_A4AA_B81B_1688;
 
 /// joaat of the relationship group names (checked: joaat("COP") is the REL_GROUP_COP the game uses).
 pub(super) const REL_GROUP_PLAYER: u32 = 0x6F07_83F5;
@@ -122,6 +121,8 @@ pub(super) struct Trainer {
     pub(super) teams: bool,
     pub(super) team: u8,
     pub(super) chat: Vec<String>,
+    /// Bodies whose ragdoll is off: id -> body ptr.
+    no_ragdoll: BTreeMap<u8, usize>,
     /// `bodyaim watch S`: until when, and frames (all, free-aiming, aimed at a body, shooting).
     aim_watch: Option<(Instant, String, [u32; 4])>,
     /// The answer to the last action, for the menu and the log.
@@ -636,26 +637,38 @@ impl World {
         mf & tf & f::ACTIVE != 0 && !(f::rule(mf) == 3 && mt != 0 && mt == tt)
     }
 
-    /// A civilian relationship group the game has, else the group of a civilian-looking ped near us.
+    /// A civilian relationship group the game has, else the commonest group of the street peds near us, never a
+    /// group a body is in. c93-116 and the tester's session (0.0.82): bodies are made in group a448ef1c, and one game
+    /// picked that same group as "civilian" (a street ped in it was found first), left the body there and the
+    /// player's gun stayed lowered on it; the other game picked bab1ea96 and its player could shoot (12 hits).
     fn civ_group(&mut self) -> Option<u32> {
         if let Some(g) = self.trainer.civ_group {
             return Some(g);
         }
-        let found = [REL_GROUP_CIVMALE, REL_GROUP_CIVFEMALE].into_iter().find(|h| engine::relationship_group(*h) != 0);
+        let n = self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH)?;
+        let group_of = |p: usize| unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(p))), 1).u32() };
+        let local = engine::local_ped();
+        let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
+        let body_groups: Vec<u32> = self.actors.values().filter(|a| a.live()).map(|a| group_of(a.ptr)).collect();
+        let usable = |g: u32| g != 0 && g != REL_GROUP_PLAYER && g != REL_GROUP_COP && !body_groups.contains(&g);
+        let found = [REL_GROUP_CIVMALE, REL_GROUP_CIVFEMALE].into_iter().find(|h| engine::relationship_group(*h) != 0 && usable(*h));
         let found = found.or_else(|| {
-            let n = self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH)?;
-            let local = engine::local_ped();
-            let bodies: Vec<usize> = self.actors.values().map(|a| a.ptr).collect();
-            engine::Pool::Peds.live().into_iter().filter(|p| *p != local && !bodies.contains(p) && super::super::puppet::human_ped(*p) && unsafe { ped_has_tasks(*p) }).find_map(|p| {
-                // SAFETY: a live pool ped with a task component.
-                let grp = unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(p))), 1).u32() };
-                (grp != 0 && grp != REL_GROUP_PLAYER && grp != REL_GROUP_COP).then_some(grp)
-            })
+            let mut count: BTreeMap<u32, u32> = BTreeMap::new();
+            for p in engine::Pool::Peds.live() {
+                // SAFETY: a live pool ped; its task component checked before the native.
+                if p != local && !bodies.contains(&p) && super::super::puppet::human_ped(p) && unsafe { ped_has_tasks(p) } {
+                    let g = group_of(p);
+                    if usable(g) {
+                        *count.entry(g).or_default() += 1;
+                    }
+                }
+            }
+            count.into_iter().max_by_key(|(_, c)| *c).map(|(g, _)| g)
         });
         if let Some(g) = found {
-            self.trainer.log.push(format!("trainer: bodies' PvP group {g:08x} (civmale={} civfemale={})", engine::relationship_group(REL_GROUP_CIVMALE) != 0, engine::relationship_group(REL_GROUP_CIVFEMALE) != 0));
+            self.trainer.log.push(format!("trainer: bodies' PvP group {g:08x} (bodies' own groups {body_groups:08x?})"));
+            self.trainer.civ_group = found;
         }
-        self.trainer.civ_group = found;
         found
     }
 
@@ -665,6 +678,20 @@ impl World {
         let bodies: Vec<(u8, usize)> = self.actors.iter().filter(|(_, a)| a.live() && a.dressed && a.killed.is_none()).map(|(id, a)| (*id, a.ptr)).collect();
         // Bodies that are gone or were remade: forget them.
         self.trainer.opened.retain(|id, (ptr, _)| bodies.iter().any(|(i, p)| i == id && p == ptr));
+        self.trainer.no_ragdoll.retain(|id, ptr| bodies.iter().any(|(i, p)| i == id && p == ptr));
+        if let (Some(n_rag), Some(n_impact)) = (self.native(N_SET_PED_CAN_RAGDOLL), self.native(N_SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT)) {
+            for (id, ptr) in &bodies {
+                if self.trainer.no_ragdoll.get(id) != Some(ptr) {
+                    // SAFETY: a live body ped (filtered above this tick).
+                    unsafe {
+                        let h = Handle(engine::script_handle(*ptr));
+                        cmd::invoke(n_rag, Args::new().handle(h).bool(false), 0);
+                        cmd::invoke(n_impact, Args::new().handle(h).bool(false), 0);
+                    }
+                    self.trainer.no_ragdoll.insert(*id, *ptr);
+                }
+            }
+        }
         for (id, ptr) in bodies {
             let want = mode == 1 || (mode == 2 && Self::pvp_allows(id));
             let open = self.trainer.opened.contains_key(&id);
@@ -737,10 +764,8 @@ impl World {
     }
 
     /// `bodyaim ...` (0.0.83 test command): why the local player's gun stays lowered on a body.
-    /// `diag LABEL`: per body: friendly either way, relationship either way, in our ped group, config flags that
-    /// differ from a street ped's. `face [ID]`: turn us and the camera to that body (default the nearest).
-    /// `watch S LABEL`: count frames we free-aim, aim at a body, shoot, for S seconds. `group`: take bodies out of
-    /// our ped group. `rel N`: relationship N (0 companion .. 5 hate) both ways between PLAYER and each body's group.
+    /// `diag LABEL`: per body: friendly either way, relationship either way, relationship group. `face [ID]`: turn us and the camera to that body (default the nearest).
+    /// `watch S LABEL`: count frames we free-aim, aim at a body, shoot, for S seconds. `rel N`: relationship N (0 companion .. 5 hate) both ways between PLAYER and each body's group.
     /// `flag N on|off`: config flag N on every body.
     pub(super) fn body_aim(&mut self, local: usize, args: &[&str]) -> String {
         let bodies: Vec<(u8, usize)> = self.actors.iter().filter(|(_, a)| a.live()).map(|(id, a)| (*id, a.ptr)).collect();
@@ -751,56 +776,28 @@ impl World {
         let n = |w: &mut Self, h: u64| w.native(h);
         match args.first().copied() {
             Some("diag") => {
-                let (Some(n_friend), Some(n_member), Some(n_gidx), Some(n_rel), Some(n_flag)) =
-                    (n(self, N_IS_PED_FRIENDLY_WITH), n(self, N_IS_PED_GROUP_MEMBER), n(self, N_GET_PED_GROUP_INDEX), n(self, N_GET_RELATIONSHIP_BETWEEN_PEDS), n(self, N_GET_PED_CONFIG_FLAG))
-                else {
+                // c93-116: the first version also read 640 config flags and the ped-group membership; one of those
+                // calls closed the game, so only these stay.
+                let (Some(n_friend), Some(n_rel)) = (n(self, N_IS_PED_FRIENDLY_WITH), n(self, N_GET_RELATIONSHIP_BETWEEN_PEDS)) else {
                     return "bodyaim diag: a native is missing".into();
                 };
                 let n_group = n(self, N_GET_PED_RELATIONSHIP_GROUP_HASH);
-                let body_ptrs: Vec<usize> = bodies.iter().map(|b| b.1).collect();
-                let here = unsafe { engine::position(local) };
-                let street = engine::Pool::Peds
-                    .live()
-                    .into_iter()
-                    .filter(|p| *p != local && !body_ptrs.contains(p) && super::super::puppet::human_ped(*p) && unsafe { ped_has_tasks(*p) })
-                    .min_by(|a, b| unsafe { engine::position(*a).distance(here).total_cmp(&engine::position(*b).distance(here)) });
                 // SAFETY: live peds; natives take handles.
                 unsafe {
-                    let flags = |p: usize| -> Vec<bool> {
-                        let h = Handle(engine::script_handle(p));
-                        (0..CONFIG_FLAGS).map(|f| cmd::invoke(n_flag, Args::new().handle(h).i32(f).bool(false), 1).bool()).collect()
-                    };
-                    let my_group = cmd::invoke(n_gidx, Args::new().handle(me), 1).i32();
-                    let street_flags = street.map(flags);
-                    let mut parts = vec![format!("my_ped_group={my_group} street_ped={}", street.is_some())];
-                    for (id, p) in &bodies {
-                        let h = Handle(engine::script_handle(*p));
-                        let rel_grp = n_group.map_or(0, |g| cmd::invoke(g, Args::new().handle(h), 1).u32());
-                        let body_flags = flags(*p);
-                        let diff: Vec<String> = match &street_flags {
-                            Some(sf) => (0..CONFIG_FLAGS as usize).filter(|f| sf[*f] != body_flags[*f]).map(|f| format!("{f}{}", if body_flags[f] { "+" } else { "-" })).collect(),
-                            None => (0..CONFIG_FLAGS as usize).filter(|f| body_flags[*f]).map(|f| f.to_string()).collect(),
-                        };
-                        parts.push(format!(
-                            "#{id}: friendly me->it={} it->me={} rel me->it={} it->me={} in_my_group={} its_group={} rel_group={rel_grp:08x} flags_vs_street=[{}]",
-                            cmd::invoke(n_friend, Args::new().handle(me).handle(h), 1).bool(),
-                            cmd::invoke(n_friend, Args::new().handle(h).handle(me), 1).bool(),
-                            cmd::invoke(n_rel, Args::new().handle(me).handle(h), 1).i32(),
-                            cmd::invoke(n_rel, Args::new().handle(h).handle(me), 1).i32(),
-                            cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool(),
-                            cmd::invoke(n_gidx, Args::new().handle(h), 1).i32(),
-                            diff.join(",")
-                        ));
-                    }
-                    if let Some(sp) = street {
-                        let h = Handle(engine::script_handle(sp));
-                        parts.push(format!(
-                            "street ped: friendly me->it={} rel me->it={} rel_group={:08x}",
-                            cmd::invoke(n_friend, Args::new().handle(me).handle(h), 1).bool(),
-                            cmd::invoke(n_rel, Args::new().handle(me).handle(h), 1).i32(),
-                            n_group.map_or(0, |g| cmd::invoke(g, Args::new().handle(h), 1).u32())
-                        ));
-                    }
+                    let parts: Vec<String> = bodies
+                        .iter()
+                        .map(|(id, p)| {
+                            let h = Handle(engine::script_handle(*p));
+                            format!(
+                                "#{id}: friendly me->it={} it->me={} rel me->it={} it->me={} rel_group={:08x}",
+                                cmd::invoke(n_friend, Args::new().handle(me).handle(h), 1).bool(),
+                                cmd::invoke(n_friend, Args::new().handle(h).handle(me), 1).bool(),
+                                cmd::invoke(n_rel, Args::new().handle(me).handle(h), 1).i32(),
+                                cmd::invoke(n_rel, Args::new().handle(h).handle(me), 1).i32(),
+                                n_group.map_or(0, |g| cmd::invoke(g, Args::new().handle(h), 1).u32())
+                            )
+                        })
+                        .collect();
                     format!("bodyaim diag {}: {}", args.get(1).unwrap_or(&"-"), parts.join(" | "))
                 }
             }
@@ -826,23 +823,6 @@ impl World {
                 let secs: f32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(5.0);
                 self.trainer.aim_watch = Some((Instant::now() + Duration::from_secs_f32(secs), args.get(2).unwrap_or(&"-").to_string(), [0; 4]));
                 format!("bodyaim watch {secs} s")
-            }
-            Some("group") => {
-                let (Some(n_member), Some(n_gidx), Some(n_remove)) = (n(self, N_IS_PED_GROUP_MEMBER), n(self, N_GET_PED_GROUP_INDEX), n(self, N_REMOVE_PED_FROM_GROUP)) else {
-                    return "bodyaim group: a native is missing".into();
-                };
-                // SAFETY: live peds.
-                unsafe {
-                    let my_group = cmd::invoke(n_gidx, Args::new().handle(me), 1).i32();
-                    let mut out = Vec::new();
-                    for (id, p) in &bodies {
-                        let h = Handle(engine::script_handle(*p));
-                        let was = cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool();
-                        cmd::invoke(n_remove, Args::new().handle(h), 0);
-                        out.push(format!("#{id} member {was} -> {}", cmd::invoke(n_member, Args::new().handle(h).i32(my_group), 1).bool()));
-                    }
-                    format!("bodyaim group: {}", out.join(", "))
-                }
             }
             Some("rel") => {
                 let level: i32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(3);
@@ -872,7 +852,7 @@ impl World {
                 }
                 format!("bodyaim flag {f} {on} on {} bodies", bodies.len())
             }
-            _ => "usage: bodyaim diag LABEL | face [ID] | watch S LABEL | group | rel N | flag N on|off".into(),
+            _ => "usage: bodyaim diag LABEL | face [ID] | watch S LABEL | rel N | flag N on|off".into(),
         }
     }
 
@@ -910,6 +890,7 @@ impl World {
         let n_get_group = self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH);
         let n_get_can = self.native(N_GET_ENTITY_CAN_BE_DAMAGED);
         let mut parts = Vec::new();
+        let n_is_ragdoll = self.native(N_IS_PED_RAGDOLL_T);
         for (id, a) in self.actors.iter().filter(|(_, a)| a.live()) {
             // SAFETY: live body peds.
             unsafe {
@@ -918,9 +899,11 @@ impl World {
                 let can = n_get_can.map(|n| cmd::invoke(n, Args::new().handle(h), 1).bool());
                 let (hp, max) = engine::health_and_max(a.ptr);
                 let mult = engine::damage_multipliers(a.ptr).map(|m| m.iter().copied().fold(f32::INFINITY, f32::min));
+                let ragdoll = n_is_ragdoll.map(|n| cmd::invoke(n, Args::new().handle(h), 1).bool());
                 parts.push(format!(
-                    "#{id}: open={} allows={} group={group:08x} can={can:?} hp={hp:.0}/{max:.0} min_mult={mult:?} model={:08x}",
+                    "#{id}: open={} ragdoll={ragdoll:?} no_ragdoll_set={} allows={} group={group:08x} can={can:?} hp={hp:.0}/{max:.0} min_mult={mult:?} model={:08x}",
                     self.trainer.opened.contains_key(id),
+                    self.trainer.no_ragdoll.contains_key(id),
                     Self::pvp_allows(*id),
                     engine::model_of(a.ptr) as u32
                 ));
