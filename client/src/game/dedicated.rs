@@ -3032,7 +3032,38 @@ impl World {
         };
         let me = Handle(unsafe { engine::script_handle(engine::local_ped()) });
         let copies: Vec<(u16, usize)> = self.amb_peds.iter().filter(|(k, (a, _, _, _))| a.live() && !self.amb_combat.contains_key(k)).map(|(k, (a, _, _, _))| (*k, a.ptr)).collect();
-        for (_, p) in copies {
+        // P4.7 (0.0.90): our hidden store staff (shadows) are our own store's peds and react to our gun (the tester,
+        // c93-123/124: "guard apeared on client screen that wasnt on host screen"). Kept hidden and walked through
+        // every half second, stopped like a rogue copy, and deleted once one leaves its copy's spot.
+        let mut strayed = Vec::new();
+        let (n_vis, n_col) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION));
+        for (k, (p, g)) in &self.shadow {
+            if engine::Pool::Peds.slot_of(*p) != Some(*g) {
+                continue;
+            }
+            let Some(copy) = self.amb_peds.get(k).filter(|(a, _, _, _)| a.live()).map(|(a, _, _, _)| a.ptr) else { continue };
+            // SAFETY: live pool peds.
+            unsafe {
+                if engine::position(*p).distance(engine::position(copy)) > 2.5 {
+                    strayed.push(*k);
+                    continue;
+                }
+                if let (Some(n_vis), Some(n_col)) = (n_vis, n_col) {
+                    let h = Handle(engine::script_handle(*p));
+                    cmd::invoke(n_vis, Args::new().handle(h).bool(false), 0);
+                    cmd::invoke(n_col, Args::new().handle(h).bool(false).bool(false), 0);
+                }
+            }
+        }
+        for k in strayed {
+            if let Some((p, _)) = self.shadow.remove(&k) {
+                // SAFETY: a live pool ped of ours (checked above).
+                unsafe { engine::delete_ped(p) };
+                SHADOWS_STRAYED.fetch_add(1, Relaxed);
+            }
+        }
+        let shadows: Vec<(u16, usize)> = self.shadow.iter().filter(|(_, (p, g))| engine::Pool::Peds.slot_of(*p) == Some(*g)).map(|(k, (p, _))| (*k, *p)).collect();
+        for (_, p) in copies.into_iter().chain(shadows) {
             // SAFETY: live copies; queries read the task component, checked first.
             unsafe {
                 if !ped_has_tasks(p) || engine::death_state(p) != 0 {
@@ -3058,7 +3089,22 @@ impl World {
         if !aimed || out == [0, 0] || super::LOCAL_WEAPON.load(Relaxed) & 0xffff_ffff == 0 {
             return;
         }
-        let Some(key) = self.amb_peds.iter().find(|(_, (a, _, _, _))| a.live() && unsafe { engine::script_handle(a.ptr) }[0] == out[0]).map(|(k, _)| *k) else { return };
+        // c93-124: our hidden own clerk (a shadow) stands exactly where its copy does, and the aim found it, not
+        // the copy (threats_sent=0): a shadow stands for its copy's key.
+        let Some(key) = self
+            .amb_peds
+            .iter()
+            .find(|(_, (a, _, _, _))| a.live() && unsafe { engine::script_handle(a.ptr) }[0] == out[0])
+            .map(|(k, _)| *k)
+            .or_else(|| {
+                self.shadow
+                    .iter()
+                    .find(|(_, (p, g))| engine::Pool::Peds.slot_of(*p) == Some(*g) && unsafe { engine::script_handle(*p) }[0] == out[0])
+                    .map(|(k, _)| *k)
+            })
+        else {
+            return;
+        };
         if self.threat_sent.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
@@ -5637,10 +5683,11 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " shadows_made={} shadows_back={} shadows_now={} rob_asked={} confronts={} rogue_copies={} threats_sent={} threats_in={} threats_applied={} threats_no_body={} threats_already={} slowmo_reset={} slowmo_min={:.3} own_hidden={} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " shadows_made={} shadows_back={} shadows_now={} shadows_strayed={} rob_asked={} confronts={} rogue_copies={} threats_sent={} threats_in={} threats_applied={} threats_no_body={} threats_already={} slowmo_reset={} slowmo_min={:.3} own_hidden={} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
             SHADOWS_MADE.load(Relaxed),
             SHADOWS_BACK.load(Relaxed),
             w.shadow.len(),
+            SHADOWS_STRAYED.load(Relaxed),
             ROB_ASKED.load(Relaxed),
             NPC_CONFRONTS.load(Relaxed),
             ROGUE_COPIES.load(Relaxed),
@@ -7136,6 +7183,7 @@ pub(super) static OWN_HIDDEN: AtomicU64 = AtomicU64::new(0);
 pub(super) static SHADOWS_MADE: AtomicU64 = AtomicU64::new(0);
 pub(super) static SHADOWS_BACK: AtomicU64 = AtomicU64::new(0);
 pub(super) static ROB_ASKED: AtomicU64 = AtomicU64::new(0);
+pub(super) static SHADOWS_STRAYED: AtomicU64 = AtomicU64::new(0);
 
 /// P4.7 (0.0.90): `REVIVED_ROB_TAKEOVER=0` turns the store take-over (and the shadows) off.
 fn rob_takeover_on() -> bool {
