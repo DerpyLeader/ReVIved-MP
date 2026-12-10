@@ -671,6 +671,8 @@ struct World {
     delete_tried: BTreeMap<usize, (u32, Instant)>,
     /// A135: when each copy was last turned to a player it tells off.
     amb_confront_at: BTreeMap<u16, Instant>,
+    /// 0.0.89: own peds hidden near us (until deleted).
+    own_hidden: BTreeSet<usize>,
     /// 0.0.88: when the rogue-copy check last ran.
     rogue_at: Option<Instant>,
     /// P4.7: copies we told the host we threaten, and when.
@@ -2793,17 +2795,27 @@ impl World {
                     }
                     if how == 3 {
                         // P4.7 (0.0.87): a joiner threatens this ped with a gun: it gives in to the armed body
-                        // nearest to it (the report names no player), as it would to our own gun.
+                        // nearest to it (the report names no player), as it would to our own gun. c93-121: 9 sent,
+                        // none applied: 0.0.89 takes the nearest body when none shows a weapon, and counts why.
+                        NPC_THREATS_IN.fetch_add(1, Relaxed);
                         if ped_has_tasks(ptr) {
                             let at = engine::position(ptr);
-                            let threat = self
-                                .actors
-                                .values()
-                                .filter(|b| b.live() && b.weapon_shown != 0)
-                                .map(|b| (engine::position(b.ptr).distance(at), b.ptr))
-                                .filter(|(d, _)| *d < 25.0)
-                                .min_by(|a, b| a.0.total_cmp(&b.0));
+                            let near = |armed: bool| {
+                                self.actors
+                                    .values()
+                                    .filter(|b| b.live() && (!armed || b.weapon_shown != 0))
+                                    .map(|b| (engine::position(b.ptr).distance(at), b.ptr))
+                                    .filter(|(d, _)| *d < 25.0)
+                                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                            };
+                            let threat = near(true).or_else(|| near(false));
+                            if threat.is_none() {
+                                NPC_THREATS_NO_BODY.fetch_add(1, Relaxed);
+                            }
                             let intimidated = self.native(N_IS_PED_INTIMIDATED).is_some_and(|n| cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))), 1).bool());
+                            if intimidated {
+                                NPC_THREATS_ALREADY.fetch_add(1, Relaxed);
+                            }
                             if let (Some((_, body)), Some(n), false) = (threat, self.native(N_TASK_INTIMIDATED), intimidated) {
                                 cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(ptr))).handle(Handle(engine::script_handle(body))).i32(0).bool(false).bool(false).bool(false).bool(false).bool(false), 1);
                                 NPC_THREATS_APPLIED.fetch_add(1, Relaxed);
@@ -4504,7 +4516,9 @@ impl World {
         if runs(TASK_TYPE_INTIMIDATED) {
             flags |= act::SURRENDER;
         }
-        if TASK_TYPES_CONFRONT.iter().any(|t| runs(*t)) {
+        // c93-121: these types ran on most peds in the store (the copies turned 627 times in a minute): off until
+        // the real "telling off" task is known. `REVIVED_CONFRONT=1` turns it on.
+        if confront_on() && TASK_TYPES_CONFRONT.iter().any(|t| runs(*t)) {
             flags |= act::CONFRONT;
         }
         // Down but alive: the title's own "downed" death state (4: knocked out, incapacitated), writhing, or
@@ -4982,6 +4996,28 @@ let full = ped_has_health(ped);
         self.delete_tried.retain(|p, (g, _)| engine::Pool::Peds.slot_of(*p) == Some(*g));
         self.undeletable.retain(|p, g| engine::Pool::Peds.slot_of(*p) == Some(*g) && !keep.contains(p));
         let mut done = 0;
+        // 0.0.89 (c93-121: the store's own clerk, made again on the copy's spot, stood there visible between
+        // passes; the tester: "biggest issue seems to be that duplicate npc glitch"): every own ped within 40 m of
+        // us is hidden and walked through at once, deleted or not yet.
+        if let (Some(n_vis), Some(n_col)) = (self.native(N_SET_ENTITY_VISIBLE), self.native(N_SET_ENTITY_COLLISION)) {
+            for &ped in &live {
+                if ped == local || keep.contains(&ped) || !super::puppet::human_ped(ped) || self.own_hidden.contains(&ped) {
+                    continue;
+                }
+                // SAFETY: a live pool ped.
+                unsafe {
+                    if engine::ped_vehicle(ped).is_some() || engine::position(ped).distance(me) > 40.0 {
+                        continue;
+                    }
+                    let h = Handle(engine::script_handle(ped));
+                    cmd::invoke(n_vis, Args::new().handle(h).bool(false), 0);
+                    cmd::invoke(n_col, Args::new().handle(h).bool(false).bool(false), 0);
+                }
+                self.own_hidden.insert(ped);
+                OWN_HIDDEN.fetch_add(1, Relaxed);
+            }
+            self.own_hidden.retain(|p| live.contains(p) && !keep.contains(p));
+        }
         for ped in live {
             if done >= max {
                 break;
@@ -5485,13 +5521,17 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " confronts={} rogue_copies={} threats_sent={} threats_applied={} slowmo_reset={} slowmo_min={:.3} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " confronts={} rogue_copies={} threats_sent={} threats_in={} threats_applied={} threats_no_body={} threats_already={} slowmo_reset={} slowmo_min={:.3} own_hidden={} key_reused={} walkers_undeletable={} undeletable_now={} staff_claimed={} staff_hidden={} hidden_now={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
             NPC_CONFRONTS.load(Relaxed),
             ROGUE_COPIES.load(Relaxed),
             NPC_THREATS_SENT.load(Relaxed),
+            NPC_THREATS_IN.load(Relaxed),
             NPC_THREATS_APPLIED.load(Relaxed),
+            NPC_THREATS_NO_BODY.load(Relaxed),
+            NPC_THREATS_ALREADY.load(Relaxed),
             SLOWMO_RESET.load(Relaxed),
             SLOWMO_MIN.load(Relaxed) as f32 / 1000.0,
+            OWN_HIDDEN.load(Relaxed),
             KEY_REUSED.load(Relaxed),
             WALKERS_UNDELETABLE.load(Relaxed),
             w.undeletable.len(),
@@ -6962,6 +7002,16 @@ const N_GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: u64 = 0xF47C_F152_597E_83EE;
 const N_BLOCK_AMBIENT_EVENTS_THIS_FRAME: u64 = 0xBB7A_09AC_66EE_0B5D;
 const N_IS_PED_IN_COMBAT: u64 = 0x9959_D871_B7A6_0E03;
 const N_TASK_TURN_PED_TO_FACE_ENTITY: u64 = 0xEEAC_AC53_A52D_C2BF;
+fn confront_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVIVED_CONFRONT").is_ok_and(|v| v == "1"))
+}
+/// 0.0.89: threats that found no body to give in to, or a ped already giving in; threats received.
+pub(super) static NPC_THREATS_NO_BODY: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_THREATS_ALREADY: AtomicU64 = AtomicU64::new(0);
+pub(super) static NPC_THREATS_IN: AtomicU64 = AtomicU64::new(0);
+/// 0.0.89: own peds hidden near us before their delete.
+pub(super) static OWN_HIDDEN: AtomicU64 = AtomicU64::new(0);
 /// A135: copies turned to a player they tell off.
 pub(super) static NPC_CONFRONTS: AtomicU64 = AtomicU64::new(0);
 const N_IS_PED_IN_MELEE_COMBAT: u64 = 0xE152_AEA6_B1DF_64D3;

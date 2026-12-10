@@ -884,7 +884,7 @@ impl World {
                             ped_has_tasks(p),
                             engine::ped_vehicle(p).is_some(),
                             self.undeletable.contains_key(&p),
-                            self.staff_hidden.contains(&p)
+                            self.staff_hidden.contains(&p) || self.own_hidden.contains(&p)
                         ));
                     }
                     let line = format!("ownpeds: label={} r={r} own={} copies={} | {}", b.unwrap_or("-"), rows.len(), copies.len(), rows.join(" | "));
