@@ -1,8 +1,16 @@
-# ReVIved 0.0.82 multi-player tests
+# ReVIved 0.0.85 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
 player -> F11.
+
+## TF. Fixes in 0.0.83-0.0.85 (do these first)
+1. One player sits in a car, another gets in as a passenger (walk up and press the enter key, or F8 trainer
+   "into car"). Did anyone's game close? Are both in the same seats on both screens?
+2. PvP on: aim at the other player. Is your gun raised (not lowered)? Do your shots hurt them on their screen?
+3. When you're shot, or shoot someone: does anyone fall over (ragdoll) on only one screen?
+4. Both players sit still in cars next to each other. Does either car spin its wheels, smoke or wiggle on the
+   other screen?
 
 ## TL. Launcher 3.0 (new in 0.0.82, a few minutes before you play)
 1. Open `ReVIved-Launcher.exe`. The host starts the server from **Host**. Do the others see it under **Servers**
