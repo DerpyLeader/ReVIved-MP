@@ -1,4 +1,4 @@
-# ReVIved 0.0.79 multi-player tests
+# ReVIved 0.0.81 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
@@ -16,6 +16,8 @@ player -> F11.
 7. PvP (server rule "on", the default): shoot at another player. Does their health go down **on their screen**?
    Then one of you goes **passive** (F8 -> PvP -> F11): do shots stop hurting both ways? Leave passive: after 30 s
    PvP is back on. Write down what the PvP page said at each step.
+8. Trunk (new in 0.0.81): one player gets out of their car and opens the trunk. Do the others see it open?
+9. Teleport around with the trainer near each other: does anyone see the same pedestrians twice (0.0.80 fix)?
 
 ## T1. Characters (repeat)
 Everyone sees everyone else's own character and clothes, one body and one name tag each.
