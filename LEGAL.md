@@ -86,6 +86,11 @@ back up your saves first (the launcher's Saves page does this).
 - The launcher keeps its settings on your own PC (`%APPDATA%\ReVIved`). It never saves passwords.
 - ReVIvedMP has **no telemetry**. Nothing is sent to the project or to anyone else. Data goes only to the server you
   choose to join.
+- The launcher's server list asks the servers you've joined or saved, and the ones on your own network, for their
+  name and player count. A server answering sees your network address, as it would when you join.
+- The launcher's update check (Settings > Updates, on by default, can be turned off) downloads the public release
+  list of the ReVIvedMP repository from GitHub (`api.github.com`), and a release's zip when you install it. GitHub
+  sees your network address as with any download; the launcher sends nothing about you or your PC.
 - A session server sees each player's chosen name, network address and in-game state. It can write these to its own
   log, and to a recording folder if its host turns that on. Those files stay on the host's PC.
 

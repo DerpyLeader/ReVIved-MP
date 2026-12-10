@@ -39,6 +39,13 @@ pub struct Settings {
     pub quick: crate::servers::QuickFilter,
     /// A139: the Host form's saved presets (no passwords).
     pub host_presets: Vec<crate::host::Preset>,
+    /// A139 Settings > Themes: Daylight while Windows is in light mode, the chosen theme when it's dark.
+    pub follow_windows: bool,
+    /// P2.8 (Update page): check GitHub for a new release when the launcher starts; install it without asking;
+    /// include test builds (pre-releases).
+    pub update_check: bool,
+    pub update_auto: bool,
+    pub update_test: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +66,10 @@ impl Default for Settings {
             favourites: Vec::new(),
             quick: crate::servers::QuickFilter::default(),
             host_presets: Vec::new(),
+            follow_windows: false,
+            update_check: true,
+            update_auto: false,
+            update_test: false,
         }
     }
 }

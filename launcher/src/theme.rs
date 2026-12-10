@@ -1,9 +1,9 @@
 //! A139 (Launcher 3.0, Settings > Themes): every colour scheme the launcher ships, one table per theme. The GUI
 //! reads the chosen theme's colours every frame, so a change shows at once.
 //!
-//! **Original** is the launcher's palette since 2.0 (purple on black, unchanged). The other four follow the
-//! tester's descriptions of the 2026-12-09 mockups; their exact values are this file's until the mockup's own
-//! table replaces them.
+//! **Original** is the launcher's palette since 2.0 (purple on black, unchanged). The other four are the colours of
+//! the tester's 2026-12-09 mockups ("ReVIved Launcher 3.0 mockups", Theme-*.dc.html), mapped role by role against
+//! the Original screen; menu, faint and fill_hover, which the mockups don't show, are mixed from their neighbours.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -67,107 +67,105 @@ pub const ORIGINAL: Palette = Palette {
     light: false,
 };
 
-/// Lighter grey-blue.
+/// Lighter grey-blue (the 2026-12-09 mockup, Theme-Slate).
 pub const SLATE: Palette = Palette {
-    page: rgb(0x1E2430),
-    card: rgb(0x252C3A),
-    field: rgb(0x1A202B),
-    menu: rgb(0x2A3242),
-    raised: rgb(0x2C3445),
-    line: rgb(0x384255),
-    edge: rgb(0x4C576D),
-    ink: rgb(0xEEF1F6),
-    silver: rgb(0xCDD3DE),
-    muted: rgb(0xA3ACBD),
-    faint: rgb(0x77819A),
-    accent: rgb(0x4F7BC9),
-    accent_text: rgb(0x9FC0F5),
-    fill: rgb(0x3E66AD),
-    fill_hover: rgb(0x4A74BD),
-    selection: rgb(0x2F3C55),
-    hover: rgb(0x303A4C),
-    neon: rgb(0x8DB6FF),
-    warn: rgb(0xF5A04A),
-    bad: rgb(0xF26D7A),
-    good: rgb(0x8FD9A8),
+    page: rgb(0x1C2030),
+    card: rgb(0x242939),
+    field: rgb(0x1C2030),
+    menu: rgb(0x2C3244),
+    raised: rgb(0x2C3244),
+    line: rgb(0x363D50),
+    edge: rgb(0x4A5267),
+    ink: rgb(0xF2F4F8),
+    silver: rgb(0xCDD2DE),
+    muted: rgb(0x9AA3B8),
+    faint: rgb(0x767F94),
+    accent: rgb(0x7A5CC8),
+    accent_text: rgb(0xC4B5FD),
+    fill: rgb(0x6B4FD0),
+    fill_hover: rgb(0x7B61D8),
+    selection: rgb(0x3A3366),
+    hover: rgb(0x2E3445),
+    neon: rgb(0xA78BFA),
+    warn: rgb(0xFCD34D),
+    bad: rgb(0xFB7185),
+    good: rgb(0x86EFAC),
     light: false,
 };
-
-/// Light.
+/// Light (the mockup, Theme-Daylight).
 pub const DAYLIGHT: Palette = Palette {
-    page: rgb(0xF4F4F7),
+    page: rgb(0xF3F1F7),
     card: rgb(0xFFFFFF),
-    field: rgb(0xF7F7FA),
-    menu: rgb(0xFFFFFF),
-    raised: rgb(0xECECF1),
-    line: rgb(0xDDDDE4),
-    edge: rgb(0xC3C3CF),
-    ink: rgb(0x16161C),
-    silver: rgb(0x34343E),
-    muted: rgb(0x5C5C68),
-    faint: rgb(0x8A8A96),
-    accent: rgb(0x6A3FB5),
-    accent_text: rgb(0x5A2FA5),
-    fill: rgb(0x6A3FB5),
-    fill_hover: rgb(0x7A4CC8),
-    selection: rgb(0xE6DCF7),
-    hover: rgb(0xEDEAF4),
-    neon: rgb(0x7B45D6),
-    warn: rgb(0xC25E0E),
-    bad: rgb(0xC8303F),
-    good: rgb(0x1F8A4C),
+    field: rgb(0xF3F1F7),
+    menu: rgb(0xF7F6FA),
+    raised: rgb(0xF7F6FA),
+    line: rgb(0xE2DEEA),
+    edge: rgb(0xCEC8D9),
+    ink: rgb(0x1C1A22),
+    silver: rgb(0x4A4657),
+    muted: rgb(0x6E6982),
+    faint: rgb(0x9994A9),
+    accent: rgb(0x8F72E6),
+    accent_text: rgb(0x6D4AD8),
+    fill: rgb(0x6D4AD8),
+    fill_hover: rgb(0x6D4AD8),
+    selection: rgb(0xEDE5FF),
+    hover: rgb(0xEEEBF3),
+    neon: rgb(0x7C5CE0),
+    warn: rgb(0xA16207),
+    bad: rgb(0xC9303F),
+    good: rgb(0x15803D),
     light: true,
 };
-
-/// Warm purple, pink buttons.
+/// Warm purple, pink buttons (the mockup, Theme-Dusk).
 pub const LEONIDA_DUSK: Palette = Palette {
-    page: rgb(0x1C1224),
-    card: rgb(0x24182F),
-    field: rgb(0x180F1F),
-    menu: rgb(0x2B1D38),
-    raised: rgb(0x2D1F3A),
-    line: rgb(0x3B2A4A),
-    edge: rgb(0x55406A),
-    ink: rgb(0xF6EAF2),
-    silver: rgb(0xE0CCDD),
-    muted: rgb(0xB89DB5),
-    faint: rgb(0x86708A),
-    accent: rgb(0xD94F8C),
-    accent_text: rgb(0xFF9CC6),
-    fill: rgb(0xC9407C),
-    fill_hover: rgb(0xDB4F8D),
-    selection: rgb(0x40243F),
-    hover: rgb(0x33233F),
-    neon: rgb(0xFF7AB8),
-    warn: rgb(0xFFA552),
-    bad: rgb(0xFF5C6C),
-    good: rgb(0x8FE3A8),
+    page: rgb(0x2A2136),
+    card: rgb(0x342942),
+    field: rgb(0x2A2136),
+    menu: rgb(0x3D314D),
+    raised: rgb(0x3D314D),
+    line: rgb(0x4A3D5C),
+    edge: rgb(0x5E4F72),
+    ink: rgb(0xFFF5F7),
+    silver: rgb(0xE5D5E3),
+    muted: rgb(0xB8A4BC),
+    faint: rgb(0x907E9B),
+    accent: rgb(0xE0608F),
+    accent_text: rgb(0xFFA3C4),
+    fill: rgb(0xE94E85),
+    fill_hover: rgb(0xED5D90),
+    selection: rgb(0x5A3355),
+    hover: rgb(0x40344F),
+    neon: rgb(0xFF7AA8),
+    warn: rgb(0xFFC46B),
+    bad: rgb(0xFF6B6B),
+    good: rgb(0x7FE3B5),
     light: false,
 };
-
-/// Dark grey; red only for the main actions, the selected tab, row and filters, the logo and bad ping.
+/// Dark grey; red only for the main actions, the selected tab, row and filters, the logo and bad ping (the mockup,
+/// Theme-Warming).
 pub const WARMING: Palette = Palette {
-    page: rgb(0x161616),
-    card: rgb(0x1E1E1E),
-    field: rgb(0x141414),
-    menu: rgb(0x242424),
-    raised: rgb(0x262626),
-    line: rgb(0x323232),
-    edge: rgb(0x474747),
-    ink: rgb(0xEDEDED),
-    silver: rgb(0xCFCFCF),
-    muted: rgb(0xA0A0A0),
-    faint: rgb(0x707070),
-    accent: rgb(0xB3261E),
-    accent_text: rgb(0xD9574F),
-    fill: rgb(0xA8231C),
-    fill_hover: rgb(0xBF2C23),
-    selection: rgb(0x3A2321),
-    hover: rgb(0x2C2C2C),
-    neon: rgb(0xE5483E),
-    warn: rgb(0xE8A33D),
-    bad: rgb(0xE5483E),
-    good: rgb(0x7FCF95),
+    page: rgb(0x1B1B1D),
+    card: rgb(0x222224),
+    field: rgb(0x1B1B1D),
+    menu: rgb(0x29292C),
+    raised: rgb(0x29292C),
+    line: rgb(0x333336),
+    edge: rgb(0x444448),
+    ink: rgb(0xEFEAE6),
+    silver: rgb(0xCCC4BE),
+    muted: rgb(0x9A938E),
+    faint: rgb(0x736F6E),
+    accent: rgb(0x8E3A34),
+    accent_text: rgb(0xD9B99B),
+    fill: rgb(0xB23A33),
+    fill_hover: rgb(0xB95146),
+    selection: rgb(0x35201F),
+    hover: rgb(0x2B2B2E),
+    neon: rgb(0xD9574F),
+    warn: rgb(0xF2CC8F),
+    bad: rgb(0xE4443F),
+    good: rgb(0xA8D5A2),
     light: false,
 };
 
@@ -218,7 +216,11 @@ mod tests {
         fn lum(c: [u8; 3]) -> f64 {
             let f = |v: u8| {
                 let v = v as f64 / 255.0;
-                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
             };
             0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
         }

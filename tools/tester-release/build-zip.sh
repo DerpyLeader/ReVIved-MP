@@ -20,3 +20,18 @@ if [ -f "$launcher" ]; then cp "$launcher" "$dir/ReVIved-Launcher.exe"; else ech
 (cd "$dir" && sha256sum mods/*.dll server/*.exe presets/* *.cmd *.ps1 *.md $(ls *.exe 2>/dev/null) > SHA256SUMS.txt)
 (cd "$out" && rm -f "ReVIved-$ver-Multiplayer-Windows.zip" && zip -qr "ReVIved-$ver-Multiplayer-Windows.zip" "ReVIved-$ver")
 sha256sum "$out/ReVIved-$ver-Multiplayer-Windows.zip"
+# A start for the GitHub release notes. The launcher's updater reads "Launcher x.y.z" from the notes to know whether
+# the launcher in the zip is newer than the one running, so keep that line when you edit them.
+lver=$(grep -m1 '^version' launcher/Cargo.toml | cut -d'"' -f2)
+zsum=$(sha256sum "$out/ReVIved-$ver-Multiplayer-Windows.zip" | cut -d' ' -f1)
+cat > "$out/ReVIved-$ver-release-notes.md" <<NOTES
+ReVIved $ver · Launcher $lver
+
+Download **ReVIved-$ver-Multiplayer-Windows.zip**, extract it, open \`START-HERE.md\`. Already on Launcher 3.0 or newer? Settings > Updates > Check now installs it for you.
+
+New in $ver:
+- (fill in)
+
+SHA-256 of the zip: \`$zsum\`
+NOTES
+echo "release notes draft: $out/ReVIved-$ver-release-notes.md"

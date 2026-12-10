@@ -7,7 +7,7 @@
   <img alt="Runs on larp" src="https://img.shields.io/badge/runs%20on-larp-B57BFF?style=for-the-badge&labelColor=101013">
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-B57BFF?style=for-the-badge&labelColor=101013&logo=rust&logoColor=white">
   <img alt="Mod" src="https://img.shields.io/badge/mod-0.0.75-E040FB?style=for-the-badge&labelColor=101013">
-  <img alt="Launcher" src="https://img.shields.io/badge/launcher-2.1-E040FB?style=for-the-badge&labelColor=101013">
+  <img alt="Launcher" src="https://img.shields.io/badge/launcher-3.0-E040FB?style=for-the-badge&labelColor=101013">
   <img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-6E48A8?style=for-the-badge&labelColor=101013">
   <img alt="Unofficial fan project" src="https://img.shields.io/badge/unofficial-fan%20project-6E48A8?style=for-the-badge&labelColor=101013">
 </p>
@@ -46,9 +46,10 @@ ReVIvedMP is two things, and it is only finished when both are:
 
 **Where that stands:** most of the world sync is built and checked (see [What works today](#what-works-today)); the
 current work is making a session stable enough to play for half an hour (Phase 1). The easy-joining half is
-**Phase 2**: the **ReVIvedMP Launcher 3.0** is designed, and the servers behind it are planned (see
-[Launcher 3.0](#next-launcher-30-phase-2)). Until it ships, players still join over a VPN (Radmin VPN or Hamachi)
-with Launcher 2.1.
+**Phase 2**: the **ReVIvedMP Launcher 3.0** is built (server list with live status, Quick Join, the Host form,
+updates and roll-back from GitHub, themes), and the services behind it (public list, join codes, relay) are planned
+(see [Launcher 3.0](#the-revivedmp-launcher)). Until those run, players join over a VPN (Radmin VPN or Hamachi) or
+a home network.
 
 > [!IMPORTANT]
 > **Unofficial fan project.** ReVIvedMP is not affiliated with, endorsed or approved by Rockstar Games, Take-Two
@@ -59,21 +60,25 @@ with Launcher 2.1.
 > Full notices: **[LEGAL.md](LEGAL.md)**.
 
 <p align="center">
-  <img src="docs/branding/screenshots/play.png" alt="ReVIvedMP Launcher, Play page" width="92%">
-  <br><sub><b>ReVIvedMP Launcher</b>: set your name, pick the host, choose which save to start from, press <b>LAUNCH</b>.</sub>
+  <img src="docs/branding/screenshots/servers.png" alt="ReVIvedMP Launcher 3.0, Servers page" width="92%">
+  <br><sub><b>ReVIvedMP Launcher 3.0</b>: the servers you know and the ones on your network, live; pick one, see who's on it, press <b>JOIN</b>.</sub>
 </p>
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/branding/screenshots/host.png" alt="Host page"><br><sub><b>Host</b>: run the session server on your PC, over Radmin VPN or Hamachi, no port forwarding</sub></td>
-    <td width="50%" align="center"><img src="docs/branding/screenshots/saves.png" alt="Saves page"><br><sub><b>Saves</b>: the game's own save slots by name; back up, keep named copies, share a save as a .zip</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/host.png" alt="Host page"><br><sub><b>Host</b>: name, description, tags and player limit; a preview of your listing; start the server</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/quick.png" alt="Quick Join page"><br><sub><b>Quick Join</b>: say how close and how busy, get the best matches</sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><img src="docs/branding/screenshots/sessions.png" alt="Sessions page"><br><sub><b>Sessions</b>: every session's length, players, ping and what went out of sync</sub></td>
-    <td width="50%" align="center"><img src="docs/branding/screenshots/about.png" alt="About page"><br><sub><b>About</b>: playing over the internet, credits and the legal notices</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/update.png" alt="Update page"><br><sub><b>Update</b>: new builds from GitHub releases, checked by SHA-256, roll back any time</sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/settings.png" alt="Settings page"><br><sub><b>Settings</b>: five themes, the larp folder, your name, updates</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/play.png" alt="Join page"><br><sub><b>Join</b>: your name, the host, which save to start from, then <b>LAUNCH</b></sub></td>
+    <td width="50%" align="center"><img src="docs/branding/screenshots/info.png" alt="Info page"><br><sub><b>Info</b>: links, the team, credits, the licence and the disclaimers</sub></td>
   </tr>
 </table>
-<p align="center"><sub>Screenshots taken by the launcher itself, with made-up sample folders, names and sessions. No game images.</sub></p>
+<p align="center"><sub>Screenshots taken by the launcher itself, with made-up sample servers, names and folders (the servers ran on this PC, hence 0 ms). No game images.</sub></p>
 
 ---
 
@@ -136,10 +141,10 @@ screen shows the same thing, checked in two games side by side or between real P
 
 | Feature | Progress | Done | Still to do |
 |---|---|---|---|
-| **The launcher** | `▰▰▰▰▱▱▱▱▱▱` 40 % | Launcher 2.1: play, host, saves, sessions with stats, split screen, no-mods launch, legal page; Launcher 3.0 screens designed | Build 3.0 (Servers, Quick Join, Host form, Update, Info) |
+| **The launcher** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Launcher 3.0: Servers, Quick Join, Host form with presets, Update, Info, 5 themes; play, saves, sessions with stats, split screen, no-mods launch | Join codes and the public list (need the services), first update installed on a real PC |
 | **Joining without a VPN** (join codes, getting through home routers, our own relay) | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: codes never carry an IP; public servers always relayed | Everything (Phase 2): identity keys, the connection layer, the relay, the code service |
-| **Server browser and lobby types** | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: live ping, players, uptime, tags, favourites; public / password / private / local-VPN lobbies | The list service, heartbeats, the launcher screens |
-| **Updates and roll-back** | `▱▱▱▱▱▱▱▱▱▱` 0 % | Designed: from GitHub releases only, SHA-256 checked, mod and launcher rolled back separately, 3 versions kept | All of it |
+| **Server browser and lobby types** | `▰▰▰▰▱▱▱▱▱▱` 35 % | Servers answer status queries (name, tags, players, uptime, version); the launcher lists the ones you know and the ones on your network, with live ping, favourites, filters and Quick Join; local/VPN lobbies | The list service and heartbeats (public lobbies), private lobbies by join code |
+| **Updates and roll-back** | `▰▰▰▰▰▰▰▱▱▱` 70 % | Built: reads GitHub releases only, every file checked against the zip's SHA-256 sums, mod and launcher rolled back separately, 3 versions kept | The first real update installed on a PC |
 | **Bigger sessions** (the host form allows up to 64) | `▰▱▱▱▱▱▱▱▱▱` 15 % | 15 bots plus a real game in runner tests | Measure frame time and bandwidth per player, set the real cap, a two-hour session with 4 humans |
 
 ## Where it stands
@@ -151,7 +156,7 @@ The plan has eight phases, each with milestones and small steps that each name t
 |---|---|---|
 | 0 Foundations | Other players as real characters on foot and in cars, shared clock, weather, traffic, pedestrians, police (the old M0–M3 and most of M5) | **Done** |
 | 1 A session you can play | 3–4 humans, 30 minutes, no game closes: stability, how other players look (firing, stances, melee), passengers, the same NPCs for everyone, chat | **In progress** (first three-PC sessions held; joiners' games closed) |
-| 2 Easy joining: Launcher 3.0 and community servers | A server browser with live ping, players and uptime; Quick Join; favourites; join codes; public (optionally password-locked), private and local/VPN lobbies; hosting with a name, description, up to 5 tags and up to 64 players, saved as presets; connections that get through home routers, with our own relay that keeps the host's IP hidden; one-click updates and roll-back from GitHub | **Designed** (launcher mockups done; code not started) |
+| 2 Easy joining: Launcher 3.0 and community servers | A server browser with live ping, players and uptime; Quick Join; favourites; join codes; public (optionally password-locked), private and local/VPN lobbies; hosting with a name, description, up to 5 tags and up to 64 players, saved as presets; connections that get through home routers, with our own relay that keeps the host's IP hidden; one-click updates and roll-back from GitHub | **In progress** (Launcher 3.0 built; list, code and relay services not started) |
 | 3 Server rules, trainer, PvP | Roles and permissions, PvP off/opt-in/on with a passive mode, a vMenu-style trainer (vehicles, models, weapons, wanted, waypoint teleport, time/weather) | Not started (F8 teleport exists) |
 | 4 Crime everyone sees | Registers, safes, alarms, bags, ATMs, money and fences, bank heists, nothing taken twice | Started (cases, glass, people at gunpoint, the bag) |
 | 5 Police and consequences | Evidence-based wanted level: face, outfit, vehicle known; witnesses, incident zones | Started (stars and chases sync) |
@@ -330,32 +335,26 @@ for every client. Other switches (environment variables, all optional):
 The front end for playing: one window instead of scripts. It is in every release kit as `ReVIved-Launcher.exe`,
 beside the mod and the server.
 
-### Today: Launcher 2.1
+### Today: Launcher 3.0
 
 | Page | What it does |
 |---|---|
-| **Play** | Your name and console profile, the host's address (with recent ones), which save to start from, then **LAUNCH**. Also **No mods** (plain larp) and **Split screen**: two games side by side on one PC, each with its own controls (mouse & keyboard or controller 1–4) |
-| **Host** | Runs the session server on your PC: address, port, password, player limit, welcome message, world sync |
-| **Saves** | The game's own save slots by name (autosave and slot 1, 2, …); back up, keep named ReVIvedMP slots, export a save as a `.zip`, start from someone else's |
-| **Sessions** | Every session you played: how long, who was there, ping (average, lowest, highest), what went out of sync, errors |
-| **Larp** | Finds your larp folder and checks it |
-| **About** | Playing over the internet with Radmin VPN or Hamachi (no port forwarding), credits and the legal notices |
-
-### Next: Launcher 3.0 (Phase 2)
-
-A rewrite built around finding and hosting servers, so that joining a game takes a few clicks and no setup. The
-screens are designed; the code and the services behind them are Phase 2 of the [roadmap](docs/ROADMAP.md#phase-2-easy-joining-the-revivedmp-launcher-30-and-community-servers).
-
-| Screen | What it will do |
-|---|---|
-| **Servers** | Every public server that is up: name, tags, players (e.g. 9 / 32), ping, how long it has been up, mod version. Pick one to see its quick stats (ping range, players connected and their pings, peak today, description, world sync) and press **Join**. Star a server to keep it in **Favourites**. Refresh, or let it refresh every 30 s. A join code box for private servers |
-| **Quick Join** | Pick how close (ping) and how busy (player count) you want it, and the launcher joins the best match |
-| **Host** | A form: server name, description, up to 5 tags of your own (no fixed list), max players up to 64, the save to host from and the world sync switches. Save it as a preset and load it next time. A preview shows how the server will look in the list |
-| **Lobby types** | **Public**: listed for everyone, optionally with a password (listed with a lock). **Private**: not listed, join code only. **Local / VPN**: not listed, and the code only works for players on the host's own network or a VPN they share |
+| **Top bar** | The pages, servers up and players online right now, and the launcher and mod versions |
+| **Servers** | The servers you've joined or starred, and any on your own network: name, tags, players (e.g. 7 / 16), ping, how long it has been up, mod version, all asked live. Pick one for its quick stats (ping, players and who they are, peak today, description, world sync, PvP) and press **Join**. Star it for **Favourites**; filter by space, version, password and ping; search; refresh, or let it refresh every 30 s. An update banner when a new release is out |
+| **Quick Join** | Pick how close (ping) and how busy (player count) you want it, and the launcher shows the best matches and joins the one you pick |
+| **Join** | Your name and console profile, the host's address, which save to start from, then **LAUNCH**. Also **No mods** (plain larp) and **Split screen**: two games side by side on one PC |
+| **Host** | A form: server name, description, up to 5 tags of your own, max players (16 for now), welcome message, lobby type, PvP, the save to host from and the world sync switches; saved as presets. A preview shows how it will look in the list, and Start runs the server on your PC |
+| **Saves** | The game's own save slots by name; back up, keep named ReVIvedMP slots, export a save as a `.zip`, start from someone else's |
+| **Sessions** | Every session you played: how long, who was there, ping, what went out of sync, errors |
+| **Settings** | Themes (Original, Slate, Daylight, Leonida dusk, Warming, or follow Windows), the larp folder, your name, and updates |
 | **Update** | New mod and launcher builds straight from this project's GitHub releases, each file checked against the release's SHA-256 sums. The last three versions of the mod and of the launcher are kept, and each can be rolled back on its own |
-| **Saves, Sessions** | As in 2.1 |
-| **Info** | Links (GitHub, releases, Discord), the team, the licences and the disclaimers |
-| **Top bar** | Servers up and players online right now, and the launcher and mod versions shown separately |
+| **Info** | Links (GitHub, releases, Discord), the team, playing over a VPN, the licences and the disclaimers |
+
+### Still to come (Phase 2)
+
+**Public** servers (listed for everyone, optionally with a password) need the list service; **private** servers
+(join code only) and short invite codes need the code service. Until then a server is joined by its address on a
+home network or a VPN you share, and the Host page shows that address to send.
 
 **How joining without a VPN will work.** The game server still runs on the host's PC. A small service run by the
 project hands out join codes and the server list, and never gives out a raw IP address. The launcher first

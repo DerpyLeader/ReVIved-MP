@@ -35,7 +35,9 @@ pub struct Listed {
 /// One round of queries: every target once, plus a broadcast on `port` to each local network, answers collected
 /// for `wait`. Runs on the caller's thread (the GUI runs it in a background thread).
 pub fn query_round(targets: &[(String, u16, Source)], broadcast_port: Option<u16>, wait: Duration) -> Vec<Listed> {
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+        return Vec::new();
+    };
     let _ = sock.set_broadcast(true);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(50)));
     let mut sent: BTreeMap<u32, (SocketAddr, Instant)> = BTreeMap::new();
@@ -64,8 +66,12 @@ pub fn query_round(targets: &[(String, u16, Source)], broadcast_port: Option<u16
     let end = Instant::now() + wait;
     let mut buf = [0u8; 2048];
     while Instant::now() < end {
-        let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
-        let Some((got, info)) = ServerInfo::parse(&buf[..n]) else { continue };
+        let Ok((n, from)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
+        let Some((got, info)) = ServerInfo::parse(&buf[..n]) else {
+            continue;
+        };
         let ms = |t: Instant| t.elapsed().as_millis().min(9999) as u32;
         if let Some((addr, t)) = sent.get(&got).copied() {
             if let Some(l) = out.iter_mut().find(|l| l.addr == addr) {
@@ -79,7 +85,16 @@ pub fn query_round(targets: &[(String, u16, Source)], broadcast_port: Option<u16
                     l.info = Some(info);
                 }
                 Some(_) => {}
-                None => out.push(Listed { addr: from, host: from.ip().to_string(), port: from.port(), source: Source::Network, info: Some(info), ping_ms: Some(ms(t)), ping_low: None, ping_high: None }),
+                None => out.push(Listed {
+                    addr: from,
+                    host: from.ip().to_string(),
+                    port: from.port(),
+                    source: Source::Network,
+                    info: Some(info),
+                    ping_ms: Some(ms(t)),
+                    ping_low: None,
+                    ping_high: None,
+                }),
             }
         }
     }
@@ -164,9 +179,8 @@ impl ServerList {
             }
             self.entries.push(l);
         }
-        self.entries.sort_by(|a, b| {
-            (a.info.is_none(), a.source, a.ping_ms.unwrap_or(u32::MAX)).cmp(&(b.info.is_none(), b.source, b.ping_ms.unwrap_or(u32::MAX)))
-        });
+        self.entries
+            .sort_by(|a, b| (a.info.is_none(), a.source, a.ping_ms.unwrap_or(u32::MAX)).cmp(&(b.info.is_none(), b.source, b.ping_ms.unwrap_or(u32::MAX))));
     }
 
     /// Servers answering, and players on them.

@@ -1,8 +1,16 @@
-# ReVIved 0.0.81 multi-player tests
+# ReVIved 0.0.82 multi-player tests
 
 Host = the player running the server (and the world host: joins first). Joiners = everyone else. Everybody starts
 from a free-roam save past the prologue (the host's Chapter 3 save works). Meet up first: F8 -> Players -> pick a
 player -> F11.
+
+## TL. Launcher 3.0 (new in 0.0.82, a few minutes before you play)
+1. Open `ReVIved-Launcher.exe`. The host starts the server from **Host**. Do the others see it under **Servers**
+   (with its name, players and ping) once they've joined it once, or right away when on the same home network?
+2. Pick it, look at Quick stats (who's on, ping), press **JOIN**. Did the game start and join?
+3. **Settings > Themes**: try a few. Anything hard to read?
+4. **Info > Check for updates** (or Settings > Updates > Check now): what does it say for Mod and Launcher?
+   Don't press Install unless a newer version is listed; if it is, press it and write down what happened.
 
 ## T0. Trainer and PvP (new in 0.0.79, do these first)
 1. F8 -> Self: switch **god mode** on, jump off something high. Switch it off again. Did it work both ways?
