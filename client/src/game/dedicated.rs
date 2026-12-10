@@ -675,6 +675,9 @@ struct World {
     veh_status0_car: Option<usize>,
     /// Per player, the car copy they last got out of (now in `parked`): their key 0 states apply to it.
     parked_of: BTreeMap<u8, usize>,
+    /// 0.0.85: a standing player's car copy: the smallest gap to its spot so far and since when (blocked = no
+    /// closer for 1.5 s).
+    car_stuck: BTreeMap<usize, (f32, Instant)>,
     veh_status_sent: BTreeMap<u16, ([u8; 6], Instant)>,
     veh_status_want: BTreeMap<(u8, u16), [u8; 6]>,
     veh_status_have: BTreeMap<usize, [u8; 6]>,
@@ -1206,7 +1209,29 @@ impl World {
                     let mut h = heading - engine::heading(car.ptr);
                     while h > std::f32::consts::PI { h -= std::f32::consts::TAU; }
                     while h < -std::f32::consts::PI { h += std::f32::consts::TAU; }
-                    if their_speed < 0.3 && err < 0.5 && h.abs() < 0.12 {
+                    // 0.0.85 (tester 2026-12-09: "even though my car is still on the host it did burnouts and wiggled
+                    // around on the clients screen"): c93-117 had the copy of a standing car 0.5-0.55 m off its spot
+                    // for 30 s (both games load the same save, so the other player's own car stood in the way),
+                    // just over the 0.5 m above, so it was pushed at 1 m/s into the obstacle every tick. A standing
+                    // car now rests within 1.5 m, and also further off once it hasn't got closer for 1.5 s.
+                    let standing = their_speed < 0.3 && h.abs() < 0.3;
+                    let blocked = standing && {
+                        let e = self.car_stuck.entry(car.ptr).or_insert((err, Instant::now()));
+                        if err < e.0 - 0.1 {
+                            *e = (err, Instant::now());
+                        }
+                        e.1.elapsed() >= Duration::from_millis(1500)
+                    };
+                    if !standing {
+                        self.car_stuck.remove(&car.ptr);
+                    }
+                    if self.car_stuck.len() > 64 {
+                        self.car_stuck.clear();
+                    }
+                    if (their_speed < 0.3 && err < 0.5 && h.abs() < 0.12) || (standing && (err < 1.5 || blocked)) {
+                        if blocked {
+                            CAR_BLOCKED_TICKS.fetch_add(1, Relaxed);
+                        }
                         car.last_heading = Some((heading, Instant::now()));
                         CAR_REST_TICKS.fetch_add(1, Relaxed);
                         self.car_err_max = err_max;
@@ -1214,11 +1239,17 @@ impl World {
                         return;
                     }
                 }
-                let vel = Vec3::new(
+                let mut vel = Vec3::new(
                     base[0] + (at.x - now.x) * 2.0,
                     base[1] + (at.y - now.y) * 2.0,
                     base[2] + (at.z - now.z).clamp(-2.0, 2.0),
                 );
+                // 0.0.85: their car stands: the copy creeps to its spot (at most 2 m/s), never a shove.
+                let their_speed = (base[0] * base[0] + base[1] * base[1] + base[2] * base[2]).sqrt();
+                let push = (vel.x * vel.x + vel.y * vel.y).sqrt();
+                if their_speed < 0.3 && push > 2.0 {
+                    vel = Vec3::new(vel.x * 2.0 / push, vel.y * 2.0 / push, vel.z);
+                }
                 engine::set_velocity(car.ptr, vel);
                 // Turning: a yaw rate (their turn rate + closing the heading gap) instead of
                 // setting the heading every tick, which jerks the car and can kill its speed.
@@ -5147,8 +5178,10 @@ pub fn report() -> String {
     let blips = w.blips.report();
     format!("dedicated: home={} calls={} ticks={} skip_thread={} skip_world={} skip_desired={} bodies={} created={} dressed={} drives={} removed={} tags={} shown={} alerts={} freed={} max_travel={:.2}m deaths={} respawns={} remote_models={} local_model={:#x} weapons_drawn={} weapons_unknown={} shots_sent={} shots_played={} shots_bullet={} aim_faced={} shots_fired_real={} remote_ammo={} car_err_max={:.2}m heading_snaps={} local_weapon={:#x} cars={} cars_made={} cars_adopted={} passenger_cars_dropped={} passengers_shared={} seated={} unseated={} seat_attempts={} exits={} exits_clean={} parked={} car_warps={} fallback={:?} near=[{}] [{}] own_outfits={} local_outfit={} death_state={:?} life={:#06x} time_kept={} time_blocked={} dead_ticks={} dead_secs={:.1} dead_scale_min={:.2} viewport={:?} deaths_announced={} last_death={:?} hits_sent={} hits_ignored={} hits_taken={} damage_taken={} ambient_reports={} ambient_reported={} ambient=[{}] suppress_ticks={} traffic_cleared={} walkers_cleared={} amb_cars={} amb_peds={} amb_drivers={} drivers=[{}] amb_peds_made={} amb_dressed={} amb_outfits_sent={} amb_outfits=[{}] amb_made={} amb_gone={} amb_warps={} amb_err_max={:.1}m {} {}",
         HOME.load(Relaxed), CALLS.load(Relaxed), TICKS.load(Relaxed), SKIP_THREAD.load(Relaxed), SKIP_WORLD.load(Relaxed), SKIP_DESIRED.load(Relaxed), w.actors.len(), w.created, dressed, w.drives, w.removed, w.tags, w.labels.len(), w.alerts_shown, w.retired, w.furthest, w.deaths, w.respawns, w.remote_models, super::LOCAL_MODEL.load(Relaxed), w.weapons_drawn, w.weapons_unknown, w.shots_sent, w.shots_played, w.shots_bullet, w.aim_faced, w.shots_fired_real, w.gunner_ammo, err_max, snaps, super::LOCAL_WEAPON.load(Relaxed) & 0x1_ffff_ffff, w.cars.len(), w.cars_made, w.cars_adopted, PASSENGER_CARS_DROPPED.load(Relaxed), PASSENGERS_SHARED.load(Relaxed), w.seated, w.unseated, w.seat_attempts, w.exits, w.exits_clean, w.parked.len(), w.car_warps, w.models.fallback_name, w.near_cars, w.car_probe, w.own_outfits, super::LOCAL_OUTFIT.lock().map_or(0, |o| o.len()), w.last_death_state, super::LOCAL_LIFE.load(Relaxed), w.time_kept, w.time_blocked, w.dead_ticks, w.dead_secs, w.dead_scale_min, w.extent, w.deaths_announced, w.last_death_msg, w.hits_sent, w.hits_ignored, w.hits_taken, w.damage_taken, w.ambient_reports, w.ambient_reported, w.ambient_seen, w.suppress_ticks, w.traffic_cleared, w.walkers_cleared, w.amb_cars.len(), w.amb_peds.len(), w.amb_drivers, w.amb_driver_note, w.amb_peds_made, w.amb_outfits_dressed, w.amb_outfit_sent.len(), w.amb_outfit_note, w.amb_made, w.amb_gone, w.amb_warps, amb_err, w.detail, WEAPON_NOTE.lock().map(|n| n.clone()).unwrap_or_default()) + &format!(
-            " key_reused={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
+            " key_reused={} car_rest_ticks={} car_blocked_ticks={} passenger_seat_moved={} passenger_no_seat={} passenger_last=[{}]",
             KEY_REUSED.load(Relaxed),
+            CAR_REST_TICKS.load(Relaxed),
+            CAR_BLOCKED_TICKS.load(Relaxed),
             PASSENGER_SEAT_MOVED.load(Relaxed),
             PASSENGER_NO_SEAT.load(Relaxed),
             PASSENGER_LAST.lock().map(|s| s.clone()).unwrap_or_default()
@@ -6273,6 +6306,8 @@ pub(super) static PED_UNSEATED: AtomicU64 = AtomicU64::new(0);
 /// Per copy (host key): warps, and the last one's error, height difference and the host ped's speed.
 pub(super) static PED_WARP_LOG: Mutex<BTreeMap<u16, (u32, f32, f32, f32)>> = Mutex::new(BTreeMap::new());
 pub(super) static CAR_REST_TICKS: AtomicU64 = AtomicU64::new(0);
+/// 0.0.85: ticks a standing car copy was left alone because it could not get closer to its spot.
+pub(super) static CAR_BLOCKED_TICKS: AtomicU64 = AtomicU64::new(0);
 pub(super) static JOLTS: AtomicU64 = AtomicU64::new(0);
 pub(super) static NPC_SCARED: AtomicU64 = AtomicU64::new(0);
 const N_TASK_FLEE_PED: u64 = 0x9202_8316_02BA_E8A5;

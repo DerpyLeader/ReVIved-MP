@@ -121,6 +121,8 @@ pub(super) struct Trainer {
     pub(super) teams: bool,
     pub(super) team: u8,
     pub(super) chat: Vec<String>,
+    /// When the civilian group was last looked for (at most once a second while none is known).
+    civ_tried: Option<Instant>,
     /// Bodies whose ragdoll is off: id -> body ptr.
     no_ragdoll: BTreeMap<u8, usize>,
     /// `bodyaim watch S`: until when, and frames (all, free-aiming, aimed at a body, shooting).
@@ -645,6 +647,10 @@ impl World {
         if let Some(g) = self.trainer.civ_group {
             return Some(g);
         }
+        if self.trainer.civ_tried.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return None;
+        }
+        self.trainer.civ_tried = Some(Instant::now());
         let n = self.native(N_GET_PED_RELATIONSHIP_GROUP_HASH)?;
         let group_of = |p: usize| unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(p))), 1).u32() };
         let local = engine::local_ped();
@@ -711,6 +717,11 @@ impl World {
             self.native(N_SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP),
         );
         let civ = if on { self.civ_group() } else { None };
+        // c93-117: a body opened before any street group was known stayed in its own group (friendly, gun lowered)
+        // and was never looked at again. Without a group it stays closed and is tried again.
+        if on && civ.is_none() {
+            return;
+        }
         // SAFETY: a live body ped (checked by the caller this tick); natives take its handle.
         unsafe {
             let h = Handle(engine::script_handle(ptr));

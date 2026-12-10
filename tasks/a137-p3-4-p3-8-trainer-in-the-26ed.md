@@ -18,3 +18,8 @@ Requested by agent-a (ROADMAP P3.4-P3.8; after B127 exists): a vMenu-style train
   (multipliers 0 / 1), never wanted on/off (max 0; was put back to 5, the game's was 6: fixed in 0.0.80);
   model change to a nearby person's 8c7162d7 and back to our own 3f959856; game 2 "trainer intocar" -> "in #1's
   car, seat 0". No exception on either game.
+- 2026-12-09 (Agent A): c93-116/117 with the tester playing game 2. **PvP works** where the body was moved to a street
+  group (game 2: bab1ea96, 12 hits / 148 damage on game 1); where the "civilian" group found was the bodies' own
+  (a448ef1c: friendly, relationship 2) the gun stayed lowered. 0.0.84: group never a body's own; 0.0.85: a body
+  opened before any group is known stays closed and is retried. **Ragdoll**: bodies have ragdoll off (0.0.84),
+  back on only for a death; tester 2026-12-09 20:02: "fixed! the ragdol problem".
