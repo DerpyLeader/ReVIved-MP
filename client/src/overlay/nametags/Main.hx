@@ -8,7 +8,7 @@ import flash.text.TextField;
 import flash.text.TextFieldAutoSize;
 import flash.text.TextFormat;
 
-@:font("DejaVuSans-Bold.ttf", " -~")
+@:font("DejaVuSans-Bold.ttf", " -~·‹›★☆×–…✓↑↓←→")
 class NameFont extends Font {}
 
 // A85: the tester's icon pack "ReVIved / Online play" (original art, 64 px PNGs). The `tint` art is
@@ -243,6 +243,164 @@ class SessionBar extends Sprite {
     }
 }
 
+
+/// A143: the F8 menu as the tester's design draws it ("ReVIvedMP in-game menu"): a header, the page title and row
+/// counter, up to 12 rows, the selected row's description, a toast line and key hints. Rust sends the visible page
+/// only (`root.menu2(head, rows)`); this draws it. Colours are the launcher's five themes.
+class MenuPanel extends Sprite {
+    // menu, edge, ink, silver, muted, faint, fill, sel, neon, good, warn, bad
+    static var THEMES:Array<Array<Int>> = [
+        [0x15161A, 0x3A3B43, 0xE4E5EA, 0xC3C5CE, 0x9C9EA8, 0x6B6D76, 0x4B2A7B, 0x2A2238, 0xB57BFF, 0x8FE3A8, 0xFF8040, 0xFF5C6C],
+        [0x2C3244, 0x4A5267, 0xF2F4F8, 0xCDD2DE, 0x9AA3B8, 0x767F94, 0x6B4FD0, 0x3A3366, 0xA78BFA, 0x86EFAC, 0xFCD34D, 0xFB7185],
+        [0xF7F6FA, 0xCEC8D9, 0x1C1A22, 0x4A4657, 0x6E6982, 0x9994A9, 0x6D4AD8, 0xEDE5FF, 0x7C5CE0, 0x15803D, 0xA16207, 0xC9303F],
+        [0x3D314D, 0x5E4F72, 0xFFF5F7, 0xE5D5E3, 0xB8A4BC, 0x907E9B, 0xE94E85, 0x5A3355, 0xFF7AA8, 0x7FE3B5, 0xFFC46B, 0xFF6B6B],
+        [0x29292C, 0x444448, 0xEFEAE6, 0xCCC4BE, 0x9A938E, 0x736F6E, 0xB23A33, 0x35201F, 0xD9574F, 0xA8D5A2, 0xF2CC8F, 0xE4443F],
+    ];
+    static inline var W = 420.0;
+    static inline var ROW = 38.0;
+    var font:String;
+
+    public function new(font:String) {
+        super();
+        this.font = font;
+    }
+
+    function text(s:String, size:Int, colour:Int, x:Float, y:Float, ?width:Float, ?align:String):TextField {
+        var f = new TextField();
+        f.embedFonts = true;
+        f.selectable = false;
+        var fmt = new TextFormat(font, size, colour);
+        if (align != null) fmt.align = align == "right" ? flash.text.TextFormatAlign.RIGHT : flash.text.TextFormatAlign.CENTER;
+        f.defaultTextFormat = fmt;
+        if (width != null) {
+            f.width = width;
+            f.wordWrap = true;
+            f.multiline = true;
+            f.autoSize = align == "right" ? TextFieldAutoSize.RIGHT : (align == "center" ? TextFieldAutoSize.CENTER : TextFieldAutoSize.LEFT);
+        } else {
+            f.autoSize = TextFieldAutoSize.LEFT;
+        }
+        f.text = s;
+        f.x = x;
+        f.y = y;
+        addChild(f);
+        return f;
+    }
+
+    function rect(g:flash.display.Graphics, colour:Int, alpha:Float, x:Float, y:Float, w:Float, h:Float, ?r:Float) {
+        g.beginFill(colour, alpha);
+        if (r != null && r > 0) g.drawRoundRect(x, y, w, h, r, r) else g.drawRect(x, y, w, h);
+        g.endFill();
+    }
+
+    /// head: theme, classic (0/1), side (0 left / 1 right), size (percent), title, counter, description, toast,
+    /// footer, search ("" = no search box; else "?" + the typed text). rows: one per line, tab-separated: kind
+    /// (S sub, T toggle, L list, R slider, A action, X locked, I info), label, value, flags (s selected, n NEW,
+    /// * favourite, 1 on), slider percent.
+    public function show(head:String, rows:String) {
+        while (numChildren > 0) removeChildAt(0);
+        graphics.clear();
+        var h = head.split("\t");
+        while (h.length < 10) h.push("");
+        var c = THEMES[Std.int(Math.max(0, Math.min(THEMES.length - 1, Std.parseInt(h[0]) == null ? 0 : Std.parseInt(h[0]))))];
+        var MENU = c[0], EDGE = c[1], INK = c[2], SILVER = c[3], MUTED = c[4], FAINT = c[5], FILL = c[6], NEON = c[8], GOOD = c[9], WARN = c[10];
+        var classic = h[1] == "1";
+        var g = graphics;
+        var y = 0.0;
+        // Header: the logo on the theme's fill colour.
+        rect(g, FILL, 1, 0, y, W, 92);
+        var logo = text("ReVIvedMP", 30, 0xFFFFFF, 0, y + 14, W, "center");
+        text("MULTIPLAYER MENU", 11, 0xFFFFFF, 0, y + 60, W, "center").alpha = 0.8;
+        logo.x = 0;
+        y += 92;
+        // Title bar.
+        rect(g, 0x000000, 0.86, 0, y, W, 32);
+        text(h[4], 13, NEON, 14, y + 8);
+        text(h[5], 12, SILVER, 0, y + 9, W - 14, "right");
+        y += 32;
+        if (h[9] != "") {
+            rect(g, MENU, 0.96, 0, y, W, 34);
+            rect(g, EDGE, 1, 10, y + 5, W - 20, 24, 6);
+            var q = h[9].substr(1);
+            text(q == "" ? "Search: type, Enter to keep, Esc to clear" : q + "_", 13, q == "" ? FAINT : INK, 20, y + 9);
+            y += 34;
+        }
+        for (line in rows.split("\n")) {
+            if (line == "") continue;
+            var r = line.split("\t");
+            while (r.length < 5) r.push("");
+            var kind = r[0], label = r[1], value = r[2], flags = r[3];
+            var on = flags.indexOf("s") >= 0;
+            var locked = kind == "X";
+            var ink = on ? (classic ? 0x111114 : 0xFFFFFF) : (locked ? FAINT : INK);
+            var quiet = on ? (classic ? 0x3A3A40 : 0xE6E6F0) : SILVER;
+            rect(g, on ? (classic ? 0xF2F2F2 : FILL) : MENU, on ? 1 : 0.93, 0, y, W, ROW);
+            if (on) rect(g, classic ? 0xF2F2F2 : NEON, 1, 0, y, 3, ROW);
+            var lx = 16.0;
+            if (flags.indexOf("*") >= 0) {
+                text("★", 13, on ? ink : WARN, lx, y + 10);
+                lx += 18;
+            }
+            var lab = text(label, 14, ink, lx, y + 10);
+            if (flags.indexOf("n") >= 0) {
+                var bx = lab.x + lab.width + 8;
+                rect(g, on ? 0xFFFFFF : NEON, on ? 0.25 : 0.22, bx, y + 11, 34, 16, 8);
+                text("NEW", 9, on ? ink : NEON, bx + 6, y + 13);
+            }
+            var right = W - 14;
+            switch (kind) {
+                case "S":
+                    text("›", 18, quiet, right - 8, y + 6);
+                    if (value != "") text(value, 12, quiet, 0, y + 11, right - 16, "right");
+                case "T":
+                    var isOn = flags.indexOf("1") >= 0;
+                    rect(g, isOn ? GOOD : FAINT, isOn ? 0.9 : 0.6, right - 36, y + 10, 36, 18, 18);
+                    rect(g, 0xFFFFFF, 1, isOn ? right - 17 : right - 34, y + 12, 14, 14, 14);
+                case "L":
+                    text("‹  " + value + "  ›", 13, quiet, 0, y + 10, right, "right");
+                case "R":
+                    var pct = Std.parseFloat(r[4]);
+                    if (Math.isNaN(pct)) pct = 0;
+                    var t = text(value, 12, quiet, 0, y + 11, right, "right");
+                    var bw = 96.0;
+                    var bx = right - 48 - bw;
+                    rect(g, on ? 0xFFFFFF : EDGE, on ? 0.35 : 1, bx, y + 17, bw, 5, 5);
+                    rect(g, on ? 0xFFFFFF : NEON, 1, bx, y + 17, bw * pct / 100, 5, 5);
+                case "X":
+                    text(value, 11, on ? quiet : FAINT, 0, y + 12, right, "right");
+                default:
+                    if (value != "") text(value, 12, quiet, 0, y + 11, right, "right");
+            }
+            y += ROW;
+        }
+        // The selected row's description, under an accent rule.
+        if (h[6] != "" || h[7] != "") {
+            y += 6;
+            var top = y;
+            var d = h[6] != "" ? text(h[6], 12, SILVER, 14, y + 10, W - 28) : null;
+            var dy = d == null ? y + 10 : d.y + d.height + 4;
+            var t = h[7] != "" ? text("✓ " + h[7], 12, GOOD, 14, dy, W - 28) : null;
+            var bottom = (t != null ? t.y + t.height : (d != null ? d.y + d.height : y + 10)) + 10;
+            g.beginFill(MENU, 0.95);
+            g.drawRect(0, top, W, bottom - top);
+            g.endFill();
+            rect(g, NEON, 1, 0, top, W, 2);
+            y = bottom;
+        }
+        if (h[8] != "") {
+            y += 6;
+            rect(g, 0x000000, 0.7, 0, y, W, 26, 6);
+            text(h[8], 10, MUTED, 0, y + 7, W, "center");
+            y += 26;
+        }
+        var stage = flash.Lib.current.stage;
+        var s = (stage.stageWidth >= 3000 ? 2.0 : 1.0) * (Std.parseFloat(h[3]) > 0 ? Std.parseFloat(h[3]) / 100 : 1.0);
+        scaleX = scaleY = s;
+        x = h[2] == "1" ? stage.stageWidth - (W + 40) * s : 40 * s;
+        this.y = 110 * s;
+    }
+}
+
 class Main {
     static var marks = new Map<Int, Mark>();
     static var font:String;
@@ -251,6 +409,7 @@ class Main {
     static var alertBg:Shape;
     static var alertIcon:Sprite;
     static var menu:TextField;
+    static var panel:MenuPanel;
     static var bar:SessionBar;
 
     static function main() {
@@ -260,6 +419,7 @@ class Main {
         root.playerTag = update;
         root.joinAlert = showAlert;
         root.debugMenu = showMenu;
+        root.menu2 = showPanel;
         root.sessionBar = showBar;
         menu = new TextField();
         menu.embedFonts = true;
@@ -273,6 +433,9 @@ class Main {
         menu.x = 52;
         menu.y = 315;
         flash.Lib.current.addChild(menu);
+        panel = new MenuPanel(font);
+        panel.visible = false;
+        flash.Lib.current.addChild(panel);
         alert = new Sprite();
         alertBg = new Shape();
         alert.addChild(alertBg);
@@ -294,6 +457,15 @@ class Main {
         menu.text = text;
         menu.visible = text != "";
         flash.Lib.current.setChildIndex(menu, flash.Lib.current.numChildren - 1);
+        return true;
+    }
+
+    /// A143: the new F8 menu; an empty head hides it.
+    static function showPanel(head:String, rows:String):Bool {
+        panel.visible = head != "";
+        if (head == "") return true;
+        panel.show(head, rows == null ? "" : rows);
+        flash.Lib.current.setChildIndex(panel, flash.Lib.current.numChildren - 1);
         return true;
     }
 
@@ -386,6 +558,7 @@ class Main {
         if (bar.visible) root.setChildIndex(bar, root.numChildren - 1);
         if (alert.visible) root.setChildIndex(alert, root.numChildren - 1);
         if (menu.visible) root.setChildIndex(menu, root.numChildren - 1);
+        if (panel.visible) root.setChildIndex(panel, root.numChildren - 1);
         return true;
     }
 }

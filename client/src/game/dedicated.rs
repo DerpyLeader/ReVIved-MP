@@ -654,6 +654,8 @@ struct World {
     /// A137: the trainer behind the F8 menu, and PvP on other players' bodies.
     trainer: trainer::Trainer,
     menu_text: String,
+    /// A143: what `root.menu2` shows now (head, rows).
+    panel_shown: (String, String),
     /// A85: remote players' blips on the minimap and pause map.
     blips: super::blips::Blips,
     /// A85: the session bar's last text (sent to the movie when it changes).
@@ -2459,6 +2461,7 @@ impl World {
                     .filter(|a| a.dressed)
                     .map(|a| unsafe { engine::position(a.ptr) }),
                 in_car: self.cars.get(&p.id).is_some_and(|c| c.live()),
+                host: peers.iter().map(|q| q.id).min() == Some(p.id) && u32::from(p.id) < LOCAL_ID.load(Relaxed),
             })
             .collect();
         let stats = format!(
@@ -2562,6 +2565,12 @@ impl World {
             && m.invoke("root.debugMenu", &[Arg::Str(&self.menu.text)]) == Some(true)
         {
             self.menu_text.clone_from(&self.menu.text);
+        }
+        // A143: the new menu panel, sent when it changes.
+        if (self.panel_shown.0 != self.menu.panel_head || self.panel_shown.1 != self.menu.panel_rows)
+            && m.invoke("root.menu2", &[Arg::Str(&self.menu.panel_head), Arg::Str(&self.menu.panel_rows)]) == Some(true)
+        {
+            self.panel_shown = (self.menu.panel_head.clone(), self.menu.panel_rows.clone());
         }
         // A85: the top session bar (players and ping), sent only when it changes.
         let bar = session_bar(peers);

@@ -1311,6 +1311,30 @@ impl World {
                     self.cmd.log.push(format!("track: label={} vel_drives={} {}", a.unwrap_or("-"), VEL_DRIVES.load(Relaxed), line.join(" ")));
                     "logged".into()
                 }
+                "menu" => {
+                    // A143: drive the new F8 menu from runner jobs: `menu open|close`, `menu key up|down|left|right|
+                    // enter|back|shiftenter|search` (one press each, taken on the next tick), `menu type TEXT`.
+                    match a {
+                        Some("open") => {
+                            self.menu.open = true;
+                            "open".into()
+                        }
+                        Some("close") => {
+                            self.menu.open = false;
+                            "closed".into()
+                        }
+                        Some("key") => match b {
+                            Some(k) if crate::game::menu::inject(k) => format!("key {k}"),
+                            _ => "keys: up down left right enter back shiftenter search".into(),
+                        },
+                        Some("type") => {
+                            let text: String = line.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+                            crate::game::menu::inject_text(&text);
+                            format!("typed {text:?}")
+                        }
+                        _ => "menu open|close|key K|type TEXT".into(),
+                    }
+                }
                 "trainer" => {
                     // A137: the F8 menu's trainer actions, for runner jobs. trainer god on|off, wanted on|off, heal,
                     // repair, waypoint, spawn HASH | spawn CATEGORY N, model HASH | model own | model near N,

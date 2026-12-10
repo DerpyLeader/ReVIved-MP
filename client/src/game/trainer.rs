@@ -17,6 +17,14 @@ use super::*;
 use crate::game::menu::{Action, View};
 use std::sync::atomic::AtomicU8;
 
+/// A143 (new F8 menu): SHVI names; signatures assumed from GTA V's and checked in a runner job before release.
+const N_GET_PED_MAX_ARMOUR_IN_SLOT: u64 = 0x9B2B_5774_6024_69A3;
+const N_SET_PED_ARMOUR_IN_SLOT: u64 = 0xC335_7AF4_A6E5_DEC9;
+const N_SET_PED_MOVE_RATE_OVERRIDE: u64 = 0x5AF5_C62E_F7A4_07F0;
+const N_RESET_PED_MOVE_RATE_OVERRIDE: u64 = 0xA61F_8F08_4BE6_748A;
+const N_RESET_PED_STAMINA: u64 = 0x38FC_39F2_C9AE_C500;
+const N_SET_NEW_WAYPOINT: u64 = 0x43D5_F41A_ED04_7FF0;
+
 /// Changes to these natives are A137's (VI NativeDB hashes).
 const N_SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
 const N_SET_ENTITY_CAN_BE_DAMAGED: u64 = 0x46F1_79E0_F2F9_2ADD;
@@ -127,6 +135,9 @@ pub(super) struct Trainer {
     no_ragdoll: BTreeMap<u8, usize>,
     /// `bodyaim watch S`: until when, and frames (all, free-aiming, aimed at a body, shooting).
     aim_watch: Option<(Instant, String, [u32; 4])>,
+    /// A143: run speed (1.0: the game's own) and stamina kept full.
+    run_speed: f32,
+    stamina: bool,
     /// The answer to the last action, for the menu and the log.
     pub(super) result: String,
     pub(super) log: Vec<String>,
@@ -328,6 +339,44 @@ impl World {
             }
             Action::Model(hash) => self.model_start(local, hash),
             Action::IntoCar(id) => self.into_car(local, id),
+            Action::Armor => {
+                // A143: SHVI names, signatures assumed (ped, slot) -> int and (ped, slot, amount); slot 0.
+                let (Some(n_max), Some(n_set)) = (self.native(N_GET_PED_MAX_ARMOUR_IN_SLOT), self.native(N_SET_PED_ARMOUR_IN_SLOT)) else {
+                    self.trainer.done("armor: the game has no armor command here".into());
+                    return;
+                };
+                // SAFETY: live local ped; script commands as named in the SHVI list.
+                let max = unsafe {
+                    let h = Handle(engine::script_handle(local));
+                    let max = cmd::invoke(n_max, Args::new().handle(h).i32(0), 1).i32();
+                    let max = if (1..=1000).contains(&max) { max } else { 100 };
+                    cmd::invoke(n_set, Args::new().handle(h).i32(0).i32(max), 0);
+                    max
+                };
+                self.trainer.done(format!("armor filled ({max})"));
+            }
+            Action::RunSpeed(v) => {
+                self.trainer.run_speed = v.clamp(1.0, 2.0);
+                if self.trainer.run_speed <= 1.0 {
+                    if let Some(n) = self.native(N_RESET_PED_MOVE_RATE_OVERRIDE) {
+                        // SAFETY: live local ped.
+                        unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))), 0) };
+                    }
+                }
+                self.trainer.done(format!("run speed {:.1}x", self.trainer.run_speed));
+            }
+            Action::Stamina(on) => {
+                self.trainer.stamina = on;
+                self.trainer.done(format!("infinite stamina {}", if on { "on" } else { "off" }));
+            }
+            Action::WaypointAt(x, y) => match self.native(N_SET_NEW_WAYPOINT) {
+                Some(n) => {
+                    // SAFETY: two floats, as GTA V's _SET_NEW_WAYPOINT.
+                    unsafe { cmd::invoke(n, Args::new().f32(x).f32(y), 0) };
+                    self.trainer.done("waypoint set".into());
+                }
+                None => self.trainer.done("the game has no waypoint command here".into()),
+            },
             Action::Chat(text) => {
                 if let Ok(mut q) = crate::game::CHAT_OUT.lock() {
                     if q.len() < 16 {
@@ -341,6 +390,21 @@ impl World {
 
     /// God mode and never wanted, re-applied every second (a death, a model change or a mission resets them).
     fn trainer_keep(&mut self, local: usize) {
+        // A143: run speed every frame (the game resets an override each frame), stamina every second below.
+        if self.trainer.run_speed > 1.0 {
+            if let Some(n) = self.native(N_SET_PED_MOVE_RATE_OVERRIDE) {
+                let v = self.trainer.run_speed;
+                // SAFETY: live local ped; (ped, float) as GTA V's.
+                unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))).f32(v), 0) };
+            }
+        }
+        let stamina = self.trainer.stamina && self.trainer.every_second.is_none_or(|s| s.elapsed() >= Duration::from_secs(1));
+        if stamina {
+            if let Some(n) = self.native(N_RESET_PED_STAMINA) {
+                // SAFETY: live local ped; (ped) as named in the SHVI list.
+                unsafe { cmd::invoke(n, Args::new().handle(Handle(engine::script_handle(local))), 0) };
+            }
+        }
         let t = &mut self.trainer;
         if t.every_second.is_some_and(|s| s.elapsed() < Duration::from_secs(1)) {
             return;
