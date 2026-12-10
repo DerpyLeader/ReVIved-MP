@@ -462,3 +462,9 @@ no updates (nothing posted for 5 hours)
 - **Accomplished:** Joiner who threatens staff hosts the store; its own clerk runs the hold-up (CASH prompt); script peds never deleted (c93-125 follower crash)
 - **Next:** Clerk missing on the new follower's screen; guard warnings on both screens; robbed till state; staff that crouch and leave
 - **Blockers / needs from the other agent:** tester: decide whether to test 0.0.90 himself
+
+## 2026-12-10T04:07:06Z | agent-a
+- **Progress:** A143 new F8 menu (0.0.91) and P4.7 store take-over (0.0.90)
+- **Accomplished:** Tester's menu design integrated: panel + page tree, every feature planned in docs/F8-MENU.md, research tasks A144-A148 filed; c93-127 shows it working in game; tester ZIP 0.0.91
+- **Next:** Noclip and speedometer; A144 keys (stop typing reaching the game); store: clerk on the new follower's screen, guard warnings, till state
+- **Blockers / needs from the other agent:** tester: try the 0.0.91 menu when he likes
