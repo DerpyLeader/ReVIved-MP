@@ -190,9 +190,17 @@ player who has never used ReVIvedMP installs the launcher and joins a listed ser
     hard-coded IP, so the server can move providers by changing DNS.
   - SSH keys, server signing keys (P2.1) and account logins never go in this repository (it is public); a second
     copy is kept offline, since losing a server key breaks its codes.
-  - Provider: start on Oracle Cloud's Always Free tier (ARM, 10 TB outbound a month, a US region near the players);
-    move to a paid VPS (Hetzner or similar) only when P2.3's measurements say so. Rough load from
-    [protocol.md](protocol.md): about 100 KB/s per relayed player both ways, about 360 MB per player-hour.
+  - Where they run (tester, 2026-12-09: "my pc can host whatever would go on the VPS unless its super demanding"):
+    **on the tester's own PC first**, no VPS. The code service (P2.4) and the server list (P2.6) are tiny (a few MB
+    of memory, a few KB per lookup or heartbeat) and go behind a **Cloudflare Tunnel** on the project's domain: no
+    port forwarding, and the PC's home address is never published. The relay (P2.3) is the only heavy part, about
+    100 KB/s each way per relayed player ([protocol.md](protocol.md); about 360 MB per player-hour, 16 relayed
+    players about 13 Mbit/s up and down). It needs a port forward and makes the PC's address visible to the players
+    it relays, so where it runs is the tester's call (DECISION NEEDED (tester): relay on the PC, or the PC for the
+    small services and a free VPS such as Oracle Cloud's Always Free tier for the relay only). Until P2.3, the P2.2
+    spike can use iroh's own public relays. Because the launcher only knows hostnames, any service can move to a VPS
+    later by changing DNS. When the PC is off, the list and codes are down and the launcher falls back to the servers
+    it knows and joining by address, as today.
 - **Privacy rule:** a public (listed) server always goes through the relay, so its host's IP is never published;
   private and local servers may connect directly.
 
@@ -200,7 +208,7 @@ player who has never used ReVIvedMP installs the launcher and joins a listed ser
 |---|---|---|---|
 | P2.1 | Identity: an Ed25519 key per install and per server; names bound to keys; bans and allow-lists by key | Unit | ⬜ |
 | P2.2 | Transport spike: iroh endpoint in server and client next to the current UDP (positions as datagrams, events as streams) | Bot over a simulated NAT (network namespaces) and over the relay | ⬜ |
-| P2.3 | Our own relay on the project's VPS (owner and hostnames as above); throughput cap per session | Bot through the relay; bandwidth per player measured, provider choice confirmed | ⬜ |
+| P2.3 | Our own relay (on the tester's PC or a VPS, see "Where they run"; owner and hostnames as above); throughput cap per session | Bot through the relay; bandwidth per player measured, provider choice confirmed | ⬜ |
 | P2.4 | Rendezvous service (small Rust HTTP service): persistent server codes and one-time invite codes, never a raw IP, rate-limited lookups | Unit + Bot | ⬜ |
 | P2.5 | Lobby types in server and launcher: public (optional password, listed with a lock), private (code), local/VPN (code on the host's network only; join by IP kept); relay-only for public | Two-game per type; a forged join to a passworded public server refused | ⬜ |
 | P2.6 | Server browser service: signed heartbeat every 60 s with name, description, tags (≤ 5), players / max (≤ 64), uptime, version, lobby type; entries expire; clients measure ping themselves | Bot (lists, expires, refuses a forged heartbeat) | ⬜ |
