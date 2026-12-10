@@ -1551,7 +1551,7 @@ impl App {
             14.5,
             MUTED(),
         ));
-        section(ui, "Larp folder", "The folder with series-s.cmd and bin\\larp.exe.");
+        section(ui, "Larp folder (or Vodka)", "Larp: the folder with series-s.cmd and bin\\larp.exe. Vodka: the folder with vodka.exe.");
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 let mut shown = self.s.larp_root.as_deref().map(path_text).unwrap_or_default();
@@ -1583,14 +1583,23 @@ impl App {
             ui.add_space(8.0);
             let c = &self.larp;
             let ok = |b| if b { GOOD() } else { BAD() };
-            let exe = if c.has_exe { format!("bin\\larp.exe  ({:.1} MB)", c.exe_size as f64 / 1_048_576.0) } else { "bin\\larp.exe missing".into() };
-            status_line(ui, ok(c.has_exe), &exe);
-            status_line(ui, ok(c.has_series_s), if c.has_series_s { "series-s.cmd" } else { "series-s.cmd missing" });
-            status_line(
-                ui,
-                if c.has_series_x { GOOD() } else { WARN() },
-                if c.has_series_x { "series-x.cmd" } else { "series-x.cmd missing (Series X won't start)" },
-            );
+            if c.runner == larp::Runner::Vodka {
+                let exe = if c.has_vodka { format!("vodka.exe  ({:.1} MB)", c.exe_size as f64 / 1_048_576.0) } else { "vodka.exe missing".into() };
+                status_line(ui, ok(c.has_vodka), &exe);
+                match c.vodka.as_ref() {
+                    Some(v) => status_line(ui, GOOD(), &format!("VODKA launcher settings: game {}, console {}", v.game_dir.display(), v.console)),
+                    None => status_line(ui, BAD(), "VODKA launcher settings missing (start vodka-launcher once)"),
+                }
+            } else {
+                let exe = if c.has_exe { format!("bin\\larp.exe  ({:.1} MB)", c.exe_size as f64 / 1_048_576.0) } else { "bin\\larp.exe missing".into() };
+                status_line(ui, ok(c.has_exe), &exe);
+                status_line(ui, ok(c.has_series_s), if c.has_series_s { "series-s.cmd" } else { "series-s.cmd missing" });
+                status_line(
+                    ui,
+                    if c.has_series_x { GOOD() } else { WARN() },
+                    if c.has_series_x { "series-x.cmd" } else { "series-x.cmd missing (Series X won't start)" },
+                );
+            }
         });
         section(
             ui,
