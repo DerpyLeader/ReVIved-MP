@@ -22,3 +22,10 @@ HANDOFF 2026-12-09 17:55 UTC (Agent A)
   3) push to ReVIved-MP main as a fast-forward, then mark A139 done.
 - How to check it: the ReVIved-MP README shows the ReVIvedMP banner and the "End goal" progress tables.
 - Don't touch: the social preview is uploaded by hand in GitHub settings (docs/branding/social.png).
+- 2026-12-09 (Agent A): **Launcher 3.0.0** to the mockups (artifact "ReVIved Launcher 3.0 mockups"): top bar, Servers
+  (banner, chips, table, quick stats), Quick Join, Join (old Play, breadcrumb), Host (two columns, preview, presets),
+  Settings (Themes + Preview, Game, You, Updates), Update (check, install, roll back), Info. Exact mockup colours in
+  theme.rs. Updater (update.rs) read the real ReVIved-MP release list and verified the real 0.0.82 zip's files
+  against SHA256SUMS.txt; build-zip.sh writes a notes draft with the "Launcher x.y.z" line the updater reads.
+  LEGAL.md §8 says what the status query and the update check contact. Build 0.0.82 (a47eee4).
+  Left: join codes / public list (P2.4, P2.6), first real install on a PC (TESTS.md TL.4).
