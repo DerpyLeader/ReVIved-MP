@@ -1378,6 +1378,9 @@ impl Menu {
                     ("Reading the game's vehicles...".into(), Vec::new())
                 };
                 let mut rows = vec![row("Category", Kind::List, cat_name, "Every vehicle the game has, read from the game itself. F: search them all.", Op::VehCat)];
+                if list.is_empty() && !q.is_empty() {
+                    rows.push(row("Nothing matches", Kind::Info, "", "Backspace clears the search.", Op::None));
+                }
                 for (h, label) in list {
                     let star = prefs.favs.contains(&h);
                     rows.push(Row { star, ..row(label, Kind::Act, "", "Spawns next to you and puts you in. Replaces the last one you spawned. Shift+Enter: favourite.", Op::Spawn(h)) });

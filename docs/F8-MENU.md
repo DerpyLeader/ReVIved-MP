@@ -6,6 +6,9 @@ panel for the loadout and the character, and the launcher's five themes plus Cla
 of 0.0.82** (the text block in `client/src/game/menu.rs` shown by `root.debugMenu`). Every feature on the canvas
 is planned below. Each row says how it is built and whether it can be built now or needs research first.
 
+**0.0.91 (c93-127-dry):** the panel draws in game (Original and Slate themes seen), pages open and go back, the
+run speed slider and armor work (armor filled to 100), search filters. Typing also reaches the game until A144.
+
 Status: ✅ built · 🔨 build now (known commands) · 🔬 research first (named below) · 🔒 needs P3.1 roles/server rules.
 
 ## How it is drawn and driven
