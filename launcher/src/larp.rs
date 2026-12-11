@@ -113,6 +113,17 @@ pub struct VodkaConfig {
     pub ds_haptics: bool,
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
+    /// Explicit VSync (`LARP_VSYNC=1`); vodka's default is off.
+    pub vsync: bool,
+    /// Allow tearing (`LARP_NO_TEARING=1` when it is off); vodka's default is on.
+    pub allow_tearing: bool,
+    /// Async compute (`LARP_ASYNC_COMPUTE=0` when it is off); vodka's default is on
+    /// even when `launcher-config.json` does not say the key.
+    pub async_compute: bool,
+    /// The experimental dynamic weather fix (`LARP_WEATHER_FIX=1`); off by default.
+    pub weather_fix: bool,
+    /// Memory card budget MB, as `--card-budget`.
+    pub card_budget: Option<u64>,
     /// The overlay theme line: `preset;colour=value;...`.
     pub theme_line: String,
 }
@@ -158,6 +169,11 @@ pub fn read_vodka_config_from(text: &str) -> Option<VodkaConfig> {
         dlss_int8: launch.get("dlssInt8").and_then(|x| x.as_str()).unwrap_or("off").to_string(),
         mip_bias: launch.get("mipBias").and_then(|x| x.as_f64()),
         dstorage_cache_gb: launch.get("dstorageCacheGb").and_then(|x| x.as_u64()),
+        vsync: launch.get("vsync").and_then(|x| x.as_bool()).unwrap_or(false),
+        allow_tearing: launch.get("allowTearing").and_then(|x| x.as_bool()).unwrap_or(true),
+        async_compute: launch.get("asyncCompute").and_then(|x| x.as_bool()).unwrap_or(true),
+        weather_fix: launch.get("weatherFix").and_then(|x| x.as_bool()).unwrap_or(false),
+        card_budget: launch.get("cardBudget").and_then(|x| x.as_u64()),
         ds_triggers: launch.get("dsTriggers").and_then(|x| x.as_bool()).unwrap_or(true),
         ds_haptics: launch.get("dsHaptics").and_then(|x| x.as_bool()).unwrap_or(true),
         ds_trigger_strength: launch.get("dsTriggerStrength").and_then(|x| x.as_str()).unwrap_or("strong").to_string(),
@@ -385,6 +401,14 @@ fn vod_direct_command(root: &Path, d: &Direct, v: &VodkaConfig) -> Result<Direct
         ("LARP_PROMPTS".into(), "auto".into()),
         ("LARP_TRAINER".into(), "1".into()),
     ];
+    let xess = [root.join("xess"), game.join("bin").join("xess")]
+        .into_iter()
+        .find(|d| d.join("libxess.dll").is_file() || d.join("libxess_fg.dll").is_file())
+        .unwrap_or_else(|| root.join("xess"));
+    env.push(("LARP_XESS_PATH".into(), s(xess)));
+    if let Some(mult) = saved_xess_fg(&v.data_dir) {
+        env.push(("LARP_XESS_FG".into(), mult));
+    }
     if root.join("streamline").join("sl.interposer.dll").is_file() {
         env.push(("LARP_STREAMLINE_DIR".into(), s(root.join("streamline"))));
         if v.use_mfg {
@@ -425,6 +449,18 @@ fn vod_direct_command(root: &Path, d: &Direct, v: &VodkaConfig) -> Result<Direct
     env.push(("LARP_LAZY_PIPELINES".into(), if v.lazy_pipelines { "1".into() } else { "0".into() }));
     env.push(("LARP_PERF_OVERLAY".into(), if v.perf_overlay { "1".into() } else { "0".into() }));
     env.push(("LARP_ULTRAWIDE".into(), if v.ultrawide { "1".into() } else { "0".into() }));
+    if !v.allow_tearing {
+        env.push(("LARP_NO_TEARING".into(), "1".into()));
+    }
+    if v.vsync {
+        env.push(("LARP_VSYNC".into(), "1".into()));
+    }
+    if !v.async_compute {
+        env.push(("LARP_ASYNC_COMPUTE".into(), "0".into()));
+    }
+    if v.weather_fix {
+        env.push(("LARP_WEATHER_FIX".into(), "1".into()));
+    }
     if !v.ds_triggers {
         env.push(("LARP_DS_TRIGGERS".into(), "0".into()));
     }
@@ -456,6 +492,9 @@ fn vod_direct_command(root: &Path, d: &Direct, v: &VodkaConfig) -> Result<Direct
     if let Some(b) = budget {
         args.extend(["--stream-budget".into(), b.to_string()]);
     }
+    if let Some(card) = v.card_budget {
+        args.extend(["--card-budget".into(), card.to_string()]);
+    }
     args.push("--".into());
     if v.skip_intro {
         args.push("-skipToIIS".into());
@@ -466,6 +505,34 @@ fn vod_direct_command(root: &Path, d: &Direct, v: &VodkaConfig) -> Result<Direct
         env,
         log: root.join("logs").join("play.log"),
     })
+}
+
+/// The XeSS frame-generation multiplier from the title's saved visual settings
+/// (`data\7952987A\settings.ini`), as vodka's launcher passes it on: `LARP_XESS_FG`
+/// only when frame generation itself comes from XeSS (`2`/`3`/`4`, not the fixings).
+fn saved_xess_fg(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join(crate::saves::TITLE_ID).join("settings.ini")).ok()?;
+    let generator = |wanted: &str| {
+        text.lines().any(|line| {
+            match line.split_once('=') {
+                Some((key, value)) => key.trim() == "frame_generator" && value.trim() == wanted,
+                None => false,
+            }
+        })
+    };
+    if !generator("xess") {
+        return None;
+    }
+    let generation = text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "frame_generation").then(|| value.trim().to_string())
+    })?;
+    match generation.as_str() {
+        "2x" => Some("2".into()),
+        "3x" => Some("3".into()),
+        "4x" => Some("4".into()),
+        _ => None,
+    }
 }
 
 pub fn direct_command(root: &Path, d: &Direct) -> Result<DirectCommand, String> {
@@ -671,11 +738,16 @@ pub(crate) mod tests {
                 "resolution": "1920x1080",
                 "skipIntro": true,
                 "streamBudget": 6236,
+                "cardBudget": 2048,
                 "rt": "hardware",
                 "subrenderWorkers": 8,
                 "useMfgUnlocker": true,
                 "dlssPreset": "default",
-                "dlssInt8": "off"
+                "dlssInt8": "off",
+                "allowTearing": false,
+                "vsync": true,
+                "asyncCompute": false,
+                "weatherFix": true
             },
             "theme": { "preset": "obsidian", "colors": { "accent": "#cccccc" } }
         })
@@ -716,11 +788,16 @@ pub(crate) mod tests {
                 "resolution": "1920x1080",
                 "skipIntro": true,
                 "streamBudget": 6236,
+                "cardBudget": 2048,
                 "rt": "hardware",
                 "subrenderWorkers": 8,
                 "useMfgUnlocker": true,
                 "dlssPreset": "default",
-                "dlssInt8": "off"
+                "dlssInt8": "off",
+                "allowTearing": false,
+                "vsync": true,
+                "asyncCompute": false,
+                "weatherFix": true
             },
             "theme": { "preset": "obsidian", "colors": { "accent": "#cccccc" } }
         })
@@ -739,6 +816,21 @@ pub(crate) mod tests {
         assert_eq!(v.stream_budget, Some(6236));
         assert!(v.skip_intro && v.use_mfg);
         assert_eq!(v.theme_line, "obsidian;accent=#cccccc");
+        assert!(v.vsync && v.weather_fix, "the VSync and weather-fix toggles pass through");
+        assert!(!v.allow_tearing && !v.async_compute, "tearing and async compute off carry over");
+        assert_eq!(v.card_budget, Some(2048));
+    }
+
+    #[test]
+    fn missing_visual_keys_fall_back_to_vodkas_own_defaults() {
+        // An older launcher-config.json without the new keys: what vodka's launcher itself
+        // defaults to is what the ReVIved launch has to assume.
+        let minimal = r#"{"paths": {"gameDir": "T:\\game", "dataDir": "D:\\data", "cacheDir": "D:\\cache"},
+            "launch": {"console": "series-s", "resolution": "default"}}"#;
+        let v = read_vodka_config_from(minimal).unwrap();
+        assert!(!v.vsync && !v.weather_fix);
+        assert!(v.allow_tearing && v.async_compute, "tearing and async compute default to on");
+        assert_eq!(v.card_budget, None);
     }
 
     #[test]
@@ -749,6 +841,27 @@ pub(crate) mod tests {
         assert!(c.is_larp() && c.runner == Runner::Vodka && c.has_vodka);
         assert_eq!(c.game_dir.as_deref(), Some(t.path().join("game").join("GTA 6").as_path()));
         assert!(c.game_ok);
+    }
+
+    #[test]
+    fn xess_frame_generation_rides_from_the_titles_saved_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join(crate::saves::TITLE_ID);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join("settings.ini"),
+            "\r\n\r\n[picture]\r\nframe_generation = 4x\r\nframe_generator = xess\r\nframe_rate = 60\r\n",
+        )
+        .unwrap();
+        assert_eq!(saved_xess_fg(t.path()).as_deref(), Some("4"));
+        std::fs::write(
+            data.join("settings.ini"),
+            "[picture]\nframe_generation = 3x\nframe_generator = dlss\n",
+        )
+        .unwrap();
+        assert_eq!(saved_xess_fg(t.path()), None, "dlss frame generation needs no LARP_XESS_FG");
+        std::fs::write(data.join("settings.ini"), "[picture]\nframe_generator = xess\n").unwrap();
+        assert_eq!(saved_xess_fg(t.path()), None, "xess without a multiplier switches nothing");
     }
 
     #[test]
@@ -769,7 +882,7 @@ pub(crate) mod tests {
         assert!(c.exe.ends_with(VODKA_EXE) && c.log.ends_with("play.log"));
         assert_eq!(c.args[0], "run");
         assert!(c.args[1].ends_with(GAME_EXE) && c.args[1].contains("GTA 6"));
-        assert_eq!(&c.args[2..], ["--execute", "--console", "series-x", "--stream-budget", "6236", "--", "-skipToIIS"]);
+        assert_eq!(&c.args[2..], ["--execute", "--console", "series-x", "--stream-budget", "6236", "--card-budget", "2048", "--", "-skipToIIS"]);
         let get = |k: &str| c.env.iter().find(|(e, _)| e == k).map(|(_, v)| v.clone());
         assert_eq!(get("LARP_GAME_DIR").unwrap().ends_with("GTA 6"), true);
         assert_eq!(get("LARP_DATA_DIR").unwrap().ends_with("app.skuza.vodka\\data"), true);
@@ -778,6 +891,11 @@ pub(crate) mod tests {
         assert_eq!(get("LARP_SUBRENDER_WORKERS").as_deref(), Some("8"));
         assert_eq!(get("LARP_MFG_UNLOCKER").unwrap().contains("MFGUnlocker"), true);
         assert_eq!(get("LARP_OVERLAY_THEME").as_deref(), Some("obsidian;accent=#cccccc"));
+        assert_eq!(get("LARP_VSYNC").as_deref(), Some("1"), "an explicit VSync rides over");
+        assert_eq!(get("LARP_NO_TEARING").as_deref(), Some("1"), "tearing off is said as LARP_NO_TEARING");
+        assert_eq!(get("LARP_ASYNC_COMPUTE").as_deref(), Some("0"));
+        assert_eq!(get("LARP_WEATHER_FIX").as_deref(), Some("1"));
+        assert!(c.env.iter().any(|(k, _)| k == "LARP_XESS_PATH"), "the XeSS folder is named");
         assert_eq!(get("REVIVED_SERVER").as_deref(), Some("26.0.0.7:7777"), "REVIVED_* settings ride through");
         assert_eq!(get("LARP_TRAINER").as_deref(), Some("1"));
         assert!(!c.env.iter().any(|(k, _)| k == "LARP_ULTRAWIDE") || get("LARP_ULTRAWIDE").as_deref() == Some("0"));
