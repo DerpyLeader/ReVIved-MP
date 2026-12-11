@@ -243,7 +243,7 @@ pub fn install_latest(root: &Path, existing_data: Option<&Path>) -> Result<(Stri
     let (vise_tag, vise_extract) = download_latest(VISE_REPO, vise_zip_name_for, &dl)?;
     let (radio_tag, radio_extract) = download_latest(RADIO_REPO, radio_zip_name_for, &dl)?;
     let home = launcher_home().ok_or("cannot find the launcher's own folder")?;
-    let notes = install(root, &vise_extract, &radio_extract, existing_data, &home)?;
+    let notes = install(root, &vise_extract, &radio_extract, existing_data, &home, persona_dirs(root, &home))?;
     Ok((format!("VISE {vise_tag} + radio {radio_tag}"), notes))
 }
 
@@ -293,7 +293,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 /// fresh defaults. The VISE menu and the other bundled plugins are never installed; if they are
 /// already in `plugins`, they are moved to `plugins-off` so only the radio shows in game.
 /// Returns one line per action, for the launcher's log pane.
-pub fn install(root: &Path, vise_extract: &Path, radio_extract: &Path, existing_data: Option<&Path>, home: &Path) -> Result<Vec<String>, String> {
+pub fn install(root: &Path, vise_extract: &Path, radio_extract: &Path, existing_data: Option<&Path>, home: &Path, persona_dirs: Vec<PathBuf>) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     let bundle = find_bundle_root(vise_extract)?;
     let radio = find_radio_root(radio_extract)?;
@@ -361,7 +361,115 @@ pub fn install(root: &Path, vise_extract: &Path, radio_extract: &Path, existing_
     } else {
         notes.push("Update: your plugins folder was left as you arranged it".into());
     }
+
+    // The player's own touch, when their previous setup still exists somewhere (their logo, their
+    // song indexes, their YouTube links, their tools): imported where the fresh install has a gap,
+    // and the station is called on the radio wheel what their old install called it.
+    let radio_data = radiodata(&plugins);
+    import_persona(&plugins, &radio_data, &persona_dirs, &mut notes);
     Ok(notes)
+}
+
+/// The plugins data folder of the radio.
+fn radiodata(plugins: &Path) -> PathBuf {
+    plugins.join(RADIO_PLUGIN_DIR)
+}
+
+/// Where a player's own previous radio data may sit, first match wins: the launcher's own folder
+/// (`<home>\<runner's folder name>-mods`), then `<Desktop>\<same name>` (the spot most players
+/// keep their old data), then `<Desktop>\plugins` (what the earliest launcher versions used).
+/// The launcher's own folder is the live install itself (through the junction), a no-op; the
+/// others are old homes whose files can fill the fresh install's gaps.
+pub fn persona_dirs(root: &Path, home: &Path) -> Vec<PathBuf> {
+    let name = plugins_target_name(root);
+    let mut dirs = vec![home.join(&name)];
+    if let Some(user) = std::env::var_os("USERPROFILE") {
+        let desktop = PathBuf::from(user).join("Desktop");
+        dirs.push(desktop.join(&name));
+        dirs.push(desktop.join("plugins"));
+    }
+    dirs.retain(|d| d.join(RADIO_PLUGIN_DIR).is_dir());
+    dirs
+}
+
+/// Imports the player's persona from their previous radio data, the first folder of
+/// `candidates` (beyond the live install itself) that carries a radio data folder.
+/// Missing files only, except youtube.txt where their links beat the plain default, and the
+/// wheel name, which the old install's `station_name` decides.
+fn import_persona(plugins: &Path, radio_data: &Path, candidates: &[PathBuf], notes: &mut Vec<String>) {
+    // The live folder counts as itself: a candidate that is a junction view of the same folder
+    // (canonical path equal) is skipped, or the install would "import" from itself.
+    let live = std::fs::canonicalize(plugins).ok();
+    let master = candidates.iter().find(|c| {
+        let same = match (&live, std::fs::canonicalize(c).ok()) {
+            (Some(a), Some(b)) => a == &b,
+            _ => false,
+        };
+        !same && c.join(RADIO_PLUGIN_DIR).is_dir()
+    });
+    let Some(master) = master else { return };
+    let master_data = master.join(RADIO_PLUGIN_DIR);
+    let mut brought = Vec::new();
+    for f in ["logo.png", "custom-index.lsix", "dj-index.lsix", "loudness.txt"] {
+        let src = master_data.join(f);
+        if src.is_file() && !radio_data.join(f).exists() {
+            std::fs::copy(&src, radio_data.join(f)).map_err(|e| e.to_string()).ok();
+            brought.push(f.to_string());
+        }
+    }
+    for d in ["tools", "music"] {
+        let src = master_data.join(d);
+        if src.is_dir() {
+            let _ = copy_tree_missing_only(&src, &radio_data.join(d));
+        }
+    }
+    if !brought.is_empty() {
+        notes.push(format!("From your previous setup: {} brought back", brought.join(", ")));
+    }
+    let yt = master_data.join("youtube.txt");
+    if yt.is_file() && has_real_lines(&yt) {
+        std::fs::copy(&yt, radio_data.join("youtube.txt")).map_err(|e| e.to_string()).ok();
+        notes.push("Your YouTube links came back (youtube.txt)".into());
+    }
+    if let Some(v) = ini_value(&master_data.join("radio.ini"), "station_name") {
+        if ini_value(&radio_data.join("radio.ini"), "station_name").as_deref() != Some(v.as_str()) {
+            if patch_ini_key(&radio_data.join("radio.ini"), "station_name", &v).is_ok() {
+                notes.push(format!("The radio is called {v} on the wheel again (as in your previous setup)"));
+            }
+        }
+    }
+}
+
+/// Whether a text file has any real line (not blank, not a comment).
+fn has_real_lines(p: &Path) -> bool {
+    std::fs::read_to_string(p).map(|t| t.lines().any(|l| {
+        let l = l.trim();
+        !l.is_empty() && !l.starts_with('#') && !l.starts_with(';')
+    })).unwrap_or(false)
+}
+
+/// The value of `key = value` in an ini file, ignoring commented-out lines.
+fn ini_value(p: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(p).ok()?;
+    let prefix = format!("{key}=");
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        if l.starts_with(&prefix) {
+            Some(l[prefix.len()..].trim().trim_matches('"').to_string())
+        } else {
+            None
+        }
+    })
+}
+
+/// Replaces `key = value` in an ini file with a new value, keeping the file otherwise as it is.
+fn patch_ini_key(p: &Path, key: &str, value: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+    let prefix = format!("{key}=");
+    let line = text.lines().find(|l| l.trim().starts_with(&prefix)).ok_or("no such key")?;
+    let replacement = line.replacen(&line[prefix.len()..].trim(), value, 1);
+    let out = text.replacen(line, &replacement, 1);
+    std::fs::write(p, out).map_err(|e| e.to_string())
 }
 
 /// The bundle folder inside a VISE release zip extract (`VISE-Runner-Bundle-*/`), or the extract root itself.
@@ -443,7 +551,7 @@ mod tests {
         let root = t.path().join("Vodka");
         std::fs::create_dir_all(&root).unwrap();
         let home = t.path().join("ReVIved");
-        let notes = install(&root, &vise_extract, &radio_extract, Some(&user), &home).unwrap();
+        let notes = install(&root, &vise_extract, &radio_extract, Some(&user), &home, vec![]).unwrap();
         assert!(notes.iter().any(|n| n.contains("VISE core")));
         assert!(notes.iter().any(|n| n.contains("Custom Radio")));
 
@@ -487,7 +595,7 @@ mod tests {
         std::fs::write(plugins.join("vise-menu.asi"), b"menu").unwrap();
 
         let home = t.path().join("ReVIved");
-        install(&root, &vise, &radio, None, &home).unwrap();
+        install(&root, &vise, &radio, None, &home, vec![]).unwrap();
         assert!(!plugins.join("vise-menu.asi").exists());
         assert!(root.join("plugins-off").join("vise-menu.asi").is_file());
         assert_eq!(check(&root).menu_present, false);
@@ -513,7 +621,7 @@ mod tests {
         let home = t.path().join("ReVIved");
         std::fs::create_dir_all(&root).unwrap();
 
-        install(&root, &vise, &radio, None, &home).unwrap();
+        install(&root, &vise, &radio, None, &home, vec![]).unwrap();
 
         let target = home.join("Vodka-mods");
         assert!(target.join(RADIO_PLUGIN_DIR).join("radio.ini").is_file());
@@ -545,7 +653,7 @@ mod tests {
         std::fs::write(old.join("radio.ini"), "station_name=Mine").unwrap();
         let home = t.path().join("ReVIved");
 
-        let notes = install(&root, &vise, &radio, None, &home).unwrap();
+        let notes = install(&root, &vise, &radio, None, &home, vec![]).unwrap();
         let target = home.join("Vodka-mods");
         assert!(notes.iter().any(|n| n.contains("moved into")));
         assert_eq!(std::fs::canonicalize(&plugins).unwrap(), std::fs::canonicalize(&target).unwrap());
@@ -577,10 +685,51 @@ mod tests {
         std::fs::write(had.join(RADIO_PLUGIN_DIR).join("radio.ini"), "station_name=Mine").unwrap();
         std::fs::write(had.join("vise-menu.asi"), b"menu-in-use").unwrap();
 
-        install(&root, &vise, &radio, None, &home).unwrap();
+        install(&root, &vise, &radio, None, &home, vec![]).unwrap();
 
         assert!(root.join("plugins").join("vise-menu.asi").is_file());
         assert!(!root.join("plugins-off").exists());
         assert_eq!(std::fs::read_to_string(root.join("plugins").join(RADIO_PLUGIN_DIR).join("radio.ini")).unwrap(), "station_name=Mine");
+    }
+
+    /// A previous personal setup (logo, station name, YouTube links, tools) flows back into a
+    /// fresh install: missing files only, the links beat the plain default, and the wheel shows
+    /// the old name.
+    #[cfg(windows)]
+    #[test]
+    fn the_previous_persona_flows_back() {
+        let t = tempfile::tempdir().unwrap();
+        let vise = t.path().join("vise-ex");
+        std::fs::create_dir_all(&vise).unwrap();
+        std::fs::write(vise.join("vise_core.dll"), b"core").unwrap();
+        std::fs::write(vise.join("xinput1_4.dll"), b"proxy").unwrap();
+        std::fs::write(vise.join("vise.ini"), "[vise]\n").unwrap();
+        std::fs::write(vise.join("vise-bundle.json"), b"{}").unwrap();
+        let radio = t.path().join("radio-ex").join("GTA6-Custom-Radio");
+        std::fs::create_dir_all(radio.join("plugins/gta6-custom-radio")).unwrap();
+        std::fs::write(radio.join("plugins/gta6-custom-radio.asi"), b"plugin").unwrap();
+        std::fs::write(radio.join("plugins/gta6-custom-radio/radio.ini"), "station_name=Custom\nspotify=1\n").unwrap();
+        // The player's old setup, where their logo and their name live.
+        let master = t.path().join("old").join("Vodka-mods").join(RADIO_PLUGIN_DIR);
+        std::fs::create_dir_all(&master).unwrap();
+        std::fs::write(master.join("logo.png"), b"logo bytes").unwrap();
+        std::fs::write(master.join("radio.ini"), "station_name=Spotify\nspotify=1\n").unwrap();
+        std::fs::write(master.join("youtube.txt"), "# links\nhttps://music.youtube.com/playlist?list=abc\n").unwrap();
+        std::fs::create_dir_all(master.join("tools")).unwrap();
+        std::fs::write(master.join("tools").join("yt-dlp.exe"), b"tool").unwrap();
+
+        let root = t.path().join("Vodka");
+        let home = t.path().join("ReVIved");
+        std::fs::create_dir_all(&root).unwrap();
+        let personas = vec![home.join("Vodka-mods"), t.path().join("old").join("Vodka-mods")];
+
+        install(&root, &vise, &radio, None, &home, personas).unwrap();
+
+        let target = home.join("Vodka-mods").join(RADIO_PLUGIN_DIR);
+        assert_eq!(std::fs::read(target.join("logo.png")).unwrap(), b"logo bytes");
+        assert!(std::fs::read_to_string(target.join("radio.ini")).unwrap().contains("station_name=Spotify"));
+        assert!(!std::fs::read_to_string(target.join("radio.ini")).unwrap().contains("station_name=Custom"));
+        assert!(std::fs::read_to_string(target.join("youtube.txt")).unwrap().contains("music.youtube.com"));
+        assert!(target.join("tools").join("yt-dlp.exe").is_file());
     }
 }
