@@ -1000,7 +1000,7 @@ impl App {
             };
             let mut hs = self.s.hosting.clone();
             hs.bind = "127.0.0.1".into();
-            match host::Server::start(&exe, &hs) {
+            match host::Server::start(&exe, &hs, &req.name) {
                 Ok(srv) => {
                     self.server_lines.clear();
                     self.server = Some(srv);
