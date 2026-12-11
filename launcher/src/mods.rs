@@ -14,9 +14,8 @@ pub const RADIO_REPO: &str = "kunaiss/GTA-6-Custom-Radio-Station";
 pub const VISE_REPO: &str = "letilav0/VISE";
 pub const RADIO_PLUGIN_DIR: &str = "gta6-custom-radio";
 /// Plugins the VISE bundle carries that this install deliberately leaves out.
+/// The VISE bundle's own plugins this install deliberately leaves out.
 const VISE_PLUGINS_SKIPPED: [&str; 5] = ["hello.asi", "vise-luau.asi", "vise-menu.asi", "vise-mnk.asi", "vise-vfs.asi"];
-/// The radio's own files that the player personalizes; a fresh install never overwrites these.
-const RADIO_USER_FILES: [&str; 4] = ["radio.ini", "music", "custom-index.lsix", "dj-index.lsix"];
 
 /// What the mods folder looks like now.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -95,7 +94,9 @@ pub fn download_latest(repo: &str, zip_for: impl Fn(&str) -> String, dest_dir: &
     let (zip_name, url) = asset(&assets, &zip_for(&tag))?;
     let zip = dest_dir.join(&zip_name);
     curl(url, Some(&zip))?;
-    let extract = dest_dir.join("extracted");
+    // One extract folder per zip: the two downloads in one install must not clobber each other.
+    let stem = zip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "extracted".into());
+    let extract = dest_dir.join("extracted").join(stem);
     if extract.exists() {
         std::fs::remove_dir_all(&extract).map_err(|e| e.to_string())?;
     }
@@ -219,7 +220,7 @@ fn ensure_plugins_impl(plugins: &Path, target: &Path) -> Result<(PathBuf, Vec<St
         // A real folder. Migrate it in only if the target is brand new (a plain move, no loss).
         if !target.exists() {
             std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
-            move_all(plugins, target)?;
+            move_all(plugins, target).map_err(|e| format!("moving your existing plugins folder into {}: {e} — if the game is running, close it and try again", target.display()))?;
             // remove_dir only removes an empty dir or the reparse point, never contents.
             std::fs::remove_dir(plugins).map_err(|e| e.to_string())?;
             make_junction(plugins, target)?;
@@ -298,6 +299,9 @@ pub fn install(root: &Path, vise_extract: &Path, radio_extract: &Path, existing_
     let radio = find_radio_root(radio_extract)?;
     let (plugins, mut layout) = ensure_plugins(root, home)?;
     notes.append(&mut layout);
+    // A fresh install (no radio yet) may sweep the bundled extras off; an update leaves the
+    // player's plugins folder exactly as they arranged it, menu included.
+    let fresh = !plugins.join("gta6-custom-radio.asi").is_file();
 
     // VISE core: the two dlls, the bundle manifest, the ini and the natives profiles.
     for f in ["vise_core.dll", "xinput1_4.dll", "vise.ini", "vise-bundle.json"] {
@@ -341,16 +345,21 @@ pub fn install(root: &Path, vise_extract: &Path, radio_extract: &Path, existing_
         }
     }
 
-    // The menu and the other bundled VISE plugins never load here: move any that are present.
-    let off = root.join("plugins-off");
-    for name in VISE_PLUGINS_SKIPPED {
-        let p = plugins.join(name);
-        if p.is_file() {
-            std::fs::create_dir_all(&off).map_err(|e| e.to_string())?;
-            let dest = if off.join(name).exists() { off.join(format!("{}-{}", stamp(), name)) } else { off.join(name) };
-            std::fs::rename(&p, &dest).map_err(|e| e.to_string())?;
-            notes.push(format!("Moved {name} to plugins-off (menu and extras stay off)"));
+    // On a fresh install the bundled VISE menu and the other extras never load: move any that
+    // are present. An update of an existing install touches nothing that was already there.
+    if fresh {
+        let off = root.join("plugins-off");
+        for name in VISE_PLUGINS_SKIPPED {
+            let p = plugins.join(name);
+            if p.is_file() {
+                std::fs::create_dir_all(&off).map_err(|e| e.to_string())?;
+                let dest = if off.join(name).exists() { off.join(format!("{}-{}", stamp(), name)) } else { off.join(name) };
+                std::fs::rename(&p, &dest).map_err(|e| e.to_string())?;
+                notes.push(format!("Moved {name} to plugins-off (menu and extras stay off)"));
+            }
         }
+    } else {
+        notes.push("Update: your plugins folder was left as you arranged it".into());
     }
     Ok(notes)
 }
@@ -541,5 +550,37 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("moved into")));
         assert_eq!(std::fs::canonicalize(&plugins).unwrap(), std::fs::canonicalize(&target).unwrap());
         assert_eq!(std::fs::read_to_string(target.join(RADIO_PLUGIN_DIR).join("radio.ini")).unwrap(), "station_name=Mine");
+    }
+
+    /// Updating over an existing install keeps the player's arrangement: the menu they already
+    /// run stays put; only the core and the radio's own plugin files are refreshed.
+    #[cfg(windows)]
+    #[test]
+    fn an_update_leaves_the_player_menu_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let vise = t.path().join("vise-ex");
+        std::fs::create_dir_all(&vise).unwrap();
+        std::fs::write(vise.join("vise_core.dll"), b"core").unwrap();
+        std::fs::write(vise.join("xinput1_4.dll"), b"proxy").unwrap();
+        std::fs::write(vise.join("vise.ini"), "[vise]\n").unwrap();
+        std::fs::write(vise.join("vise-bundle.json"), b"{}").unwrap();
+        let radio = t.path().join("radio-ex").join("GTA6-Custom-Radio");
+        std::fs::create_dir_all(radio.join("plugins/gta6-custom-radio")).unwrap();
+        std::fs::write(radio.join("plugins/gta6-custom-radio.asi"), b"new-plugin").unwrap();
+        std::fs::write(radio.join("plugins/gta6-custom-radio/radio.ini"), "station_name=Fresh").unwrap();
+        let root = t.path().join("Vodka");
+        let home = t.path().join("ReVIved");
+        std::fs::create_dir_all(root.join("plugins")).unwrap();
+        let had = root.join("plugins");
+        std::fs::write(had.join("gta6-custom-radio.asi"), b"old").unwrap();
+        std::fs::create_dir_all(had.join(RADIO_PLUGIN_DIR)).unwrap();
+        std::fs::write(had.join(RADIO_PLUGIN_DIR).join("radio.ini"), "station_name=Mine").unwrap();
+        std::fs::write(had.join("vise-menu.asi"), b"menu-in-use").unwrap();
+
+        install(&root, &vise, &radio, None, &home).unwrap();
+
+        assert!(root.join("plugins").join("vise-menu.asi").is_file());
+        assert!(!root.join("plugins-off").exists());
+        assert_eq!(std::fs::read_to_string(root.join("plugins").join(RADIO_PLUGIN_DIR).join("radio.ini")).unwrap(), "station_name=Mine");
     }
 }

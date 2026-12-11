@@ -1676,31 +1676,20 @@ impl App {
                 status_line(ui, WARN(), "vise-menu.asi is installed — the VISE menu would show in game (installing moves it to plugins-off)");
             }
             let busy = self.mod_job.is_some();
-            let label = if busy { "Downloading and installing…" } else if installed { "Update the radio and VISE" } else { "Install the radio (VISE core included)" };
+            let label = if busy { "Downloading…" } else { "Download repo" };
             if ui.add_enabled(!busy, egui::Button::new(text(label, 14.5, INK()))).clicked() {
                 if let Some(root) = self.s.larp_root.clone() {
                     if larp::is_running() {
                         self.mods_notes.push((WARN(), "The game is running: close it first (the dlls are loaded).".into()));
                     } else {
                         self.mods_notes.clear();
-                        self.mods_notes.push((MUTED(), "Downloading the radio and VISE from their releases…".into()));
-                        // The player's data, when it exists in place:
-                        let plugins = root.join("plugins");
-                        let in_place = plugins.join("gta6-custom-radio");
-                        let mut existing = in_place.clone();
-                        if !self.mods.radio_data {
-                            // A moved-away folder (like Desktop\plugins) can hold the music and settings.
-                            if let Some(p) = pick_folder("The folder holding your old gta6-custom-radio data (Cancel = fresh install)") {
-                                existing = if p.join("gta6-custom-radio").is_dir() { p.join("gta6-custom-radio") } else if p.file_name().is_some_and(|n| n == "gta6-custom-radio") { p } else { PathBuf::new() };
-                            } else {
-                                existing = PathBuf::new();
-                            }
-                        }
-                        let existing = (!existing.as_os_str().is_empty() && existing.is_dir()).then_some(existing);
+                        self.mods_notes.push((MUTED(), "Downloading from the repos…".into()));
+                        // Straight from the repos: what is already installed in place is kept
+                        // (nothing existing is overwritten), the downloads only fill the gaps.
                         let (tx, rx) = std::sync::mpsc::channel();
                         self.mod_job = Some(rx);
                         std::thread::spawn(move || {
-                            let _ = tx.send(mods::install_latest(&root, existing.as_deref()).map(|(_tags, lines)| lines));
+                            let _ = tx.send(mods::install_latest(&root, None).map(|(_tags, lines)| lines));
                         });
                     }
                 } else {
